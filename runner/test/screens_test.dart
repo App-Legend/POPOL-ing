@@ -43,6 +43,13 @@ class _SlowRunAll extends FakeOrchestrator {
 
   final gate = Completer<void>();
   var stopAlls = 0;
+  var cancels = 0;
+
+  @override
+  Future<void> cancelRun(String projectId) async {
+    cancels++;
+    if (!gate.isCompleted) gate.complete();
+  }
 
   @override
   Future<RunSummary> runAll(String projectId) async {
@@ -54,6 +61,19 @@ class _SlowRunAll extends FakeOrchestrator {
   Future<RunSummary> stopAll(String projectId) {
     stopAlls++;
     return super.stopAll(projectId);
+  }
+}
+
+/// [더 기다리기]로 기다린 항목을 적어 둔다.
+class _WaitLongerOrchestrator extends FakeOrchestrator {
+  _WaitLongerOrchestrator(super.projects, {super.failing, super.causes});
+
+  final waited = <ItemRef>[];
+
+  @override
+  Future<ItemResult> waitLonger(ItemRef item) {
+    waited.add(item);
+    return super.waitLonger(item);
   }
 }
 
@@ -245,6 +265,35 @@ void main() {
       runner.gate.complete();
       await tester.pumpAndSettle();
       expect(find.textContaining('전체 실행을 준비하고'), findsNothing);
+    });
+
+    testWidgets('전체 실행 중에는 [시작 취소]가 보이고 누르면 실행을 끊는다 (AT-27)', (tester) async {
+      final runner = _SlowRunAll(projects);
+      await pumpScreen(tester, dashboard(runner));
+      expect(find.text('시작 취소'), findsNothing);
+      await tester.tap(find.text('전체 실행'));
+      await tester.pump();
+      await tester.tap(find.text('시작 취소'));
+      await tester.pumpAndSettle();
+      expect(runner.cancels, 1);
+      expect(find.text('시작 취소'), findsNothing, reason: '실행이 끝나면 버튼이 돌아온다');
+    });
+
+    testWidgets('전체 실행에서 준비 시간을 넘긴 항목은 알림 줄에 이유와 [더 기다리기]·[끄기]를 보여 준다 (AT-05)', (tester) async {
+      const api = ItemRef(projectId: 'my-team-project', serviceId: 'api');
+      final runner = _WaitLongerOrchestrator(projects, failing: {api}, causes: {api: const ReadyTimeout(Duration(seconds: 120))});
+      await pumpScreen(tester, dashboard(runner));
+      await tester.tap(find.text('전체 실행'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('api · 실패했어요.'), findsOneWidget);
+      expect(find.text('끄기'), findsOneWidget);
+
+      runner.failing.remove(api);
+      await tester.tap(find.text('더 기다리기'));
+      await tester.pumpAndSettle();
+      expect(runner.waited, [api]);
+      expect(find.text('더 기다리기'), findsNothing);
+      expect(runner.stateOf(const ItemRef(projectId: 'my-team-project', serviceId: 'web')), ItemState.ready);
     });
 
     testWidgets('포트 주인이 내 다른 항목이면 그 항목 중지 버튼을 보여 준다 (AT-17)', (tester) async {
