@@ -81,6 +81,27 @@ class FakeOrchestrator implements Orchestrator {
     return _down(item);
   }
 
+  /// 가짜 [runAll] 은 기다리는 일 없이 바로 끝나므로 끊을 실행이 없다.
+  @override
+  Future<void> cancelRun(String projectId) async {}
+
+  /// [failing] 에 아직 있으면 같은 원인으로 다시 실패하고, 빠졌으면 준비 완료 후 건너뛴 항목을 이어서 시작한다.
+  @override
+  Future<ItemResult> waitLonger(ItemRef item) async {
+    if (stateOf(item) != ItemState.readyTimeout) {
+      return ItemResult(item: item, outcome: ItemOutcome.failed, reason: '준비 시간을 넘긴 항목만 더 기다릴 수 있어요.');
+    }
+    final services = _inOrder(await _services(item.projectId));
+    final r = await _up(item, services.firstWhere((s) => s.id == item.serviceId));
+    if (r.outcome != ItemOutcome.ok) return r;
+    bool up(String id) => {ItemState.ready, ItemState.connected}.contains(stateOf(ItemRef(projectId: item.projectId, serviceId: id)));
+    for (final s in services) {
+      final ref = ItemRef(projectId: item.projectId, serviceId: s.id);
+      if (stateOf(ref) == ItemState.skipped && s.dependsOn.every(up)) await _up(ref, s);
+    }
+    return r;
+  }
+
   @override
   Future<RunSummary?> lastRun(String projectId) async {
     await _projects.getProject(projectId); // 없으면 ProjectNotFoundException
