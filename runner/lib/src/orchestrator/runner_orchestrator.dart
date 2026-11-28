@@ -194,7 +194,12 @@ class RunnerOrchestrator implements Orchestrator {
     final stopAlls = _stopAlls[projectId] ?? 0; // 첫 await 전에 읽어야 그 사이 누른 전체 종료를 놓치지 않는다
     final project = await _project(projectId);
     final startedAt = DateTime.now();
-    final pull = project.config?.git.pullBeforeRun ?? false ? await git?.pull(project.folderPath, veto: () => cancel.isCompleted ? '시작 취소를 눌러서 최신 코드를 받지 않았어요.' : _noPull(projectId, stopAlls)) : null;
+    const cancelled = PullResult(outcome: ItemOutcome.skipped, message: '시작 취소를 눌러서 최신 코드를 받지 않았어요.');
+    final pulling = project.config?.git.pullBeforeRun ?? false
+        ? git?.pull(project.folderPath, veto: () => cancel.isCompleted ? cancelled.message : _noPull(projectId, stopAlls))
+        : null;
+    // 받기가 느려도 시작 취소하면 바로 끝낸다. 뒤에서 마저 도는 받기는 veto 가 반영을 막는다.
+    final pull = pulling == null ? null : await Future.any<PullResult?>([pulling, cancel.future.then((_) => cancelled)]);
     final results = <String, ItemResult>{};
     final order = inStartOrder(_services(project));
     for (final s in order) {
@@ -328,7 +333,8 @@ class RunnerOrchestrator implements Orchestrator {
         RemoteService() => const ReadyResult.failed('원격 항목은 연결만 확인해요.'),
       };
       if (cancel.isCompleted) return _cancelled(item);
-      if (r.ok) {
+      if (r.ok || _lateReady.contains(item)) {
+        _lateReady.remove(item);
         _set(item, ItemState.ready);
         return ItemResult(item: item, outcome: ItemOutcome.ok);
       }
@@ -554,6 +560,7 @@ class RunnerOrchestrator implements Orchestrator {
     final r = await ready;
     if (cancel.isCompleted) return _cancelled(item);
     if (!r.ok) {
+      if (r.timedOut) _watchLateReady(item, service.ready, lines.stream, exited); // 근거를 읽는 사이 나온 줄도 잡게 먼저 건다
       final code = _exitCodes[item];
       final evidence = await _evidence(item);
       if (cancel.isCompleted) return _cancelled(item);
@@ -562,7 +569,6 @@ class RunnerOrchestrator implements Orchestrator {
           : code == 127 // 명령을 찾지 못하면 중계·Windows 실행기가 127 로 끝낸다
               ? ToolMissing(service.command.first, evidence: evidence)
               : CommandFailed(exitCode: code, evidence: evidence);
-      if (r.timedOut) _watchLateReady(item, service.ready, lines.stream, exited);
       return _fail(item, r.reason!, exitCode: code, cause: cause); // 준비 시간 초과여도 자동 종료하지 않는다(§6)
     }
     _set(item, ItemState.ready);
@@ -576,7 +582,7 @@ class RunnerOrchestrator implements Orchestrator {
     late final StreamSubscription<String> sub;
     sub = lines.listen((l) {
       if (!regex.hasMatch(l)) return;
-      if (stateOf(item) == ItemState.readyTimeout) _lateReady.add(item);
+      if (stateOf(item) != ItemState.ready) _lateReady.add(item); // 다시 시작·종료·멈춤 때 지운다
       sub.cancel();
     });
     unawaited(exited.whenComplete(sub.cancel));

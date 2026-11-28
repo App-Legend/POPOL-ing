@@ -291,8 +291,8 @@ void main() {
 
   group('시작 취소·더 기다리기', () {
     /// a → b. b 는 a 가 준비돼야 시작한다.
-    RunnerOrchestrator twoItems(ProcessService a, {String b = 'sleep 42'}) {
-      final o = orchestrator(Project(
+    RunnerOrchestrator twoItems(ProcessService a, {String b = 'sleep 42', LogStore? logs}) {
+      final o = orchestrator(logs: logs, Project(
         id: 'demo',
         name: 'demo',
         folderPath: tempProject(),
@@ -359,6 +359,19 @@ void main() {
       final r = await o.waitLonger(a).timeout(const Duration(milliseconds: 200));
       expect(r.outcome, ItemOutcome.ok);
       expect(o.stateOf(b), ItemState.ready);
+    });
+
+    test('근거 로그를 읽는 사이에 준비 로그가 나와도 놓치지 않는다', () async {
+      final dir = Directory.systemTemp.createTempSync('popoling_logs_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final o = twoItems(
+          logs: _SlowTailLogs(() async => dir),
+          const ProcessService(
+              id: 'a', command: ['sh', '-c', 'sleep 0.45; echo up; exec sleep 30'], ready: LogReady(pattern: 'up', timeout: short)));
+      await o.runAll('demo'); // 0.3초에 넘기고 근거를 0.8초까지 읽는 사이 0.45초에 'up'
+      expect(o.stateOf(a), ItemState.readyTimeout);
+      final r = await o.waitLonger(a).timeout(const Duration(milliseconds: 200));
+      expect(r.outcome, ItemOutcome.ok);
     });
 
     test('더 기다려도 준비되지 않으면 다시 준비 시간 초과이고 프로세스는 남는다', () async {
@@ -940,6 +953,20 @@ void main() {
       expect(o.liveProcesses, isEmpty);
     });
 
+    test('받기가 느려도 시작 취소하면 전체 실행은 바로 끝나고 받은 코드를 반영하지 않는다', () async {
+      final git = _SlowGit();
+      final o = orchestrator(project(), git: git);
+      final running = o.runAll('demo');
+      await Future<void>.delayed(_ms300);
+      await o.cancelRun('demo');
+      final s = await running.timeout(const Duration(seconds: 1));
+      expect(s.items.single.outcome, ItemOutcome.skipped);
+      expect(s.pull!.message, contains('시작 취소'));
+      git.gate.complete();
+      await Future<void>.delayed(_ms300);
+      expect(o.liveProcesses, isEmpty);
+    });
+
     test('실행 중인 항목이 있으면 코드를 바꾸지 않는다', () async {
       final o = orchestrator(project(), git: _FakeGit(ok));
       addTearDown(() => o.stopAll('demo'));
@@ -967,6 +994,31 @@ class _FakeGit extends GitAdapter {
       final reason? => PullResult(outcome: ItemOutcome.skipped, message: reason),
       null => result,
     };
+  }
+}
+
+/// [gate] 를 열 때까지 받기가 끝나지 않는다(느린 fetch).
+class _SlowGit extends GitAdapter {
+  final gate = Completer<void>();
+
+  @override
+  Future<PullResult?> pull(String folder, {String? Function()? veto}) async {
+    await gate.future;
+    return switch (veto?.call()) {
+      final reason? => PullResult(outcome: ItemOutcome.skipped, message: reason),
+      null => const PullResult(outcome: ItemOutcome.ok, message: '받았어요.'),
+    };
+  }
+}
+
+/// 근거 로그를 늦게 읽는다.
+class _SlowTailLogs extends LogStore {
+  _SlowTailLogs(super.root);
+
+  @override
+  Future<List<String>> tail(ItemRef item, {int lines = 5000, int maxRead = 1024 * 1024}) async {
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    return super.tail(item, lines: lines, maxRead: maxRead);
   }
 }
 
