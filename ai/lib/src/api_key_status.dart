@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
-import 'ai_screen.dart' show maskedApiKey;
 import 'api_key_dialog.dart';
 import 'api_key_store.dart';
+
+/// 화면에 보여 줄 키. 끝 4자리만 남긴다. 8자 이하로 짧으면 4자리도 많이 드러나서 모두 가린다.
+String maskedApiKey(String key) => key.length <= 8 ? '••••••••' : '••••••••${key.substring(key.length - 4)}';
 
 enum _KeyStatus { loading, missing, present, unreadable }
 
