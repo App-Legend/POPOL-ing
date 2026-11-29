@@ -190,13 +190,24 @@ void main() {
       expect(await historyFile.readAsString(), saved);
     });
 
-    test('이력 파일이 깨져 있으면 빈 이력으로 보고, 다음 검사부터 새로 쓴다', () async {
+    test('이력 파일이 깨져 있으면 .bak 으로 옮겨 두고 빈 이력으로 새로 쓴다', () async {
       await historyFile.writeAsString('{깨짐');
       final runner = runnerWith();
       expect(await runner.history(SampleProjects.myTeamProject.id), isEmpty);
 
       await runner.runChecks(SampleProjects.myTeamProject.id);
       expect(await runner.history(SampleProjects.myTeamProject.id), hasLength(1));
+      expect(await File('${historyFile.path}.bak').readAsString(), '{깨짐', reason: '깨진 이력은 지우지 않고 남겨 둔다');
+    });
+
+    test('JSON 이지만 모양이 다른 이력 파일도 깨진 것으로 보고 .bak 으로 옮긴다', () async {
+      await historyFile.writeAsString('[1, 2]');
+      final runner = runnerWith();
+
+      await runner.runChecks(SampleProjects.myTeamProject.id);
+
+      expect(await runner.history(SampleProjects.myTeamProject.id), hasLength(1));
+      expect(await File('${historyFile.path}.bak').readAsString(), '[1, 2]');
     });
 
     test('동시에 두 번 검사해도 둘 다 남는다', () async {

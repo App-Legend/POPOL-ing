@@ -50,16 +50,22 @@ class QaHistoryStore {
     return next;
   }
 
-  /// 깨진 파일은 빈 이력으로 본다. 파일을 못 읽으면 [FileSystemException] 을 그대로 낸다.
+  /// 파일을 못 읽으면 [FileSystemException] 을 그대로 낸다.
+  ///
+  /// 깨졌으면(JSON 이 아니거나 모양이 다름) 지우지 않고 `.bak` 으로 옮긴 뒤 빈 이력으로 새로 시작한다.
+  /// 사용자가 나중에 되살릴 수 있게(분석 기록과 같은 방식, 기획서 §10). 옮기지도 못하면 덮어쓰지 않도록 예외를 낸다.
   Future<Map<String, Object?>> _readAll() async {
     final file = await _file();
     if (!await file.exists()) return {};
+    final bytes = await file.readAsBytes();
     try {
-      final json = jsonDecode(await file.readAsString());
-      return json is Map<String, Object?> ? json : {};
+      final json = jsonDecode(utf8.decode(bytes));
+      if (json is Map<String, Object?>) return json;
     } on FormatException {
-      return {}; // 깨진 파일은 이력이 없는 것으로 본다. 다음 검사 때 새로 쓴다.
+      // 아래에서 .bak 으로 옮긴다
     }
+    await file.rename('${file.path}.bak'); // 못 옮기면 FileSystemException
+    return {};
   }
 
   static Map<String, Object?> _runToJson(QaRun run) => {
