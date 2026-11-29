@@ -394,6 +394,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  popoling_qa:
+    dependency: "direct main"
+    description:
+      path: "../qa"
+      relative: true
+    source: path
+    version: "0.1.0"
   popoling_runner:
     dependency: "direct main"
     description:
