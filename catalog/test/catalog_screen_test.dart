@@ -147,7 +147,7 @@ void main() {
       await open(tester, projects: repo, runner: runner, env: FakeEnvChecker(), qa: FakeQaRunner(repo, clock: () => now));
       await tester.tap(inCard('shop-clone', find.text('실행 점검')));
       await tester.pumpAndSettle();
-      expect(inCard('shop-clone', find.text('환경 점검에서 문제 1개가 나와 실행하지 않았어요. 프로젝트 화면의 환경 점검 탭에서 확인해 주세요.')), findsOneWidget);
+      expect(inCard('shop-clone', find.text('환경 점검에서 막혀 실행하지 않았어요: node 가 설치돼 있지 않아요')), findsOneWidget);
       expect(runner.stateOf(const ItemRef(projectId: 'shop-clone', serviceId: 'web')), isNot(ItemState.running));
     });
 
