@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_checks/src/screens/env_tab.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
+import 'package:popoling_checks/src/env/env_file.dart';
 
 const _id = 'my-team-project';
 const _shopWeb = ItemRef(projectId: 'shop-clone', serviceId: 'web');
@@ -49,6 +50,13 @@ class _BrokenChecker implements EnvChecker {
   Future<List<EnvCheckResult>> check(List<Requirement> requires) async => throw StateError('boom');
 }
 
+/// 파일을 실제로 읽지 않는 .env 확인(위젯 테스트용).
+class _NoEnvFiles extends EnvFileOps {
+  const _NoEnvFiles();
+  @override
+  Future<List<EnvFileStatus>> statuses(String folder, List<ServiceConfig> services) async => const [];
+}
+
 void main() {
   late FakeProjectRepository projects;
   setUp(() => projects = FakeProjectRepository.withSamples());
@@ -61,6 +69,7 @@ void main() {
         runtime: runtime ?? FakeRuntimeQuery(),
         diff: diff,
         runner: runner ?? FakeOrchestrator(projects),
+        envFiles: const _NoEnvFiles(),
       );
 
   Future<void> pump(WidgetTester tester, Widget w) async {
@@ -88,7 +97,7 @@ void main() {
     await pump(tester, tab(env: env));
     expect(find.text('맞지 않음 1'), findsOneWidget);
     expect(find.text('버전이 맞지 않아요'), findsOneWidget);
-    final count = await envProblemCount(projectId: _id, projects: projects, env: env, ports: FakePortProbe(), runtime: FakeRuntimeQuery()).first;
+    final count = await envProblemCount(projectId: _id, projects: projects, env: env, ports: FakePortProbe(), runtime: FakeRuntimeQuery(), envFiles: const _NoEnvFiles()).first;
     expect(count, greaterThanOrEqualTo(1));
   });
 

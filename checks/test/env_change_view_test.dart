@@ -4,8 +4,16 @@ import 'package:popoling_checks/src/screens/env_change_view.dart';
 import 'package:popoling_checks/src/screens/env_tab.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
+import 'package:popoling_checks/src/env/env_file.dart';
 
 const _id = 'my-team-project';
+
+/// 파일을 실제로 읽지 않는 .env 확인(위젯 테스트용).
+class _NoEnvFiles extends EnvFileOps {
+  const _NoEnvFiles();
+  @override
+  Future<List<EnvFileStatus>> statuses(String folder, List<ServiceConfig> services) async => const [];
+}
 
 void main() {
   group('쉬운 이름', () {
@@ -75,6 +83,7 @@ void main() {
               runtime: FakeRuntimeQuery(),
               runner: FakeOrchestrator(projects),
               diff: FakeEnvDiff(projects, changes: {_id: changes}),
+              envFiles: const _NoEnvFiles(),
             ),
           ),
         ),
