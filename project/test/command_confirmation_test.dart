@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -41,7 +42,9 @@ services:
     command: ["python", "main.py"]
 ''');
     await listFile.parent.create(recursive: true);
-    await listFile.writeAsString('[{"id":"old","name":"old","folderPath":"${dir.path}","registeredAt":"2026-11-28T00:00:00.000Z"}]');
+    await listFile.writeAsString(jsonEncode([
+      {'id': 'old', 'name': 'old', 'folderPath': dir.path, 'registeredAt': '2026-11-28T00:00:00.000Z'},
+    ]));
 
     final r = repo();
     final p = (await r.listProjects()).single;
@@ -126,7 +129,9 @@ services:
     command: ["npm", "start"]
 ''');
     await listFile.parent.create(recursive: true);
-    await listFile.writeAsString('[{"id":"unconfirmed","name":"unconfirmed","folderPath":"${dir.path}","registeredAt":"2026-11-29T00:00:00.000Z"}]');
+    await listFile.writeAsString(jsonEncode([
+      {'id': 'unconfirmed', 'name': 'unconfirmed', 'folderPath': dir.path, 'registeredAt': '2026-11-29T00:00:00.000Z'},
+    ]));
     final r = repo();
     final before = (await r.listProjects()).single;
     expect(before.configIssues.any(isUnconfirmedCommands), true);
@@ -148,7 +153,9 @@ services:
     command: ["npm", "run", "dev"]
 ''');
     await listFile.parent.create(recursive: true);
-    await listFile.writeAsString('[{"id":"race","name":"race","folderPath":"${dir.path}","registeredAt":"2026-11-29T00:00:00.000Z"}]');
+    await listFile.writeAsString(jsonEncode([
+      {'id': 'race', 'name': 'race', 'folderPath': dir.path, 'registeredAt': '2026-11-29T00:00:00.000Z'},
+    ]));
     final r = repo();
     final seen = (await r.listProjects()).single;
 
