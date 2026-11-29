@@ -1,0 +1,225 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:popoling_checks/src/scan/system_project_scan.dart';
+import 'package:popoling_core/fakes.dart';
+import 'package:popoling_core/models.dart';
+import 'package:popoling_core/testing.dart';
+
+void main() {
+  late Directory temp;
+  setUp(() async => temp = await Directory.systemTemp.createTemp('project_scan_test'));
+  tearDown(() => temp.delete(recursive: true));
+
+  Future<Directory> folder(String name) => Directory('${temp.path}/$name').create();
+
+  Future<void> write(Directory dir, Map<String, String> files) async {
+    for (final MapEntry(key: path, value: text) in files.entries) {
+      final file = File('${dir.path}/$path');
+      await file.parent.create(recursive: true);
+      await file.writeAsString(text);
+    }
+  }
+
+  Future<ScanReport> scanOf(Directory dir, {int maxFiles = 20000}) async {
+    final repo = FakeProjectRepository(existingFolders: [dir.path]);
+    final project = await repo.addProject(dir.path);
+    return SystemProjectScan(projects: () => repo, maxFiles: maxFiles).scan(project.id);
+  }
+
+  group('계약', () {
+    projectScanContract(() async {
+      final sample = await folder('sample');
+      final bare = await folder('bare');
+      await ProjectScanSample.write(sample);
+      await ProjectScanSample.write(bare, gitignore: false);
+      final repo = FakeProjectRepository(existingFolders: [sample.path, bare.path]);
+      final a = await repo.addProject(sample.path);
+      final b = await repo.addProject(bare.path);
+      return ProjectScanFixture(
+        scan: SystemProjectScan(projects: () => repo),
+        sampleProjectId: a.id,
+        noGitignoreProjectId: b.id,
+      );
+    });
+  });
+
+  group('AT-33 샘플', () {
+    test('비밀값 줄은 1개, .env·node_modules 는 세지 않고 README 실행 방법이 있다', () async {
+      final dir = await folder('shop');
+      await ProjectScanSample.write(dir);
+      final r = await scanOf(dir);
+
+      expect(r.secretLines, const [SecretLine(path: 'config/application.yml', line: 5)]);
+      expect(r.longFiles, isEmpty, reason: 'node_modules·build 의 700줄 파일은 .gitignore 로 빠진다');
+      expect(r.filesToSend.map((f) => (f.path, f.reason)), [
+        ('package.json', ScanFileReason.config),
+        ('config/application.yml', ScanFileReason.config),
+        ('src/main.js', ScanFileReason.entry),
+      ]);
+    });
+
+    test('.gitignore 가 없으면 node_modules 는 세지만 .env 는 여전히 뺀다', () async {
+      final dir = await folder('shop');
+      await ProjectScanSample.write(dir, gitignore: false);
+      final r = await scanOf(dir);
+
+      expect(r.secretLines.map((s) => s.path), containsAll(['config/application.yml', 'node_modules/big/index.js']));
+      expect(r.secretLines.map((s) => s.path), isNot(contains('.env')));
+      expect(r.longFiles, containsAll(['build/out.js', 'node_modules/big/index.js']));
+    });
+  });
+
+  group('세기', () {
+    test('테스트 파일·CI·큰 파일·긴 파일', () async {
+      final dir = await folder('p');
+      await write(dir, {
+        'test/widget_test.dart': 'void main() {}\n',
+        'lib/a_test.dart': 'void main() {}\n',
+        'src/app.test.js': '',
+        'tests/test_api.py': '',
+        'src/Foo.java': 'class Foo {}\n',
+        '.github/workflows/ci.yml': 'on: push\n',
+        'src/long.dart': '${List.filled(601, 'x;').join('\n')}\n',
+        'src/short.dart': '${List.filled(600, 'x;').join('\n')}\n',
+      });
+      final big = File('${dir.path}/assets/video.bin');
+      await big.parent.create(recursive: true);
+      await big.writeAsBytes(List.filled(ScanReport.largeFileBytes + 1, 0));
+
+      final r = await scanOf(dir);
+      expect(r.testFileCount, 4);
+      expect(r.hasCi, isTrue);
+      expect(r.largeFiles, ['assets/video.bin']);
+      expect(r.longFiles, ['src/long.dart']);
+    });
+
+    test('README 실행 방법은 제목이나 명령 블록으로 알아본다', () async {
+      final heading = await folder('h');
+      await write(heading, {'README.md': '# app\n\n## Getting Started\n앱을 켜요.\n'});
+      final command = await folder('c');
+      await write(command, {'README.md': '# app\n\n```sh\nflutter run\n```\n'});
+      final none = await folder('n');
+      await write(none, {'README.md': '# app\n\n소개만 있어요.\n'});
+
+      expect((await scanOf(heading)).readmeHasRunSteps, isTrue);
+      expect((await scanOf(command)).readmeHasRunSteps, isTrue);
+      expect((await scanOf(none)).readmeHasRunSteps, isFalse);
+    });
+
+    test('.gitignore 에 .env 가 있는지', () async {
+      final yes = await folder('y');
+      await write(yes, {'.gitignore': '# 비밀값\n.env*\n'});
+      final no = await folder('n');
+      await write(no, {'.gitignore': 'build/\n'});
+
+      expect((await scanOf(yes)).gitignoreHasEnv, isTrue);
+      expect((await scanOf(no)).gitignoreHasEnv, isFalse);
+    });
+
+    test('하위 폴더 .gitignore 와 ! 되살리기를 따른다', () async {
+      final dir = await folder('p');
+      await write(dir, {
+        '.gitignore': '*.log\n!keep.log\n',
+        'api/.gitignore': 'generated/\n',
+        'api/generated/out.js': "const token = 'abcdefgh12345678';\n",
+        'api/app.log': "password = 'secret-in-log'\n",
+        'api/keep.log': "password = 'secret-kept'\n",
+      });
+      final r = await scanOf(dir);
+      expect(r.secretLines.map((s) => s.path), ['api/keep.log']);
+    });
+
+    test('.env.example 같은 예시 파일은 센다(자리만 잡은 값은 비밀값 아님)', () async {
+      final dir = await folder('p');
+      await write(dir, {'.env.example': 'DB_PASSWORD=\nAPI_KEY=your-key-here\nSECRET=real-looking-value\n'});
+      final r = await scanOf(dir);
+      expect(r.secretLines, const [SecretLine(path: '.env.example', line: 3)]);
+    });
+
+    test('바이너리 파일은 내용을 읽지 않는다', () async {
+      final dir = await folder('p');
+      final f = File('${dir.path}/image.png');
+      await f.writeAsBytes([0x89, 0x50, 0, 0, ...'password=hunter22'.codeUnits]);
+      expect((await scanOf(dir)).secretLines, isEmpty);
+    });
+
+    test('폴더 밖을 가리키는 바로가기는 따라가지 않는다', () async {
+      final outside = await folder('outside');
+      await write(outside, {'secret.yml': 'password: outside-secret\n'});
+      final dir = await folder('p');
+      try {
+        await Link('${dir.path}/linked').create(outside.path);
+      } on FileSystemException {
+        markTestSkipped('이 컴퓨터에서는 바로가기를 만들 권한이 없어요(Windows 개발자 모드 꺼짐)');
+        return;
+      }
+      expect((await scanOf(dir)).secretLines, isEmpty);
+    });
+
+    test('폴더가 없으면 빈 결과', () async {
+      final repo = FakeProjectRepository(existingFolders: ['${temp.path}/gone']);
+      final project = await repo.addProject('${temp.path}/gone');
+      final r = await SystemProjectScan(projects: () => repo).scan(project.id);
+      expect(r.secretLines, isEmpty);
+      expect(r.filesToSend, isEmpty);
+    });
+
+    test('maxFiles 를 넘으면 거기까지만 센다', () async {
+      final dir = await folder('p');
+      await write(dir, {for (var i = 0; i < 10; i++) 'src/f$i.js': "const token = 'abcdefgh1234567$i';\n"});
+      final r = await scanOf(dir, maxFiles: 3);
+      expect(r.secretLines, hasLength(3));
+    });
+  });
+
+  group('보낼 파일', () {
+    test('설정 3개 → 시작 2개 → 줄이 많은 코드 파일, 5개까지', () async {
+      final dir = await folder('p');
+      await write(dir, {
+        'package.json': '{}\n',
+        'pubspec.yaml': 'name: a\n',
+        'docker-compose.yml': 'services: {}\n',
+        'popoling.yaml': 'version: 1\n',
+        'tsconfig.json': '{}\n',
+        'src/index.ts': 'a\n',
+        'lib/main.dart': 'b\n',
+        'tools/server.js': 'c\n',
+        'src/big.ts': '${List.filled(50, 'x').join('\n')}\n',
+        'src/small.ts': 'y\n',
+        'package-lock.json': '{}\n',
+        'test/a_test.dart': '${List.filled(500, 'x').join('\n')}\n',
+      });
+      final files = (await scanOf(dir)).filesToSend;
+      expect(files.map((f) => f.path), ['popoling.yaml', 'package.json', 'pubspec.yaml', 'lib/main.dart', 'src/index.ts']);
+      expect(files.map((f) => f.reason), [
+        ScanFileReason.config, ScanFileReason.config, ScanFileReason.config,
+        ScanFileReason.entry, ScanFileReason.entry,
+      ]);
+    });
+
+    test('시작 파일이 없으면 남은 자리를 설정 파일과 큰 코드 파일로 채운다', () async {
+      final dir = await folder('p');
+      await write(dir, {
+        'package.json': '{}\n',
+        'src/big.ts': '${List.filled(50, 'x').join('\n')}\n',
+        'src/small.ts': 'y\n',
+      });
+      final files = (await scanOf(dir)).filesToSend;
+      expect(files.map((f) => (f.path, f.reason)), [
+        ('package.json', ScanFileReason.config),
+        ('src/big.ts', ScanFileReason.large),
+        ('src/small.ts', ScanFileReason.large),
+      ]);
+    });
+
+    test('1,000줄 넘는 파일은 앞부분만 담는다', () async {
+      final dir = await folder('p');
+      await write(dir, {'src/main.js': List.generate(1500, (i) => 'line $i').join('\n')});
+      final file = (await scanOf(dir)).filesToSend.single;
+      expect(file.truncated, isTrue);
+      expect(file.text.split('\n'), hasLength(ScanReport.maxLinesPerFile));
+      expect(file.text.split('\n').last, 'line 999');
+    });
+  });
+}
