@@ -78,13 +78,25 @@ void main() {
     Future<int?> relayPid(Process shell) async {
       for (var i = 0; i < 50; i++) {
         // 이름(comm)이 아니라 명령줄로 찾는다. Linux 에서 Dart 실행 파일은 comm 을 'dart:popoling-re' 로 바꾼다.
-        final r = await Process.run('pgrep', ['-P', '${shell.pid}', '-f', 'popoling-relay']);
-        final pids = (r.stdout as String).trim().split('\n').where((l) => l.isNotEmpty).map(int.parse).toList();
-        if (pids.isNotEmpty) return pids.last;
+        // 명령줄이 중계 경로와 똑같은 것만 고른다. 셸이 파이프 자식을 막 복제한 순간에는 그 자식도
+        // 셸 명령줄(중계 경로 포함)을 달고 있어, 일부만 맞춰 찾으면 head 같은 다른 자식을 고른다.
+        final r = await Process.run('pgrep', ['-P', '${shell.pid}']);
+        for (final pid in (r.stdout as String).trim().split('\n').where((l) => l.isNotEmpty).map(int.parse)) {
+          final command = ((await Process.run('ps', ['-o', 'command=', '-p', '$pid'])).stdout as String).trim();
+          if (command == relay) return pid;
+        }
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
       return null;
     }
+
+    test('PID 를 찾을 때 명령줄에 중계 경로가 들어간 다른 자식은 고르지 않는다', () async {
+      // 파이프 뒤 자식이 셸 명령줄(중계 경로 포함)을 단 채로 있으면 예전에는 그 PID 를 골랐다(CI 에서 가끔 실패한 원인)
+      final p = await startRelay(['sh', '-c', 'sleep 5'], pipeTo: 'sh -c "cat > /dev/null # $relay"');
+      final pid = (await relayPid(p))!;
+      addTearDown(() => Process.run('kill', ['-KILL', '--', '-$pid']));
+      expect(((await Process.run('ps', ['-o', 'command=', '-p', '$pid'])).stdout as String).trim(), relay);
+    });
 
     Future<int?> pgidOf(int pid) async =>
         int.tryParse(((await Process.run('ps', ['-o', 'pgid=', '-p', '$pid'])).stdout as String).trim());
