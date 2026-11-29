@@ -364,7 +364,7 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
           'name': p.name,
           'folderPath': p.folderPath,
           'registeredAt': p.registeredAt.toIso8601String(),
-          if (_confirmed[p.id] case final key?) 'confirmedCommands': key
+          if (_confirmed[p.id] case final String key) 'confirmedCommands': key
         },
     ]), flush: true);
     await temp.rename(file.path);
