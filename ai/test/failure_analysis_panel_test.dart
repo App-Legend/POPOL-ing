@@ -44,6 +44,28 @@ class HeldLlmClient implements LlmClient {
   }
 }
 
+/// 저장소에 키가 있을 때만 쓸 수 있는 가짜 AI. 키 입력 뒤 이어서 보내는지 시험한다.
+class KeyedLlmClient implements LlmClient {
+  KeyedLlmClient(this.keys, this.reply);
+
+  final ApiKeyStore keys;
+  final String reply;
+  final sent = <String>[];
+
+  @override
+  String get modelName => 'keyed-model';
+
+  @override
+  Future<bool> isConfigured() async => await keys.read() != null;
+
+  @override
+  Future<String> complete(String prompt, {String? system}) async {
+    if (!await isConfigured()) throw LlmException(LlmFailure.missingKey);
+    sent.add(prompt);
+    return reply;
+  }
+}
+
 /// 테스트 중에 로그를 바꿀 수 있는 [LogExcerpt].
 class ChangingLogs implements LogExcerpt {
   ChangingLogs(this.lines);
@@ -119,6 +141,42 @@ void main() {
     await open(tester, client: FakeLlmClient(failWith: LlmFailure.network), onRecord: records.add);
     await analyze(tester);
     expect(records.single.outcome, AnalysisOutcome.failed);
+  });
+
+  testWidgets('unreadable reply is recorded as received', (tester) async {
+    final records = <AnalysisRecord>[];
+    await open(tester, client: FakeLlmClient(reply: 'not json', modelName: 'gemini-flash-latest'), onRecord: records.add);
+    await analyze(tester);
+    final r = records.single; // 이미 Google 로 보냈고 답도 받았다(§7 `받음`)
+    expect(r.outcome, AnalysisOutcome.received);
+    expect(r.title, 'AI 답을 읽지 못했어요.');
+    expect(r.model, 'gemini-flash-latest');
+  });
+
+  testWidgets('quick double tap opens one send dialog', (tester) async {
+    final client = HeldLlmClient();
+    await open(tester, client: client);
+    await tester.tap(btn('원인 분석'));
+    await tester.tap(btn('원인 분석'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(btn('보내기'), findsOneWidget);
+    await tester.tap(btn('보내기'));
+    await tester.pumpAndSettle();
+    expect(client.sent, hasLength(1));
+  });
+
+  testWidgets('sent summary lists only what was sent', (tester) async {
+    final records = <AnalysisRecord>[];
+    await open(tester, client: FakeLlmClient(reply: goodReply), onRecord: records.add);
+    await analyze(tester);
+    expect(records.single.sentSummary, '실패 이유, api 로그 2줄(비밀값 가림), 달라진 환경 1건, 실행 설정');
+  });
+
+  testWidgets('sent summary leaves out logs that were not read', (tester) async {
+    final records = <AnalysisRecord>[];
+    await open(tester, client: FakeLlmClient(reply: 'not json'), logs: ChangingLogs([]), onRecord: records.add);
+    await analyze(tester);
+    expect(records.single.sentSummary, '실패 이유, 달라진 환경 1건, 실행 설정');
   });
 
   testWidgets('cancel not recorded', (tester) async {
@@ -212,6 +270,37 @@ void main() {
     expect(find.text('API 키 필요'), findsOneWidget);
     expect(btn('키 입력'), findsOneWidget);
     expect(btn('원인 분석'), findsNothing);
+  });
+
+  testWidgets('#98: 키 없음 창은 [나중에]·[저장하고 계속], 저장하면 하려던 분석이 이어진다', (tester) async {
+    final keys = MemoryApiKeyStore();
+    final client = KeyedLlmClient(keys, goodReply);
+    await open(tester, client: client, keys: keys);
+    await tester.tap(btn('키 입력'));
+    await tester.pumpAndSettle();
+    expect(btn('나중에'), findsOneWidget);
+    expect(btn('저장하고 계속'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('api-key-field')), storedKey);
+    await tester.tap(btn('저장하고 계속'));
+    await tester.pumpAndSettle();
+    expect(btn('보내기'), findsOneWidget, reason: '원래 하려던 [원인 분석]의 보내기 확인 창이 바로 뜬다');
+    await tester.tap(btn('보내기'));
+    await tester.pumpAndSettle();
+    expect(client.sent, hasLength(1));
+    expect(find.text('1. npm install 을 다시 해 주세요.'), findsOneWidget);
+  });
+
+  testWidgets('#98: [나중에]면 아무것도 보내지 않고 API 키 필요 그대로', (tester) async {
+    final keys = MemoryApiKeyStore();
+    final client = KeyedLlmClient(keys, goodReply);
+    await open(tester, client: client, keys: keys);
+    await tester.tap(btn('키 입력'));
+    await tester.pumpAndSettle();
+    await tester.tap(btn('나중에'));
+    await tester.pumpAndSettle();
+    expect(find.text('API 키 필요'), findsOneWidget);
+    expect(btn('보내기'), findsNothing);
+    expect(client.sent, isEmpty);
   });
 
   testWidgets('오류는 llmErrorText 로 안내한다', (tester) async {

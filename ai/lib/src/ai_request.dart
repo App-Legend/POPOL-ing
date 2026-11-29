@@ -31,6 +31,7 @@ class AiRequestView<T extends Object> extends StatefulWidget {
     this.onKeysChanged,
     this.onDone,
     this.onFailed,
+    this.onUnreadable,
   });
 
   final LlmClient client;
@@ -75,6 +76,9 @@ class AiRequestView<T extends Object> extends StatefulWidget {
 
   /// 보냈는데 실패했을 때 한 번(분석 기록). 키가 없어 보내지 않은 것도 부르지 않는다.
   final void Function(LlmFailure failure)? onFailed;
+
+  /// 답은 받았는데 읽지 못했을 때 한 번(분석 기록). 이미 보낸 분석이라 `받음`으로 남긴다.
+  final VoidCallback? onUnreadable;
 
   @override
   State<AiRequestView<T>> createState() => _AiRequestViewState<T>();
@@ -149,6 +153,7 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
       }
       final result = widget.parse(reply);
       if (result == null) {
+        widget.onUnreadable?.call();
         return _set(_Phase.unreadable);
       }
       _result = result;
@@ -181,11 +186,12 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
     _set(_Phase.cancelled);
   }
 
-  Future<void> _openKeys() async {
+  /// 키 입력 창. [resume] 이면 키가 없어 멈춘 분석이라, 저장하면 바로 이어서 보낸다(#98).
+  Future<void> _openKeys({bool resume = false}) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final ApiKeyChange? change;
     try {
-      change = await showApiKeyDialog(context, widget.keys, check: widget.checkKey);
+      change = await showApiKeyDialog(context, widget.keys, check: widget.checkKey, resume: resume);
     } catch (_) {
       messenger?.showSnackBar(const SnackBar(content: Text('보안 저장소를 쓰지 못해 키 입력 창을 열지 못했어요.')));
       return;
@@ -194,10 +200,12 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
       widget.onKeysChanged?.call();
     }
     await _checkKey();
+    if (resume && change == ApiKeyChange.saved && mounted && _phase == _Phase.ready) await _send();
   }
 
   void _onErrorAction(LlmFailure failure) => switch (failure) {
-        LlmFailure.missingKey || LlmFailure.invalidKey => _openKeys(),
+        LlmFailure.missingKey => _openKeys(resume: true),
+        LlmFailure.invalidKey => _openKeys(),
         LlmFailure.quotaExceeded || LlmFailure.network => _send(),
       };
 
