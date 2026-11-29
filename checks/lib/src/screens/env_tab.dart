@@ -4,9 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
+import 'env_change_view.dart';
+import 'port_actions.dart';
+
 /// 프로젝트 화면 환경 점검 탭(FR-06·07·16, 목업 v2 4번): 포트, 도구 버전, 마지막 성공 때와 달라진 것.
 ///
-/// 고치기 버튼(설치·버전 바꾸기)은 아직 없다. 내 다른 프로젝트 항목이 포트를 쓸 때만 [그 항목 중지]가 있다.
+/// 고치기 버튼(설치·버전 바꾸기)은 아직 없다(#88). 포트 표 버튼은 포폴링이 띄운 내 항목에만 있고([port_actions.dart]),
+/// 외부 프로그램이 쓰는 포트는 이름·PID 경고만 한다.
 class EnvTab extends StatefulWidget {
   const EnvTab({
     super.key,
@@ -45,10 +49,13 @@ class _EnvTabState extends State<EnvTab> {
   String? _toolsError;
   List<_PortRow> _ports = const [];
   List<EnvChange>? _changes;
+  List<Requirement> _requires = const [];
+  final _diffKey = GlobalKey();
   var _diffError = false;
   String? _loadError;
   var _loading = true;
-  final _stopping = <ItemRef>{};
+  /// 버튼을 누른 뒤 끝날 때까지 다시 못 누르게.
+  final _working = <ItemRef>{};
 
   @override
   void initState() {
@@ -91,6 +98,7 @@ class _EnvTabState extends State<EnvTab> {
       _toolsError = toolsError;
       _ports = ports;
       _changes = changes;
+      _requires = config?.requires ?? const [];
       _diffError = diffError;
       _loadError = null;
       _loading = false;
@@ -99,20 +107,70 @@ class _EnvTabState extends State<EnvTab> {
     widget.onProblems?.call((tools?.where((t) => t.status != EnvStatus.passed).length ?? 0) + ports.where(_foreign).length + (changes?.length ?? 0));
   }
 
-  Future<void> _stop(ItemRef owner) async {
-    if (!await confirmStopOther(context, project: owner.projectId, service: owner.serviceId)) return;
-    if (!mounted) return;
-    setState(() => _stopping.add(owner));
+  /// 항목 하나를 멈추거나 시작한다. 끝나면 다시 점검해 표를 새로 그린다.
+  Future<void> _act(ItemRef busy, Future<ItemResult> Function() run, String failed) async {
+    setState(() => _working.add(busy));
     try {
-      final r = await widget.runner.stop(owner);
-      if (r.outcome != ItemOutcome.ok) _say(r.reason ?? '$owner 항목을 멈추지 못했어요.');
-      await _load();
+      final r = await run();
+      if (r.outcome != ItemOutcome.ok) _say(r.reason ?? failed);
     } catch (e) {
-      _say(e is PopolingException ? e.message : '$owner 항목을 멈추지 못했어요: $e');
+      _say(e is PopolingException ? e.message : '$failed: $e');
     } finally {
-      if (mounted) setState(() => _stopping.remove(owner));
+      if (mounted) setState(() => _working.remove(busy));
     }
   }
+
+  Future<void> _stopAndStart(ItemRef other, ItemRef mine) async {
+    if (!await confirmStopAndStart(context, other: other, mine: mine)) return;
+    if (!mounted) return;
+    setState(() => _working.add(other));
+    try {
+      final stopped = await widget.runner.stop(other);
+      if (stopped.outcome != ItemOutcome.ok) {
+        _say(stopped.reason ?? '$other 항목을 멈추지 못했어요.');
+        return;
+      }
+      final started = await widget.runner.start(mine);
+      if (started.outcome != ItemOutcome.ok) _say(started.reason ?? '$mine 항목을 시작하지 못했어요.');
+    } catch (e) {
+      _say(e is PopolingException ? e.message : '항목을 바꾸지 못했어요: $e');
+    } finally {
+      if (mounted) setState(() => _working.remove(other));
+    }
+    await _load();
+  }
+
+  Widget _actionCell(_PortRow r) {
+    final mine = ItemRef(projectId: widget.projectId, serviceId: r.service);
+    final action = portActionFor(
+      projectId: widget.projectId,
+      service: r.service,
+      usage: r.usage,
+      owner: r.owner,
+      mineUp: _isUp(widget.runner.stateOf(mine)),
+    );
+    bool busy(ItemRef i) => _working.contains(i) || _loading;
+    return switch (action) {
+      null => const SizedBox(),
+      StopMine(:final item) => Btn('중지', small: true, onPressed: busy(item) ? null : () async {
+          await _act(item, () => widget.runner.stop(item), '${item.serviceId} 항목을 멈추지 못했어요');
+          await _load();
+        }),
+      StartMine(:final item) => Btn('시작', small: true, onPressed: busy(item) ? null : () async {
+          await _act(item, () => widget.runner.start(item), '${item.serviceId} 항목을 시작하지 못했어요');
+          await _load();
+        }),
+      OtherProject(:final owner, :final mine) => Wrap(spacing: 6, runSpacing: 6, children: [
+          Btn('${owner.projectId}으로 이동',
+              small: true, onPressed: () => Navigator.maybeOf(context)?.pushNamed('/dashboard', arguments: owner.projectId)),
+          Btn('$owner 중지하고 ${mine.serviceId} 시작', small: true, onPressed: busy(owner) ? null : () => _stopAndStart(owner, mine)),
+        ]),
+    };
+  }
+
+  static bool _isUp(ItemState s) => const {
+        ItemState.starting, ItemState.running, ItemState.ready, ItemState.stopping, ItemState.waiting, ItemState.readyTimeout,
+      }.contains(s);
 
   void _say(String message) {
     if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(message)));
@@ -122,15 +180,28 @@ class _EnvTabState extends State<EnvTab> {
   Widget build(BuildContext context) {
     if (_loadError != null) return Text(_loadError!, style: TextStyle(fontSize: 14, color: C.bad.$2));
     if (_loading && _tools == null && _toolsError == null) return const LinearProgressIndicator();
+    final changed = _changes?.length ?? 0;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
-      Row(children: [
-        const Expanded(child: Text('도구와 포트를 확인하고, 마지막으로 성공한 실행과 비교했어요.', style: TextStyle(fontSize: 13, color: C.muted))),
+      Row(spacing: 10, children: [
+        if (changed > 0) StatusChip('달라진 것 $changed', C.warn),
+        Expanded(
+          child: Text(
+            changed > 0 ? '마지막으로 성공한 실행과 달라진 것이 있어요. 실행이 실패하면 여기부터 보세요.' : '도구와 포트를 확인하고, 마지막으로 성공한 실행과 비교했어요.',
+            style: const TextStyle(fontSize: 13, color: C.muted),
+          ),
+        ),
+        if (changed > 0) Btn('자세히 확인하기', small: true, onPressed: _showDiff),
         Btn('환경 다시 점검', small: true, onPressed: _loading ? null : _load),
       ]),
       _portPanel(),
       _toolPanel(),
       _diffPanel(),
     ]);
+  }
+
+  void _showDiff() {
+    final target = _diffKey.currentContext;
+    if (target != null) Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 250));
   }
 
   bool _foreign(_PortRow r) => r.usage is PortInUse && r.owner?.projectId != widget.projectId;
@@ -149,7 +220,7 @@ class _EnvTabState extends State<EnvTab> {
       child: _ports.isEmpty
           ? const Text('확인할 포트가 없어요.', style: TextStyle(fontSize: 14))
           : SimpleTable(
-              minWidth: 600,
+              minWidth: 760,
               columns: const ['상태', '포트', '쓰는 항목', '지금 쓰는 곳', '동작'],
               rows: [
                 for (final r in _ports)
@@ -162,10 +233,7 @@ class _EnvTabState extends State<EnvTab> {
                     Text('${r.port}', style: mono),
                     Text(r.service),
                     Text(_whereText(r)),
-                    if (_foreign(r) && r.owner != null)
-                      Btn('${r.owner} 중지', small: true, onPressed: _stopping.contains(r.owner) ? null : () => _stop(r.owner!))
-                    else
-                      const SizedBox(),
+                    _actionCell(r),
                   ],
               ],
             ),
@@ -196,8 +264,8 @@ class _EnvTabState extends State<EnvTab> {
           : tools == null || tools.isEmpty
               ? const Text('필요한 도구가 적혀 있지 않아요.', style: TextStyle(fontSize: 14))
               : SimpleTable(
-                  minWidth: 600,
-                  columns: const ['도구', '필요 버전', '이 컴퓨터', '결과'],
+                  minWidth: 760,
+                  columns: const ['도구', '필요 버전', '이 컴퓨터', '설치 위치', '결과'],
                   rows: [
                     for (final t in tools)
                       [
@@ -207,6 +275,7 @@ class _EnvTabState extends State<EnvTab> {
                           DockerRequirement() => '켜져 있어야 해요',
                         }),
                         Text(t.foundVersion ?? '—', style: mono),
+                        SelectableText(t.installPath ?? '—', style: mono.copyWith(fontSize: 12, color: C.muted)),
                         Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [
                           _statusChip(t.status),
                           if (t.message != null) Text(t.message!, style: const TextStyle(fontSize: 12, color: C.muted)),
@@ -228,6 +297,7 @@ class _EnvTabState extends State<EnvTab> {
   Widget _diffPanel() {
     final changes = _changes;
     return Panel(
+      key: _diffKey,
       title: '마지막 성공 때와 달라진 것',
       subtitle: changes == null || changes.isEmpty ? null : '실행이 실패하면 여기부터 보세요',
       titleAction: changes == null || changes.isEmpty ? null : StatusChip('${changes.length}가지', C.warn),
@@ -238,13 +308,7 @@ class _EnvTabState extends State<EnvTab> {
           : changes.isEmpty
               ? const Text('마지막으로 성공했을 때와 같아요.', style: TextStyle(fontSize: 14))
               : Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
-                  SimpleTable(
-                    minWidth: 480,
-                    columns: const ['항목', '지금', '마지막 성공 때'],
-                    rows: [
-                      for (final c in changes) [Text(c.name, style: mono), Text(c.after ?? '없음', style: mono), Text(c.before ?? '없음', style: mono)],
-                    ],
-                  ),
+                  for (final c in changes) EnvChangeTile(key: ValueKey('change-${c.name}'), change: c, requires: _requires),
                 ]),
     );
   }
