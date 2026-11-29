@@ -307,7 +307,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
           padding: EdgeInsets.zero,
           tooltip: placed.pinned ? '고정 풀기' : '고정하기',
           onPressed: () => _place(p.id, (l) => l.setPinned(p.id, !placed.pinned)),
-          icon: Icon(placed.pinned ? Icons.push_pin : Icons.push_pin_outlined, size: 15, color: placed.pinned ? C.primary : C.muted),
+          // 빈 핀(push_pin_outlined)은 Windows 에서 글자("푸")로 그려져 채운 핀을 색만 바꿔 쓴다. 상태는 툴팁·'고정' 묶음 제목으로도 알 수 있다.
+          icon: Icon(Icons.push_pin, size: 15, color: placed.pinned ? C.primary : C.muted),
         ),
       ),
       SizedBox(
