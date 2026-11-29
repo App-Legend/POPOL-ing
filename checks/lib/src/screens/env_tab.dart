@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
+import 'env_change_view.dart';
+
 /// 프로젝트 화면 환경 점검 탭(FR-06·07·16, 목업 v2 4번): 포트, 도구 버전, 마지막 성공 때와 달라진 것.
 ///
 /// 고치기 버튼(설치·버전 바꾸기)은 아직 없다. 내 다른 프로젝트 항목이 포트를 쓸 때만 [그 항목 중지]가 있다.
@@ -45,6 +47,8 @@ class _EnvTabState extends State<EnvTab> {
   String? _toolsError;
   List<_PortRow> _ports = const [];
   List<EnvChange>? _changes;
+  List<Requirement> _requires = const [];
+  final _diffKey = GlobalKey();
   var _diffError = false;
   String? _loadError;
   var _loading = true;
@@ -91,6 +95,7 @@ class _EnvTabState extends State<EnvTab> {
       _toolsError = toolsError;
       _ports = ports;
       _changes = changes;
+      _requires = config?.requires ?? const [];
       _diffError = diffError;
       _loadError = null;
       _loading = false;
@@ -122,15 +127,28 @@ class _EnvTabState extends State<EnvTab> {
   Widget build(BuildContext context) {
     if (_loadError != null) return Text(_loadError!, style: TextStyle(fontSize: 14, color: C.bad.$2));
     if (_loading && _tools == null && _toolsError == null) return const LinearProgressIndicator();
+    final changed = _changes?.length ?? 0;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
-      Row(children: [
-        const Expanded(child: Text('도구와 포트를 확인하고, 마지막으로 성공한 실행과 비교했어요.', style: TextStyle(fontSize: 13, color: C.muted))),
+      Row(spacing: 10, children: [
+        if (changed > 0) StatusChip('달라진 것 $changed', C.warn),
+        Expanded(
+          child: Text(
+            changed > 0 ? '마지막으로 성공한 실행과 달라진 것이 있어요. 실행이 실패하면 여기부터 보세요.' : '도구와 포트를 확인하고, 마지막으로 성공한 실행과 비교했어요.',
+            style: const TextStyle(fontSize: 13, color: C.muted),
+          ),
+        ),
+        if (changed > 0) Btn('자세히 확인하기', small: true, onPressed: _showDiff),
         Btn('환경 다시 점검', small: true, onPressed: _loading ? null : _load),
       ]),
       _portPanel(),
       _toolPanel(),
       _diffPanel(),
     ]);
+  }
+
+  void _showDiff() {
+    final target = _diffKey.currentContext;
+    if (target != null) Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 250));
   }
 
   bool _foreign(_PortRow r) => r.usage is PortInUse && r.owner?.projectId != widget.projectId;
@@ -229,6 +247,7 @@ class _EnvTabState extends State<EnvTab> {
   Widget _diffPanel() {
     final changes = _changes;
     return Panel(
+      key: _diffKey,
       title: '마지막 성공 때와 달라진 것',
       subtitle: changes == null || changes.isEmpty ? null : '실행이 실패하면 여기부터 보세요',
       titleAction: changes == null || changes.isEmpty ? null : StatusChip('${changes.length}가지', C.warn),
@@ -239,13 +258,7 @@ class _EnvTabState extends State<EnvTab> {
           : changes.isEmpty
               ? const Text('마지막으로 성공했을 때와 같아요.', style: TextStyle(fontSize: 14))
               : Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
-                  SimpleTable(
-                    minWidth: 480,
-                    columns: const ['항목', '지금', '마지막 성공 때'],
-                    rows: [
-                      for (final c in changes) [Text(c.name, style: mono), Text(c.after ?? '없음', style: mono), Text(c.before ?? '없음', style: mono)],
-                    ],
-                  ),
+                  for (final c in changes) EnvChangeTile(key: ValueKey('change-${c.name}'), change: c, requires: _requires),
                 ]),
     );
   }

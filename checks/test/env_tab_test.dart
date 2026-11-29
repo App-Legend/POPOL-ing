@@ -119,7 +119,7 @@ void main() {
   testWidgets('diff rows', (tester) async {
     await pump(tester, tab(diff: FakeEnvDiff(projects, changes: {_id: [const EnvChange(name: 'node', before: '20.11.1', after: '22.3.0')]})));
     expect(find.text('1가지'), findsOneWidget);
-    expect(find.text('20.11.1'), findsOneWidget);
+    expect(find.text('20.11.1 → 22.3.0'), findsOneWidget);
   });
 
   testWidgets('port probe throws shows unknown, not free', (tester) async {

@@ -29,7 +29,8 @@ class SystemEnvChecker implements EnvChecker {
     ResolveCli? resolve,
     LocateCli? locate,
     this.timeout = const Duration(seconds: 10),
-  })  // ignore: prefer_initializing_formals, 이름 있는 매개변수는 _ 로 시작할 수 없다
+  })
+      // ignore: prefer_initializing_formals, 이름 있는 매개변수는 _ 로 시작할 수 없다
       : _run = run,
         _resolve = resolve ?? resolveCliForPlatform,
         _locate = locate ?? locateCliForPlatform;
