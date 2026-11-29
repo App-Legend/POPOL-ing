@@ -10,10 +10,17 @@ const _shopWeb = ItemRef(projectId: 'shop-clone', serviceId: 'web');
 class _RecordingRunner extends FakeOrchestrator {
   _RecordingRunner(super.projects);
   final stopped = <ItemRef>[];
+  final started = <ItemRef>[];
   @override
   Future<ItemResult> stop(ItemRef item) {
     stopped.add(item);
     return super.stop(item);
+  }
+
+  @override
+  Future<ItemResult> start(ItemRef item) {
+    started.add(item);
+    return super.start(item);
   }
 }
 
@@ -89,10 +96,11 @@ void main() {
     await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5173, pid: 99, processName: 'java')])));
     expect(find.text('사용 중 1'), findsOneWidget);
     expect(find.text('java (PID 99)'), findsOneWidget);
-    expect(find.textContaining('중지'), findsNothing);
+    expect(find.textContaining('중지'), findsNothing, reason: '외부 프로그램은 경고만');
+    expect(find.textContaining('이동'), findsNothing);
   });
 
-  testWidgets('my other project shows stop', (tester) async {
+  testWidgets('my other project: 이동·중지하고 시작, 취소하면 아무것도 안 한다', (tester) async {
     final runner = _RecordingRunner(projects);
     await pump(
       tester,
@@ -102,13 +110,55 @@ void main() {
         runner: runner,
       ),
     );
-    expect(find.text('shop-clone / web 중지'), findsOneWidget);
+    expect(find.text('shop-clone으로 이동'), findsOneWidget);
+    expect(find.text('shop-clone / web 중지하고 web 시작'), findsOneWidget);
     expect(find.textContaining('내 다른 프로젝트'), findsOneWidget);
-    await tester.tap(find.text('shop-clone / web 중지'));
+    await tester.tap(find.text('shop-clone / web 중지하고 web 시작'));
     await tester.pumpAndSettle();
+    expect(find.text('중지하고 web 시작'), findsOneWidget);
     await tester.tap(find.text('취소'));
     await tester.pumpAndSettle();
     expect(runner.stopped, isEmpty, reason: '취소하면 멈추지 않는다');
+    expect(runner.started, isEmpty);
+  });
+
+  testWidgets('AT-17: 확인하면 다른 프로젝트 항목을 멈추고 이 프로젝트 항목을 시작한다', (tester) async {
+    final runner = _RecordingRunner(projects);
+    await pump(
+      tester,
+      tab(
+        ports: FakePortProbe(inUse: [const PortInUse(5173, pid: 4321, processName: 'node')]),
+        runtime: FakeRuntimeQuery(owned: [(port: 5173, pid: 4321, item: _shopWeb)]),
+        runner: runner,
+      ),
+    );
+    await tester.tap(find.text('shop-clone / web 중지하고 web 시작'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('중지하고 web 시작'));
+    await tester.pumpAndSettle();
+    expect(runner.stopped, [_shopWeb]);
+    expect(runner.started, [const ItemRef(projectId: _id, serviceId: 'web')]);
+  });
+
+  testWidgets('비어 있는 포트의 꺼진 내 항목은 [시작], 내 항목이 쓰면 [중지]', (tester) async {
+    final runner = _RecordingRunner(projects);
+    const myWeb = ItemRef(projectId: _id, serviceId: 'web');
+    await pump(
+      tester,
+      tab(
+        ports: FakePortProbe(inUse: [const PortInUse(5173, pid: 10, processName: 'node')]),
+        runtime: FakeRuntimeQuery(owned: [(port: 5173, pid: 10, item: myWeb)]),
+        runner: runner,
+      ),
+    );
+    expect(find.text('중지'), findsOneWidget);
+    expect(find.text('시작'), findsWidgets);
+    await tester.tap(find.text('중지'));
+    await tester.pumpAndSettle();
+    expect(runner.stopped, [myWeb]);
+    await tester.tap(find.text('시작').first);
+    await tester.pumpAndSettle();
+    expect(runner.started, isNotEmpty);
   });
 
   testWidgets('no history', (tester) async {
