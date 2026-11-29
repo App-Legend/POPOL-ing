@@ -213,6 +213,22 @@ void main() {
       expect(input.envChanges?.single.name, 'node');
     });
 
+    test('로그를 못 읽으면 실행기가 원인과 함께 준 근거 줄을 보낸다(카드와 같은 근거)', () async {
+      final failed = ItemResult(
+        item: ref('api'),
+        outcome: ItemOutcome.failed,
+        reason: '시작하자마자 종료됐어요 (종료 코드 1).',
+        cause: const CommandFailed(exitCode: 1, evidence: ["Error: Cannot find module 'express'"]),
+      );
+      final input = await FailureAnalysisInput.collect(item: failed, run: run, projects: projects, logs: FakeLogExcerpt(projects));
+      expect(input.logs, ["Error: Cannot find module 'express'"]);
+      expect(input.prompt, contains("#L1 Error: Cannot find module 'express'"));
+    });
+
+    test('해결 방법은 명령까지 한 단계 안에 쓰라고 지시한다', () {
+      expect(failureAnalysisSystem, contains('명령은 따로 떼지 말고'));
+    });
+
     test('EnvDiff·LogExcerpt 가 없으면 못 읽음으로', () async {
       final input = await FailureAnalysisInput.collect(item: api, run: run, projects: projects);
       expect(input.service?.id, 'api');
