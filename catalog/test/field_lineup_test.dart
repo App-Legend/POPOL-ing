@@ -62,6 +62,14 @@ void main() {
     expect([for (final l in lineup.lanes) l.name], ['fresh']);
   });
 
+  test('a project whose config is broken says so on its lane', () {
+    final broken = CatalogEntry(
+      Project(id: 'broken', name: 'broken', folderPath: '/p', registeredAt: DateTime(2026), configIssues: const [ConfigIssue(path: '', message: 'x')]),
+      RunInfo.none,
+    );
+    expect(fieldLineup([broken], now).lanes.single.status, '설정 오류');
+  });
+
   testWidgets('field fits a 1280x720 window without overflow', (tester) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;

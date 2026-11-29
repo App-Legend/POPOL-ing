@@ -400,7 +400,11 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final label = cardStateLabel(e, now);
     final hasServices = p.config?.services.isNotEmpty ?? false;
     final succeeded = e.run.lastSucceeded;
-    final chip = !hasServices
+    // 설정 파일을 읽지 못했으면 실행 방법이 없는 게 아니라 고칠 곳이 있는 것이다.
+    final issues = p.configIssues.length;
+    final chip = issues > 0
+        ? const StatusChip('설정 오류', C.bad)
+        : !hasServices
         ? const StatusChip('실행 방법 없음', C.idle)
         : switch (cardStateOf(e, now)) {
             CardState.running => StatusChip(label, C.ok),
@@ -421,9 +425,15 @@ class _CatalogScreenState extends State<CatalogScreen> {
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-        Row(spacing: 10, children: [
-          Expanded(child: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
-          chip,
+        Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 10, children: [
+          // 카드가 좁으면 상태 칩을 이름 아래 줄로 내린다. 한 줄에 두면 핀·묶음 버튼까지 있어 이름 칸이 0이 됐다.
+          // Wrap 은 자식 폭을 자기 폭까지로 제한해 긴 이름은 말줄임된다. (카드 높이를 맞추는 IntrinsicHeight 안이라 LayoutBuilder 는 못 쓴다.)
+          Expanded(
+            child: Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              chip,
+            ]),
+          ),
           if (widget.layout != null) ..._placementButtons(p),
           SizedBox(
             width: 26,
@@ -439,7 +449,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
         Text(p.about.summary ?? '설명이 아직 없어요. README에서 가져오거나 직접 적어 주세요.', style: small),
         if (problem != null) Text(problem, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: C.bad.$2)),
         if (p.about.stack.isNotEmpty) Wrap(spacing: 6, runSpacing: 6, children: [for (final s in p.about.stack) Tag(s)]),
-        if (!hasServices)
+        if (issues > 0)
+          Text('설정 파일에 고칠 곳이 $issues개 있어요. [열기]를 눌러 설정 탭에서 확인해 주세요.', style: TextStyle(fontSize: 13.5, color: C.bad.$2))
+        else if (!hasServices)
           const Text('실행 항목이 아직 없어요', style: small)
         else if (last != null)
           Text.rich(TextSpan(style: small, children: [

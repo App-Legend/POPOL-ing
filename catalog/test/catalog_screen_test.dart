@@ -63,6 +63,29 @@ Future<void> tapChip(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets('설정 파일이 깨진 프로젝트는 실행 방법 없음이 아니라 설정 오류로 보인다', (tester) async {
+    final broken = Project(
+      id: 'broken',
+      name: 'broken',
+      folderPath: '/projects/broken',
+      registeredAt: DateTime(2026, 11, 1),
+      configIssues: const [ConfigIssue(path: '', message: 'popoling.yaml 을 읽지 못했어요.', line: 4)],
+    );
+    await open(tester, projects: FakeProjectRepository(projects: [broken]));
+    expect(inCard('broken', find.text('설정 오류')), findsOneWidget);
+    expect(inCard('broken', find.text('실행 방법 없음')), findsNothing);
+    expect(inCard('broken', find.text('설정 파일에 고칠 곳이 1개 있어요. [열기]를 눌러 설정 탭에서 확인해 주세요.')), findsOneWidget);
+  });
+
+  testWidgets('카드가 좁아도 프로젝트 이름이 보인다(핀·묶음 버튼이 있어도)', (tester) async {
+    await open(tester, layout: HomeLayoutStore.memory(), width: 1100);
+    for (final id in ['my-team-project', 'shop-clone', 'weather-bot']) {
+      final name = find.descendant(of: find.byKey(ValueKey('catalog-card-$id')), matching: find.text(id));
+      expect(name, findsOneWidget);
+      expect(tester.getSize(name).width, greaterThan(40), reason: '$id 이름이 잘려 사라지면 안 된다');
+    }
+  });
+
   group('#99 묶음·고정(FR-14)', () {
     testWidgets('AT-35: 핀으로 고정하고 회사 묶음으로 옮기면 고정과 회사에 보인다', (tester) async {
       final layout = HomeLayoutStore.memory();
@@ -202,7 +225,7 @@ void main() {
     );
     final opened = await open(tester, projects: FakeProjectRepository(projects: [broken]), runs: FakeRunInfoSource());
     expect(inCard('broken', find.text('설명이 아직 없어요. README에서 가져오거나 직접 적어 주세요.')), findsOneWidget);
-    expect(inCard('broken', find.text('실행 방법 없음')), findsOneWidget);
+    expect(inCard('broken', find.text('설정 오류')), findsOneWidget); // 실행 방법이 없는 게 아니라 설정 파일에 고칠 곳이 있다
     expect(inCard('broken', find.text('전체 실행')), findsNothing);
     await tester.tap(inCard('broken', find.text('열기')));
     await tester.pumpAndSettle();

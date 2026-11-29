@@ -45,6 +45,7 @@ FieldLineup fieldLineup(List<CatalogEntry> entries, DateTime now) {
 
 FieldRunner _runner(CatalogEntry e) {
   final p = e.project;
+  if (p.configIssues.isNotEmpty) return FieldRunner(name: p.name, status: '설정 오류', pose: FieldPose.empty);
   if (e.serviceCount == 0 && (p.config?.services.isEmpty ?? true)) {
     return FieldRunner(name: p.name, status: '실행 방법 없음', pose: FieldPose.empty);
   }
