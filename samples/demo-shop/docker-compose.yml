@@ -12,3 +12,9 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+    # 이름 있는 볼륨: 이름이 없으면 실행할 때마다 새 볼륨이 생겨 쌓인다(포폴링은 down -v 를 하지 않는다).
+    volumes:
+      - shop-data:/var/lib/postgresql/data
+
+volumes:
+  shop-data:

@@ -6,4 +6,4 @@ if (!process.env.PAYMENT_API_KEY) {
   process.exit(1);
 }
 
-http.createServer((req, res) => res.end('ok')).listen(8092, () => console.log('needs-env: http://localhost:8092 에서 기다리는 중'));
+http.createServer((req, res) => res.end('ok')).listen(18092, () => console.log('needs-env: http://localhost:18092 에서 기다리는 중'));

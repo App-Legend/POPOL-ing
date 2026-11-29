@@ -1,5 +1,6 @@
 # 포폴링 데모 샘플 2: 실패 모음
 # 항목마다 일부러 다른 이유로 실패해요. 실패 안내 카드와 AI 원인 분석을 보여 줄 때 써요.
+# 포트는 다른 프로그램과 덜 겹치는 18090~18092 를 써요(8090 은 Oracle 등이 쓰기도 해요).
 # 서로 기다리지 않아서(dependsOn 없음) [전체 실행]을 누르면 네 개가 모두 한 번씩 시도돼요.
 version: 1
 name: demo-broken
@@ -17,10 +18,10 @@ services:
     type: process
     cwd: ./nomodule
     command: ["node", "app.js"]
-    ports: [8090]
+    ports: [18090]
     ready:
       type: port
-      port: 8090
+      port: 18090
       timeout: 15
 
   # 2. 멈춤: 잘 뜬 뒤 5초쯤 지나 오류를 남기고 종료 코드 1로 꺼져요.
@@ -28,10 +29,10 @@ services:
     type: process
     cwd: ./crash
     command: ["node", "server.js"]
-    ports: [8091]
+    ports: [18091]
     ready:
       type: port
-      port: 8091
+      port: 18091
 
   # 3. .env 없음: .env 파일이 있어야 하는데 .env.example 만 있어요.
   - id: needs-env
@@ -39,10 +40,10 @@ services:
     cwd: ./needs-env
     command: ["node", "server.js"]
     envFile: ./needs-env/.env
-    ports: [8092]
+    ports: [18092]
     ready:
       type: port
-      port: 8092
+      port: 18092
 
   # 4. 포트 충돌: demo-shop 의 web 과 같은 5174 포트를 써요. demo-shop 을 먼저 실행해 두면 부딪혀요.
   - id: port-taken
