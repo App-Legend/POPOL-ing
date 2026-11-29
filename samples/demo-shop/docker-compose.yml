@@ -1,0 +1,14 @@
+# 데모용 DB. 비밀번호 없이(trust) 이 컴퓨터에서만 접속해요. 실제 서비스에서는 이렇게 쓰지 마세요.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_DB: shop
+    ports:
+      - "127.0.0.1:54329:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d shop"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
