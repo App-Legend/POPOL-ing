@@ -46,6 +46,7 @@ void main() {
     expect(app.read<LlmClient>(), isNot(isA<FakeLlmClient>()));
     expect(app.read<HttpProbe>(), isNot(isA<FakeHttpProbe>()));
     expect(app.read<Orchestrator>(), isNot(isA<FakeOrchestrator>()));
+    expect(app.read<QaRunner>(), isNot(isA<FakeQaRunner>()));
   });
 
   test('가짜 Orchestrator 는 바꿔 끼운 ProjectRepository 의 프로젝트를 본다', () async {

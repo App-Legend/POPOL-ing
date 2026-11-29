@@ -10,6 +10,7 @@ import 'package:popoling_catalog/catalog.dart' as catalog;
 import 'package:popoling_checks/checks.dart' as checks;
 import 'package:popoling_compose/compose.dart' as compose;
 import 'package:popoling_project/project.dart' as project;
+import 'package:popoling_qa/qa.dart' as qa;
 import 'package:popoling_runner/runner.dart' as runner;
 
 import 'ai_slots.dart';
@@ -35,6 +36,7 @@ Registry buildRegistry({bool features = true, bool demo = _demo}) {
     runner.register(app);
     checks.register(app);
     compose.register(app);
+    qa.register(app);
     catalog.register(app);
     ai.register(app);
     app.provide<ProjectPanels>(projectPanels(app));
