@@ -89,7 +89,10 @@ class _SettingsTabState extends State<SettingsTab> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
             Text('설정 파일에 고칠 곳이 ${p.configIssues.length}개 있어요', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.bad.$2)),
             for (final i in p.configIssues)
-              Text(i.path.isEmpty ? i.message : '${i.path}: ${i.message}', style: TextStyle(fontSize: 13, color: C.bad.$2)),
+              Text(
+                i.line != null ? '${i.line}번째 줄: ${i.message}' : (i.path.isEmpty ? i.message : '${i.path}: ${i.message}'),
+                style: TextStyle(fontSize: 13, color: C.bad.$2),
+              ),
           ]),
         ),
       Panel(

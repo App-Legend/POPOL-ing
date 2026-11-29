@@ -69,12 +69,41 @@ services:
 
   test('popoling.yaml 이 YAML 로 깨져 있으면 줄 번호와 함께 문제로 담고 등록은 된다', () async {
     final dir = await folder('broken');
-    await File('${dir.path}/popoling.yaml').writeAsString('version: 1\nservices: [\n');
+    await File('${dir.path}/popoling.yaml').writeAsString('version: 1\nservices:\n  - id: web\n    command: ["npm", "dev"\n    type: process\n');
     final project = await repo().addProject(dir.path);
 
     expect(project.config, isNull);
     expect(project.configIssues.single.line, isNotNull);
+    expect(project.configIssues.single.message, "목록을 닫는 ']' 가 없어요.");
     expect(await repo().listProjects(), hasLength(1));
+  });
+
+  test('순환 의존·중복 id 가 있으면 설정과 함께 줄 번호 붙은 문제로 담는다 (AT-10)', () async {
+    final dir = await folder('cycle');
+    await File('${dir.path}/popoling.yaml').writeAsString('''
+version: 1
+services:
+  - id: a
+    type: process
+    command: ["python", "-V"]
+    dependsOn: [b]
+  - id: b
+    type: process
+    command: ["python", "-V"]
+    dependsOn: [a]
+  - id: a
+    type: process
+    command: ["python", "-V"]
+''');
+    final project = await repo().addProject(dir.path);
+
+    expect(project.config, isNotNull);
+    expect(project.configIssues.map((i) => (i.path, i.line)), [
+      ('services[2].id', 11),
+      ('services[0].dependsOn', 6),
+      ('services[1].dependsOn', 10),
+    ]);
+    expect(project.configIssues.last.message, contains('a → b → a'));
   });
 
   test('popoling.yaml 형식이 틀리면 core 가 찾은 문제를 그대로 담는다', () async {
