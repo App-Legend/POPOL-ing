@@ -196,8 +196,8 @@ class _EnvTabState extends State<EnvTab> {
           : tools == null || tools.isEmpty
               ? const Text('필요한 도구가 적혀 있지 않아요.', style: TextStyle(fontSize: 14))
               : SimpleTable(
-                  minWidth: 600,
-                  columns: const ['도구', '필요 버전', '이 컴퓨터', '결과'],
+                  minWidth: 760,
+                  columns: const ['도구', '필요 버전', '이 컴퓨터', '설치 위치', '결과'],
                   rows: [
                     for (final t in tools)
                       [
@@ -207,6 +207,7 @@ class _EnvTabState extends State<EnvTab> {
                           DockerRequirement() => '켜져 있어야 해요',
                         }),
                         Text(t.foundVersion ?? '—', style: mono),
+                        SelectableText(t.installPath ?? '—', style: mono.copyWith(fontSize: 12, color: C.muted)),
                         Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [
                           _statusChip(t.status),
                           if (t.message != null) Text(t.message!, style: const TextStyle(fontSize: 12, color: C.muted)),

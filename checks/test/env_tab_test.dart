@@ -29,6 +29,14 @@ class _BrokenDiff implements EnvDiff {
   Future<List<EnvChange>?> sinceLastSuccess(String projectId) async => throw StateError('boom');
 }
 
+class _PathChecker implements EnvChecker {
+  @override
+  Future<List<EnvCheckResult>> check(List<Requirement> requires) async => [
+        for (final r in requires)
+          EnvCheckResult(requirement: r, status: EnvStatus.passed, foundVersion: '1.0.0', installPath: r is CliRequirement ? '/opt/bin/${r.cli}' : null),
+      ];
+}
+
 class _BrokenChecker implements EnvChecker {
   @override
   Future<List<EnvCheckResult>> check(List<Requirement> requires) async => throw StateError('boom');
@@ -60,6 +68,12 @@ void main() {
     await pump(tester, tab());
     expect(find.text('3개 모두 맞아요'), findsOneWidget);
     expect(find.text('22.3.0'), findsOneWidget);
+  });
+
+  testWidgets('설치 위치 칸', (tester) async {
+    await pump(tester, tab(env: _PathChecker()));
+    expect(find.text('설치 위치'), findsOneWidget);
+    expect(find.text('/opt/bin/node'), findsOneWidget);
   });
 
   testWidgets('version mismatch shows label and badge', (tester) async {
