@@ -14,6 +14,7 @@ export 'models/llm.dart';
 export 'models/probe.dart';
 export 'models/project.dart';
 export 'models/project_config.dart';
+export 'models/project_scan.dart';
 export 'models/qa.dart';
 export 'models/ready_condition.dart';
 export 'models/requirement.dart';
