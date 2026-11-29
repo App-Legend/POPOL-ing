@@ -167,6 +167,29 @@ void main() {
       expect(await runner.history(SampleProjects.popoling.id), hasLength(1));
     });
 
+    test('이력을 저장하지 못해도 검사 결과는 돌려준다', () async {
+      // 이력 파일 자리에 폴더가 있으면 바꿔 끼우기가 실패한다(파일이 잠긴 것과 같은 경우)
+      await Directory(historyFile.path).create();
+      final runner = runnerWith(http: FakeHttpProbe(responses: {'http://localhost:8080/actuator/health': 200}));
+
+      final run = await runner.runChecks(SampleProjects.myTeamProject.id);
+
+      expect(run.results.first.status, QaStatus.passed);
+      expect(await runner.history(SampleProjects.myTeamProject.id), isEmpty);
+    });
+
+    test('이력 파일을 읽지 못하면 빈 이력으로 보고, 그동안의 이력을 덮어쓰지 않는다', () async {
+      await runnerWith().runChecks(SampleProjects.myTeamProject.id);
+      final saved = await historyFile.readAsString();
+      final locked = runnerWith(store: QaHistoryStore(() async => throw const FileSystemException('잠김')));
+
+      expect(await locked.history(SampleProjects.myTeamProject.id), isEmpty);
+      final run = await locked.runChecks(SampleProjects.myTeamProject.id);
+
+      expect(run.results, isNotEmpty);
+      expect(await historyFile.readAsString(), saved);
+    });
+
     test('이력 파일이 깨져 있으면 빈 이력으로 보고, 다음 검사부터 새로 쓴다', () async {
       await historyFile.writeAsString('{깨짐');
       final runner = runnerWith();

@@ -1,6 +1,8 @@
 // 이름 있는 매개변수는 _ 로 시작할 수 없어서 생성자에서 옮겨 담는다.
 // ignore_for_file: prefer_initializing_formals
 
+import 'dart:io';
+
 import 'package:popoling_core/contracts.dart';
 
 import 'qa_history_store.dart';
@@ -40,7 +42,11 @@ class SystemQaRunner implements QaRunner {
     // 한 줄로 하나씩 검사한다. 같은 서버에 한꺼번에 몰리지 않게, 결과 순서도 checks 그대로.
     final results = <QaResult>[for (final check in checks) await _check(check)];
     final run = QaRun(projectId: projectId, startedAt: startedAt, trigger: trigger, results: List.unmodifiable(results));
-    await _store.add(run);
+    try {
+      await _store.add(run);
+    } on FileSystemException {
+      // 이력 파일이 잠겼거나(백신 등) 못 쓰면 이번 결과만 이력에 빠진다. 검사 결과는 그대로 돌려준다.
+    }
     return run;
   }
 

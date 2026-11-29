@@ -18,15 +18,22 @@ class QaHistoryStore {
   /// 쓰기를 한 줄로 세운다. 동시에 두 번 쓰면 한쪽이 사라지므로.
   Future<void> _writing = Future.value();
 
-  /// 최근 것이 앞에 온다. 없으면 빈 목록.
+  /// 최근 것이 앞에 온다. 없거나 파일을 못 읽으면 빈 목록.
   Future<List<QaRun>> read(String projectId) async {
     await _writing.catchError((_) {});
-    final runs = (await _readAll())[projectId];
+    final Object? runs;
+    try {
+      runs = (await _readAll())[projectId];
+    } on FileSystemException {
+      return const []; // 잠겼거나 권한이 없음. 이력을 못 보여 줄 뿐 검사는 계속 쓸 수 있다.
+    }
     if (runs is! List) return const [];
     return List.unmodifiable(runs.map(_runFromJson).nonNulls);
   }
 
-  /// [run] 을 맨 앞에 더한다.
+  /// [run] 을 맨 앞에 더한다. 파일을 못 읽거나 못 쓰면 [FileSystemException] 을 낸다.
+  ///
+  /// 못 읽었을 때 빈 이력으로 보고 쓰면 그동안의 이력이 지워지므로, 그때는 쓰지 않는다.
   Future<void> add(QaRun run) {
     final next = _writing.then((_) async {
       final all = await _readAll();
@@ -43,6 +50,7 @@ class QaHistoryStore {
     return next;
   }
 
+  /// 깨진 파일은 빈 이력으로 본다. 파일을 못 읽으면 [FileSystemException] 을 그대로 낸다.
   Future<Map<String, Object?>> _readAll() async {
     final file = await _file();
     if (!await file.exists()) return {};
