@@ -61,12 +61,12 @@ void main() {
         name: 'bad',
         folderPath: '/projects/bad',
         registeredAt: DateTime(2026),
-        configIssues: const [ConfigIssue(path: 'services[1].dependsOn', message: 'api와 web이 서로를 먼저 시작하라고 되어 있어요.')],
+        configIssues: const [ConfigIssue(path: 'services[1].dependsOn', message: 'api와 web이 서로를 먼저 시작하라고 되어 있어요.', line: 9)],
       ),
     ]);
     await pump(tester, 'bad', repo: repo);
     expect(find.text('설정 파일에 고칠 곳이 1개 있어요'), findsOneWidget);
-    expect(find.textContaining('서로를 먼저 시작하라고'), findsOneWidget);
+    expect(find.text('9번째 줄: api와 web이 서로를 먼저 시작하라고 되어 있어요.'), findsOneWidget);
     expect(find.text('메모 저장'), findsNothing, reason: '읽지 못한 설정 위에 저장하면 원래 내용이 지워진다');
   });
 }

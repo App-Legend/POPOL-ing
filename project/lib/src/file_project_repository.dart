@@ -6,6 +6,8 @@ import 'package:popoling_core/contracts.dart';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
+import 'schema_config_validator.dart';
+
 /// [ProjectRepository] 의 진짜 구현.
 ///
 /// 등록 목록(ID·이름·폴더·등록 시각)은 앱 데이터 폴더의 JSON 파일 하나에 두고,
@@ -195,31 +197,69 @@ class FileProjectRepository implements ProjectRepository {
   }
 
   /// 폴더의 popoling.yaml 을 읽어 붙인다. 없으면 설정 없음, 형식이 틀리면 문제 목록에 담는다(등록은 된다).
+  /// 항목끼리의 관계(순환 의존·중복 id·없는 의존 대상)도 검사해, 문제가 있으면 설정과 함께 담는다(AT-10).
   /// 프로젝트 추가 화면이 등록 전에 실행할 명령을 보여 줄 때도 쓴다.
   static Future<Project> withFolderConfig(Project project) async {
     final file = File('${project.folderPath}${Platform.pathSeparator}$configFileName');
     if (!await file.exists()) {
       return project;
     }
+    final YamlNode doc;
     try {
-      final doc = loadYaml(await file.readAsString(), sourceUrl: file.uri);
-      if (doc is! Map) {
-        return project.copyWith(configIssues: const [
-          ConfigIssue(path: '', message: 'popoling.yaml 의 맨 위는 "이름: 값" 형태여야 해요.'),
-        ]);
-      }
-      return project.copyWith(config: ProjectConfig.fromMap(doc));
+      doc = loadYamlNode(await file.readAsString(), sourceUrl: file.uri);
     } on YamlException catch (e) {
       return project.copyWith(configIssues: [
-        ConfigIssue(path: '', message: 'popoling.yaml 을 읽지 못했어요: ${e.message}', line: e.span == null ? null : e.span!.start.line + 1),
+        ConfigIssue(path: '', message: _yamlMessage(e.message), line: e.span == null ? null : e.span!.start.line + 1),
       ]);
-    } on ConfigFormatException catch (e) {
-      return project.copyWith(configIssues: e.issues);
     } on FileSystemException catch (e) {
       return project.copyWith(configIssues: [
         ConfigIssue(path: '', message: 'popoling.yaml 을 열지 못했어요: ${e.message}'),
       ]);
     }
+    if (doc is! YamlMap) {
+      return project.copyWith(configIssues: const [
+        ConfigIssue(path: '', message: 'popoling.yaml 의 맨 위는 "이름: 값" 형태여야 해요.', line: 1),
+      ]);
+    }
+    try {
+      final config = ProjectConfig.fromMap(doc);
+      return project.copyWith(config: config, configIssues: _withLines(doc, const SchemaConfigValidator().validate(config)));
+    } on ConfigFormatException catch (e) {
+      return project.copyWith(configIssues: _withLines(doc, e.issues));
+    }
+  }
+
+  /// YAML 문법 오류(영어 원문)를 쉬운 한국어로 바꾼다. 모르는 오류는 확인할 곳을 알려 준다.
+  static String _yamlMessage(String raw) {
+    final m = raw.toLowerCase();
+    if (m.contains("']'")) return "목록을 닫는 ']' 가 없어요.";
+    if (m.contains("'}'")) return "묶음을 닫는 '}' 가 없어요.";
+    if (m.contains('duplicate mapping key')) return '같은 이름이 두 번 적혀 있어요. 하나만 남겨 주세요.';
+    if (m.contains('tab')) return '들여쓰기에 탭을 썼어요. 띄어쓰기로 바꿔 주세요.';
+    if (m.contains('mapping values are not allowed')) return "':' 위치나 들여쓰기가 맞지 않아요.";
+    if (m.contains('end of file')) return '파일이 중간에 끝났어요. 닫지 않은 따옴표나 괄호가 있는지 확인해 주세요.';
+    return '형식이 맞지 않아요. 들여쓰기·따옴표·괄호를 확인해 주세요.';
+  }
+
+  /// 줄 번호가 없는 문제에 [ConfigIssue.path] 가 가리키는 곳의 줄 번호를 붙인다.
+  /// 가리키는 값이 파일에 없으면(빠진 필수값 등) 그 위쪽에서 찾은 곳의 줄을 쓴다.
+  static List<ConfigIssue> _withLines(YamlMap doc, List<ConfigIssue> issues) => [
+        for (final i in issues)
+          i.line != null || i.path.isEmpty ? i : ConfigIssue(path: i.path, message: i.message, line: _lineAt(doc, i.path)),
+      ];
+
+  static int? _lineAt(YamlNode root, String path) {
+    YamlNode found = root;
+    for (final key in RegExp(r'[^.\[\]]+').allMatches(path).map((m) => m[0]!)) {
+      final node = switch (found) {
+        YamlMap(:final nodes) => nodes[key],
+        YamlList(:final nodes) => switch (int.tryParse(key)) { final i? when i < nodes.length => nodes[i], _ => null },
+        _ => null,
+      };
+      if (node == null) break;
+      found = node;
+    }
+    return identical(found, root) ? null : found.span.start.line + 1;
   }
 
   void _notify(List<Project> projects) {
