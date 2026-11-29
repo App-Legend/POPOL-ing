@@ -115,6 +115,60 @@ services:
     expect(project.configIssues, isNotEmpty);
   });
 
+  group('앱 밖에서 바뀐 popoling.yaml (FR-13)', () {
+    Future<(FileProjectRepository, Project, File)> setUpProject() async {
+      final dir = await folder('sync');
+      final yaml = File('${dir.path}/popoling.yaml');
+      await yaml.writeAsString('version: 1\nabout:\n  summary: 예전 설명 # 주석\n');
+      final r = repo();
+      return (r, await r.addProject(dir.path), yaml);
+    }
+
+    test('바뀌면 새 설정을 알리고, [다시 불러오기] 전까지 목록은 예전 값이다', () async {
+      final (r, p, yaml) = await setUpProject();
+      final changed = r.watchOutsideChanges(p.id).first.timeout(const Duration(seconds: 10));
+      await Future<void>.delayed(const Duration(milliseconds: 300)); // 폴더를 지켜보기 시작할 때까지
+      await yaml.writeAsString('version: 1\nabout:\n  summary: 새 설명\n');
+
+      expect((await changed).about.summary, '새 설명');
+      expect((await r.getProject(p.id)).about.summary, '예전 설명');
+    });
+
+    test('듣기 전에 이미 바뀌어 있어도 알린다', () async {
+      final (r, p, yaml) = await setUpProject();
+      await yaml.writeAsString('version: 1\nabout:\n  summary: 새 설명\n');
+      final changed = await r.watchOutsideChanges(p.id).first.timeout(const Duration(seconds: 10));
+      expect(changed.about.summary, '새 설명');
+    });
+
+    test('앱이 저장한 변경은 알리지 않는다', () async {
+      final (r, p, _) = await setUpProject();
+      final events = <Project>[];
+      final sub = r.watchOutsideChanges(p.id).listen(events.add);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final a = p.about;
+      await r.updateProject(p.copyWith(config: p.config!.copyWith(about: About(summary: a.summary, memo: '메모'))));
+      await Future<void>.delayed(const Duration(seconds: 1)); // 파일 변경 알림이 늦게 와도 기다린다
+      await sub.cancel();
+      expect(events, isEmpty);
+    });
+
+    test('다시 불러오면 목록과 지켜보는 화면에 새 값이 간다', () async {
+      final (r, p, yaml) = await setUpProject();
+      final lists = <List<Project>>[];
+      final sub = r.watchProjects().listen(lists.add);
+      await yaml.writeAsString('version: 1\nabout:\n  summary: 새 설명\n');
+
+      final reloaded = await r.reloadConfig(p.id);
+      await Future<void>.delayed(Duration.zero);
+      await sub.cancel();
+
+      expect(reloaded.about.summary, '새 설명');
+      expect((await r.getProject(p.id)).about.summary, '새 설명');
+      expect(lists.last.single.about.summary, '새 설명');
+    });
+  });
+
   test('목록 파일이 깨져 있으면 덮어쓰지 않고 알린다', () async {
     await listFile.parent.create(recursive: true);
     await listFile.writeAsString('{망가진 파일');

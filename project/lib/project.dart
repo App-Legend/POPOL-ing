@@ -26,6 +26,9 @@ void register(AppRegistry app) {
     id: 'settings',
     label: '설정',
     order: 30,
-    build: (_, projectId) => SettingsTab(projectId: projectId, projects: app.read<ProjectRepository>()),
+    build: (_, projectId) {
+      final projects = app.read<ProjectRepository>(); // 데모 모드면 가짜 저장소라 파일을 지켜보지 않는다
+      return SettingsTab(projectId: projectId, projects: projects, sync: projects is ConfigFileSync ? projects as ConfigFileSync : null);
+    },
   ));
 }
