@@ -55,6 +55,9 @@ class FolderScan {
 
   final _candidates = <_Candidate>[];
 
+  /// 다 훑은 뒤 뽑힌 파일만 읽어 채운다.
+  final _filesToSend = <ScanFile>[];
+
   ScanReport toReport(String projectId, DateTime at) => ScanReport(
         projectId: projectId,
         scannedAt: at,
@@ -65,7 +68,7 @@ class FolderScan {
         readmeHasRunSteps: readmeHasRunSteps,
         testFileCount: testFileCount,
         hasCi: hasCi,
-        filesToSend: List.unmodifiable(_pickFiles(_candidates)),
+        filesToSend: List.unmodifiable(_filesToSend),
       );
 }
 
@@ -100,7 +103,7 @@ Future<FolderScan> scanFolder(String folderPath, {int maxFiles = 20000}) async {
       // 바로가기(링크)는 따라가지 않는다. 폴더 밖을 가리킬 수 있어서.
       if (entity is Link) continue;
       if (entity is Directory) {
-        if (name == '.git' || here.ignores(path, isDir: true)) continue;
+        if (name == '.git' || _skipDirs.contains(name) || here.ignores(path, isDir: true)) continue;
         await walk(entity, path, here);
       } else if (entity is File) {
         if (name == '.git' || _isEnvFile(name) || here.ignores(path, isDir: false)) continue;
@@ -114,8 +117,17 @@ Future<FolderScan> scanFolder(String folderPath, {int maxFiles = 20000}) async {
   }
 
   await walk(root, '', GitignoreRules());
+  for (final c in _pickFiles(result._candidates)) {
+    final file = await _readPicked(root, c);
+    if (file != null) result._filesToSend.add(file);
+  }
   return result;
 }
+
+/// 내려받거나 빌드로 만들어진 것이 담기는 폴더. `.gitignore` 가 없어도 세지도 고르지도 않는다(기획서 §2 "보내지 않는 것").
+const _skipDirs = {
+  'node_modules', 'build', 'dist', '.dart_tool', 'target', 'vendor', '.venv', '__pycache__', '.next',
+};
 
 /// `.env`·`.env.*` 는 `.gitignore` 가 없어도 세지 않는다. 예시 파일은 센다.
 bool _isEnvFile(String name) {
@@ -130,6 +142,17 @@ Future<String?> _readText(File file) async {
   } on FileSystemException {
     return null;
   } on FormatException {
+    return null;
+  }
+}
+
+/// 글자 파일 내용. 바이너리이거나 못 읽으면 null.
+Future<String?> _readCode(File file) async {
+  try {
+    final bytes = await file.readAsBytes();
+    if (bytes.take(8000).contains(0)) return null;
+    return utf8.decode(bytes, allowMalformed: true);
+  } on FileSystemException {
     return null;
   }
 }
@@ -152,14 +175,8 @@ Future<void> _scanFile(File file, String path, FolderScan out) async {
     return; // 내용은 읽지 않는다.
   }
 
-  final String text;
-  try {
-    final bytes = await file.readAsBytes();
-    if (bytes.take(8000).contains(0)) return; // 바이너리
-    text = utf8.decode(bytes, allowMalformed: true);
-  } on FileSystemException {
-    return;
-  }
+  final text = await _readCode(file);
+  if (text == null) return;
   final lines = text.split('\n');
   final lineCount = text.endsWith('\n') ? lines.length - 1 : lines.length;
   if (lineCount > ScanReport.longFileLines) out.longFiles.add(path);
@@ -171,7 +188,7 @@ Future<void> _scanFile(File file, String path, FolderScan out) async {
   if (!path.contains('/') && lower.startsWith('readme') && _hasRunSteps(lines)) out.readmeHasRunSteps = true;
 
   final kind = _kindOf(path);
-  if (kind != null) out._candidates.add(_Candidate(path, text, kind, lineCount));
+  if (kind != null) out._candidates.add(_Candidate(path, kind, lineCount));
 }
 
 // --- README·테스트·CI ---
@@ -215,10 +232,10 @@ bool _isCiFile(String path) {
 // --- 보낼 파일 고르기 ---
 
 class _Candidate {
-  _Candidate(this.path, this.text, this.kind, this.lines);
+  _Candidate(this.path, this.kind, this.lines);
 
+  /// 내용은 담지 않는다. 뽑힌 것만 [_readPicked] 로 다시 읽는다.
   final String path;
-  final String text;
   final ScanFileReason kind;
   final int lines;
 
@@ -270,7 +287,7 @@ int _entryRank(String path) {
 
 /// 설정 파일 최대 3개 → 시작 파일 최대 2개 → 남은 자리는 남은 설정·시작 파일, 그다음 줄이 많은 코드 파일.
 /// 결과는 [ScanFileReason] 순서로 정렬한다.
-List<ScanFile> _pickFiles(List<_Candidate> all) {
+List<_Candidate> _pickFiles(List<_Candidate> all) {
   int byPath(_Candidate a, _Candidate b) => a.path.compareTo(b.path);
   final configs = all.where((c) => c.kind == ScanFileReason.config).toList()
     ..sort((a, b) {
@@ -297,12 +314,15 @@ List<ScanFile> _pickFiles(List<_Candidate> all) {
       if (r != 0) return r;
       return picked.indexOf(a).compareTo(picked.indexOf(b));
     });
-  return [for (final c in chosen) _toFile(c)];
+  return chosen;
 }
 
-ScanFile _toFile(_Candidate c) {
-  final lines = c.text.split('\n');
-  if (lines.length <= ScanReport.maxLinesPerFile) return ScanFile(path: c.path, text: c.text, reason: c.kind);
+/// 뽑힌 파일만 다시 읽는다. 훑은 뒤 지워졌거나 못 읽게 됐으면 null(그 파일은 빠진다).
+Future<ScanFile?> _readPicked(Directory root, _Candidate c) async {
+  final text = await _readCode(File('${root.path}/${c.path}'));
+  if (text == null) return null;
+  final lines = text.split('\n');
+  if (lines.length <= ScanReport.maxLinesPerFile) return ScanFile(path: c.path, text: text, reason: c.kind);
   return ScanFile(
     path: c.path,
     text: lines.take(ScanReport.maxLinesPerFile).join('\n'),

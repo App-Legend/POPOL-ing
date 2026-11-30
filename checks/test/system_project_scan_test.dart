@@ -59,14 +59,25 @@ void main() {
       ]);
     });
 
-    test('.gitignore 가 없으면 node_modules 는 세지만 .env 는 여전히 뺀다', () async {
+    test('.gitignore 가 없어도 node_modules·build·.env 는 세지 않는다', () async {
       final dir = await folder('shop');
       await ProjectScanSample.write(dir, gitignore: false);
       final r = await scanOf(dir);
 
-      expect(r.secretLines.map((s) => s.path), containsAll(['config/application.yml', 'node_modules/big/index.js']));
-      expect(r.secretLines.map((s) => s.path), isNot(contains('.env')));
-      expect(r.longFiles, containsAll(['build/out.js', 'node_modules/big/index.js']));
+      expect(r.secretLines, const [SecretLine(path: 'config/application.yml', line: 5)]);
+      expect(r.longFiles, isEmpty);
+    });
+
+    test('.gitignore 가 없어도 내려받은 폴더의 긴 파일은 보낼 파일로 고르지 않는다', () async {
+      final dir = await folder('p');
+      final long = List.filled(3000, 'x();').join('\n');
+      const skipped = ['node_modules/lodash', 'build', 'dist', '.dart_tool', 'target', 'vendor/x', '.venv/lib',
+        '__pycache__', '.next'];
+      await write(dir, {'src/util.js': 'a();\nb();\n', for (final d in skipped) '$d/big.js': long});
+      final r = await scanOf(dir);
+
+      expect(r.filesToSend.map((f) => f.path), ['src/util.js']);
+      expect(r.longFiles, isEmpty);
     });
   });
 
@@ -211,6 +222,17 @@ void main() {
         ('src/big.ts', ScanFileReason.large),
         ('src/small.ts', ScanFileReason.large),
       ]);
+    });
+
+    test('뽑힌 파일 내용은 원문 그대로 담는다', () async {
+      final dir = await folder('p');
+      await write(dir, {'package.json': '{"name": "p"}\n', 'src/main.dart': 'void main() {}\n'});
+      final r = await scanOf(dir);
+
+      expect({for (final f in r.filesToSend) f.path: f.text}, {
+        'package.json': '{"name": "p"}\n',
+        'src/main.dart': 'void main() {}\n',
+      });
     });
 
     test('1,000줄 넘는 파일은 앞부분만 담는다', () async {
