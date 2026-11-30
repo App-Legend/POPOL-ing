@@ -66,11 +66,11 @@ enum MergeOutcome {
   /// 화면에서 본 뒤 PR 에 새 커밋이 올라왔다. 다시 확인해야 한다.
   changed,
 
-  /// 연동하지 않았거나 이 저장소에 합칠 권한이 없다.
+  /// 연동하지 않았거나 토큰이 만료됐다. 다시 연동해야 한다.
   noAccess,
 
-  /// 인터넷에 연결되지 않았다.
-  offline,
+  /// 합쳐졌는지 모른다(요청 뒤 연결이 끊김, GitHub 5xx). 목록을 다시 확인해야 한다.
+  unknown,
 }
 
 class MergeResult {

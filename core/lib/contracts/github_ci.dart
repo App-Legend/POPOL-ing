@@ -34,7 +34,7 @@ abstract interface class GitHubCi {
   Future<CiReport> pullRequests(String folder);
 
   /// [pull] 을 GitHub 에서 합친다(FR-20, AT-32). 확인 창은 부르는 쪽이 띄운다.
-  /// CI 가 통과하지 않은 PR 은 GitHub 에 묻지 않고 [MergeOutcome.blocked]. [PullCi.headSha] 를 함께 보내
+  /// CI 가 통과하지 않았거나 [PullCi.headSha] 를 모르는 PR 은 GitHub 에 묻지 않고 [MergeOutcome.blocked]. [PullCi.headSha] 를 함께 보내
   /// 그 사이 새 커밋이 올라왔으면 [MergeOutcome.changed]. 내 컴퓨터 저장소는 바꾸지 않는다. 예외 대신 결과로 돌려준다.
   Future<MergeResult> merge(String folder, PullCi pull);
 }

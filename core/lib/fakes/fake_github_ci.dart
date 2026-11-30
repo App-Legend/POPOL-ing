@@ -65,6 +65,7 @@ class FakeGitHubCi implements GitHubCi {
   Future<MergeResult> merge(String folder, PullCi pull) async {
     if (user == null) return const MergeResult(MergeOutcome.noAccess);
     if (pull.state != CiState.passed) return const MergeResult(MergeOutcome.blocked, message: 'CI가 통과한 PR만 합칠 수 있어요');
+    if (pull.headSha.isEmpty) return const MergeResult(MergeOutcome.blocked, message: '확인한 커밋을 몰라 합칠 수 없어요');
     final reply = mergeReply ?? const MergeResult(MergeOutcome.merged);
     if (reply.outcome == MergeOutcome.merged) merged.add(pull.number);
     return reply;

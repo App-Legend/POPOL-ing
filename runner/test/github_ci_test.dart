@@ -380,11 +380,30 @@ void main() {
       expect((await make().merge(other.path, passed)).outcome, MergeOutcome.noAccess);
     });
 
-    test('서버가 꺼져 있으면 offline', () async {
+    test('연결이 끊기면 합쳐졌는지 모른다(unknown)', () async {
       final ci = make();
       await gh.server.close(force: true);
-      expect((await ci.merge(folder, passed)).outcome, MergeOutcome.offline);
+      expect((await ci.merge(folder, passed)).outcome, MergeOutcome.unknown);
       await gh.start();
+    });
+
+    test('GitHub 가 5xx 로 답하면 합쳐졌는지 모른다(unknown)', () async {
+      gh.mergeStatus = 502;
+      expect((await make().merge(folder, passed)).outcome, MergeOutcome.unknown);
+    });
+
+    test('403 은 다시 연동하라는 대신 GitHub 의 이유와 함께 blocked', () async {
+      gh.mergeStatus = 403;
+      final r = await make().merge(folder, passed);
+      expect(r.outcome, MergeOutcome.blocked);
+      expect(r.message, isNotNull);
+      expect(await tokens.read(), 'gho_secret123');
+    });
+
+    test('본 커밋(headSha)을 모르면 GitHub 에 묻지 않고 blocked', () async {
+      const noSha = PullCi(number: 7, title: 't', head: 'h', base: 'b', url: 'u', state: CiState.passed);
+      expect((await make().merge(folder, noSha)).outcome, MergeOutcome.blocked);
+      expect(gh.mergeBody, isNull);
     });
   });
 
@@ -393,5 +412,16 @@ void main() {
     gh.pulls = [pull(7, 'abc')];
     final p = (await make().pullRequests(repo(root, 'https://github.com/o/r')) as CiPulls).pulls.single;
     expect(p.headSha, 'abc');
+  });
+
+  test('단계가 모두 건너뜀이면 통과가 아니라 CI 없음', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    gh.pulls = [pull(7, 'sk')];
+    gh.checks['sk'] = [
+      run('analyze', 'skipped', '2026-11-30T00:00:00Z', '2026-11-30T00:00:01Z'),
+      run('test', 'skipped', '2026-11-30T00:00:00Z', '2026-11-30T00:00:01Z'),
+    ];
+    final p = (await make().pullRequests(repo(root, 'https://github.com/o/r')) as CiPulls).pulls.single;
+    expect(p.state, CiState.none);
   });
 }

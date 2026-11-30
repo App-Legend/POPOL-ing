@@ -192,6 +192,16 @@ void main() {
       expect(find.text('그 사이 새 커밋이 올라왔어요. 다시 확인해 주세요'), findsOneWidget);
     });
 
+    testWidgets('합쳐졌는지 모르면 목록을 확인하라고 알린다', (t) async {
+      final ci = ci0()..mergeReply = const MergeResult(MergeOutcome.unknown);
+      await show(t, ci);
+      await t.tap(mergeBtn());
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of: find.byType(Dialog), matching: find.text('합치기')));
+      await t.pumpAndSettle();
+      expect(find.text('합쳐졌는지 확인하지 못했어요. 목록을 확인해 주세요'), findsOneWidget);
+    });
+
     testWidgets('GitHub 가 막으면 GitHub 의 이유와 함께 알린다', (t) async {
       final ci = ci0()..mergeReply = const MergeResult(MergeOutcome.blocked, message: 'At least 1 approving review is required');
       await show(t, ci);

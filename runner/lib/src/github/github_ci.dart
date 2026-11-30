@@ -178,7 +178,9 @@ class RunnerGitHubCi implements GitHubCi {
         if (c.status != 200) return await _denied(c);
         final runs = ((c.body as Map)['check_runs'] as List).cast<Map>();
         final jobs = [for (final run in runs) _job(run)];
-        final state = ciStateOf(jobs);
+        // 모두 건너뛴 CI 는 아무것도 확인하지 않았으니 통과로 보지 않는다(합치기 버튼이 걸려 있어서)
+        final allSkipped = runs.isNotEmpty && runs.every((r) => r['status'] == 'completed' && const {'skipped', 'neutral'}.contains(r['conclusion']));
+        final state = allSkipped ? CiState.none : ciStateOf(jobs);
         pulls.add(PullCi(
           number: (p['number'] as num).toInt(),
           title: p['title'] as String? ?? '',
@@ -203,6 +205,8 @@ class RunnerGitHubCi implements GitHubCi {
   @override
   Future<MergeResult> merge(String folder, PullCi pull) async {
     if (pull.state != CiState.passed) return const MergeResult(MergeOutcome.blocked, message: 'CI가 통과한 PR만 합칠 수 있어요');
+    // 본 커밋을 모르면 그 사이 올라온 확인 안 된 커밋까지 합칠 수 있어 묻지 않는다
+    if (pull.headSha.isEmpty) return const MergeResult(MergeOutcome.blocked, message: '확인한 커밋을 몰라 합칠 수 없어요. 새로고침해 주세요');
     final url = await git.remoteUrl(folder);
     final repo = url == null ? null : parseGitHubRepo(url);
     final token = await _token();
@@ -210,7 +214,7 @@ class RunnerGitHubCi implements GitHubCi {
     try {
       // sha 를 함께 보내, 화면에서 본 뒤 새 커밋이 올라왔으면 GitHub 가 409 로 거절하게 한다
       final r = await _put('/repos/${repo.owner}/${repo.repo}/pulls/${pull.number}/merge', token,
-          {'merge_method': 'merge', if (pull.headSha.isNotEmpty) 'sha': pull.headSha});
+          {'merge_method': 'merge', 'sha': pull.headSha});
       if (r.status == 200) return const MergeResult(MergeOutcome.merged);
       if (r.status == 409) return const MergeResult(MergeOutcome.changed);
       if (r.rateLimited) return const MergeResult(MergeOutcome.blocked, message: 'GitHub 요청 한도를 넘었어요. 잠시 뒤 다시 해 주세요');
@@ -218,12 +222,14 @@ class RunnerGitHubCi implements GitHubCi {
         await tokens.delete().catchError((_) {});
         return const MergeResult(MergeOutcome.noAccess);
       }
-      if (r.status == 403 || r.status == 404) return const MergeResult(MergeOutcome.noAccess);
-      return MergeResult(MergeOutcome.blocked, message: _githubMessage(r.body));
-    } on _Offline {
-      return const MergeResult(MergeOutcome.offline);
+      if (r.status == 404) return const MergeResult(MergeOutcome.noAccess);
+      // 5xx 는 GitHub 가 이미 합쳤을 수도 있다
+      if (r.status >= 500) return const MergeResult(MergeOutcome.unknown);
+      // 403 은 조직의 외부 앱 제한·읽기 권한·추가 요청 한도 등이라 다시 연동해도 안 풀린다. GitHub 의 이유를 보여 준다
+      return MergeResult(MergeOutcome.blocked, message: _githubMessage(r.body) ?? 'HTTP ${r.status}');
     } on Object {
-      return const MergeResult(MergeOutcome.offline);
+      // 요청을 보낸 뒤 끊겼으면 GitHub 가 이미 합쳤을 수 있어 실패라고 하지 않는다
+      return const MergeResult(MergeOutcome.unknown);
     }
   }
 

@@ -110,7 +110,7 @@ class _CiPanelState extends State<CiPanel> {
     try {
       r = await widget.ci.merge(widget.folder, p);
     } on Object {
-      r = const MergeResult(MergeOutcome.offline); // 계약을 어긴 예외에도 버튼이 멈추지 않게
+      r = const MergeResult(MergeOutcome.unknown); // 계약을 어긴 예외에도 버튼이 멈추지 않게
     } finally {
       if (mounted) setState(() => _merging = false);
     }
@@ -119,8 +119,8 @@ class _CiPanelState extends State<CiPanel> {
       MergeOutcome.merged => '#${p.number}을 ${p.base}에 합쳤어요',
       MergeOutcome.changed => '그 사이 새 커밋이 올라왔어요. 다시 확인해 주세요',
       MergeOutcome.blocked => ['GitHub가 합치기를 막았어요', ?r.message].join(' · '),
-      MergeOutcome.noAccess => '이 저장소의 PR을 합칠 권한이 없어요. GitHub를 다시 연동해 주세요',
-      MergeOutcome.offline => '인터넷에 연결되지 않아 합치지 못했어요',
+      MergeOutcome.noAccess => '이 저장소의 PR을 합칠 수 없어요. GitHub를 다시 연동해 주세요',
+      MergeOutcome.unknown => '합쳐졌는지 확인하지 못했어요. 목록을 확인해 주세요',
     };
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
     await _load();
@@ -179,7 +179,8 @@ class _CiPanelState extends State<CiPanel> {
             child: Text('#${p.number} ${p.title}',
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.text)),
           ),
-          if (p.state == CiState.passed) Btn('합치기', small: true, onPressed: _merging ? null : () => _merge(p)),
+          // 합치는 중·다시 읽는 중에는 막는다(방금 합친 PR 을 또 누르지 않게). 글자로도 알린다
+          if (p.state == CiState.passed) Btn(_merging ? '합치는 중…' : '합치기', small: true, onPressed: _merging || _loading ? null : () => _merge(p)),
           Btn('GitHub에서 보기', small: true, onPressed: () => widget.openUrl(Uri.parse(p.url))),
         ]),
         if (_mergeBlocked[p.state] case final why?) Text(why, style: const TextStyle(fontSize: 12.5, color: C.muted)),
