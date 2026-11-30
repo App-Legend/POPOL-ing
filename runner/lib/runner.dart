@@ -11,6 +11,8 @@ import 'package:popoling_core/contracts.dart';
 
 import 'src/git/git_adapter.dart';
 import 'src/git/runner_file_history.dart';
+import 'src/github/github_ci.dart';
+import 'src/github/token_store.dart';
 import 'src/log/log_store.dart';
 import 'src/log/runner_log_excerpt.dart';
 import 'src/orchestrator/runner_orchestrator.dart';
@@ -54,6 +56,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
   ));
   app.provide<LogExcerpt>(RunnerLogExcerpt(projects: () => app.read<ProjectRepository>(), logs: logs));
   app.provide<FileHistory>(RunnerFileHistory(projects: () => app.read<ProjectRepository>(), git: git));
+  app.provide<GitHubCi>(RunnerGitHubCi(git: git, tokens: SecureTokenStore()));
 
   Object? args(BuildContext context) => ModalRoute.of(context)?.settings.arguments;
   app.route(
@@ -80,7 +83,8 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
         projectId: projectId,
         projects: app.read<ProjectRepository>(),
         git: git,
-        pull: () => orchestrator.pullNow(projectId)),
+        pull: () => orchestrator.pullNow(projectId),
+        ci: app.read<GitHubCi>()),
   ));
 }
 

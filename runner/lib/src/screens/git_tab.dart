@@ -4,10 +4,11 @@ import 'package:popoling_core/ui.dart';
 
 import '../git/git_adapter.dart';
 import 'branch_graph.dart';
+import 'ci_panel.dart';
 
 /// 프로젝트 화면 Git 탭(FR-19, 목업 v2 G 위쪽 "원격과 비교"). 상태와 [최신 코드 받기](#84).
 class GitTab extends StatefulWidget {
-  const GitTab({super.key, required this.projectId, required this.projects, required this.git, this.pull});
+  const GitTab({super.key, required this.projectId, required this.projects, required this.git, this.pull, this.ci});
 
   final String projectId;
   final ProjectRepository projects;
@@ -16,6 +17,9 @@ class GitTab extends StatefulWidget {
   /// [최신 코드 받기]. 없으면 버튼을 그리지 않는다.
   final Future<PullResult?> Function()? pull;
 
+  /// PR의 CI 결과(FR-20). 없으면 'PR과 CI' 패널을 그리지 않는다.
+  final GitHubCi? ci;
+
   @override
   State<GitTab> createState() => _GitTabState();
 }
@@ -23,6 +27,7 @@ class GitTab extends StatefulWidget {
 class _GitTabState extends State<GitTab> {
   GitStatus? _status;
   BranchHistory? _history;
+  String? _folder;
   var _loaded = false;
   var _pulling = false;
   PullResult? _pulled;
@@ -41,6 +46,7 @@ class _GitTabState extends State<GitTab> {
         setState(() {
           _status = s;
           _history = h;
+          _folder = p.folderPath;
         });
       }
     } catch (_) {
@@ -118,11 +124,11 @@ class _GitTabState extends State<GitTab> {
       ]),
     );
     final h = _history;
-    if (h == null) return comparePanel;
+    final ci = widget.ci;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       comparePanel,
-      const SizedBox(height: 16),
-      Panel(title: '브랜치 흐름', child: BranchGraph(history: h)),
+      if (h != null) ...[const SizedBox(height: 16), Panel(title: '브랜치 흐름', child: BranchGraph(history: h))],
+      if (ci != null && _folder != null) ...[const SizedBox(height: 16), CiPanel(ci: ci, folder: _folder!)],
     ]);
   }
 }

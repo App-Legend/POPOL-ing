@@ -78,6 +78,17 @@ class GitAdapter {
 
   static Future<Map<String, String>> _noEnvironment() async => const {};
 
+  /// 원격(origin) 주소. 원격이 없거나 저장소가 아니면 null. 저장소는 바꾸지 않는다.
+  Future<String?> remoteUrl(String folder) async {
+    try {
+      if (!await _isProjectRepository(folder)) return null;
+      final out = (await _git(folder, ['remote', 'get-url', 'origin']))?.trim();
+      return out == null || out.isEmpty ? null : out;
+    } on Object {
+      return null;
+    }
+  }
+
   /// Git 이 없거나 저장소가 아니면 null.
   Future<GitStatus?> status(String folder) async {
     try {

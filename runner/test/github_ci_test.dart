@@ -1,0 +1,314 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:popoling_core/models.dart';
+import 'package:popoling_core/testing.dart';
+import 'package:popoling_runner/src/git/git_adapter.dart';
+import 'package:popoling_runner/src/github/github_ci.dart';
+import 'package:popoling_runner/src/github/token_store.dart';
+
+/// 가짜 GitHub. 웹(`/login/...`)과 API 를 한 서버가 받는다.
+class FakeGitHub {
+  late HttpServer server;
+  String token = 'gho_secret123';
+  String loginReply = 'ok'; // ok | access_denied | expired_token | pending
+  String? deviceError; // 정하면 /login/device/code 가 400 과 이 error 로 답한다
+  bool rateLimited = false; // API 가 403 + x-ratelimit-remaining: 0 으로 답한다
+  bool userIsList = false; // /user 가 예상과 다른 형식으로 답한다
+  int? status; // 정하면 API 요청이 모두 이 코드로 답한다
+  List<Map<String, Object?>> pulls = [];
+  Map<String, List<Map<String, Object?>>> checks = {};
+
+  Uri get base => Uri.parse('http://${server.address.host}:${server.port}');
+
+  Future<void> start() async {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen(_handle);
+  }
+
+  Future<void> _handle(HttpRequest q) async {
+    final path = q.uri.path;
+    Object? body;
+    var code = 200;
+    if (path == '/login/device/code' && deviceError != null) {
+      q.response
+        ..statusCode = 400
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode({'error': deviceError}));
+      await q.response.close();
+      return;
+    }
+    if (rateLimited && !path.startsWith('/login/')) {
+      q.response
+        ..statusCode = 403
+        ..headers.set('x-ratelimit-remaining', '0')
+        ..write('{"message":"API rate limit exceeded"}');
+      await q.response.close();
+      return;
+    }
+    if (path == '/login/oauth/access_token' && loginReply == '503') {
+      q.response
+        ..statusCode = 503
+        ..write('<html>busy</html>');
+      await q.response.close();
+      return;
+    }
+    if (path == '/user' && userIsList && q.headers.value('authorization') == 'Bearer $token') {
+      body = [];
+    } else if (path == '/login/device/code') {
+      body = {'device_code': 'dc', 'user_code': 'WDJB-MJHT', 'verification_uri': 'https://github.com/login/device', 'expires_in': 900, 'interval': 0};
+    } else if (path == '/login/oauth/access_token') {
+      body = loginReply == 'ok' ? {'access_token': token, 'token_type': 'bearer', 'scope': 'repo'} : {'error': loginReply == 'pending' ? 'authorization_pending' : loginReply};
+    } else if (q.headers.value('authorization') != 'Bearer $token') {
+      code = 401;
+      body = {'message': 'Bad credentials'};
+    } else if (status != null) {
+      code = status!;
+      body = {'message': 'boom $token'};
+    } else if (path == '/user') {
+      body = {'login': 'octo'};
+    } else if (path == '/repos/o/r/pulls') {
+      body = pulls;
+    } else if (path.startsWith('/repos/o/r/commits/') && path.endsWith('/check-runs')) {
+      body = {'check_runs': checks[path.split('/')[5]] ?? []};
+    } else {
+      code = 404;
+      body = {'message': 'Not Found'};
+    }
+    q.response
+      ..statusCode = code
+      ..headers.contentType = ContentType.json
+      ..write(jsonEncode(body));
+    await q.response.close();
+  }
+}
+
+String git(String folder, List<String> args) {
+  final r = Process.runSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args],
+      workingDirectory: folder);
+  if (r.exitCode != 0) throw StateError('git $args: ${r.stderr}');
+  return (r.stdout as String).trim();
+}
+
+/// 원격이 [remote] 인 커밋 하나짜리 저장소.
+String repo(Directory root, String remote) {
+  final dir = Directory('${root.path}${Platform.pathSeparator}repo')..createSync();
+  git(dir.path, ['init', '-q', '-b', 'main']);
+  File('${dir.path}${Platform.pathSeparator}a.txt').writeAsStringSync('1');
+  git(dir.path, ['add', '.']);
+  git(dir.path, ['commit', '-qm', '1']);
+  git(dir.path, ['remote', 'add', 'origin', remote]);
+  return dir.path;
+}
+
+Map<String, Object?> pull(int n, String sha) => {
+      'number': n,
+      'title': 'PR $n',
+      'html_url': 'https://github.com/o/r/pull/$n',
+      'head': {'ref': 'feat/x', 'sha': sha},
+      'base': {'ref': 'dev'},
+    };
+
+Map<String, Object?> run(String name, String? conclusion, String start, String? end) => {
+      'name': name,
+      'status': end == null ? 'in_progress' : 'completed',
+      'conclusion': conclusion,
+      'started_at': start,
+      'completed_at': end,
+      'html_url': 'https://github.com/o/r/runs/1',
+    };
+
+/// 보안 저장소를 읽지 못하는 컴퓨터(키체인 잠김 등).
+class BrokenTokenStore implements TokenStore {
+  @override
+  Future<String?> read() => Future.error(StateError('keychain'));
+  @override
+  Future<void> write(String token) => Future.error(StateError('keychain'));
+  @override
+  Future<void> delete() async {}
+}
+
+void main() {
+  late Directory root;
+  late FakeGitHub gh;
+  late TokenStore tokens;
+
+  RunnerGitHubCi make() => RunnerGitHubCi(git: GitAdapter(), tokens: tokens, clientId: 'cid', apiBase: gh.base, webBase: gh.base);
+
+  setUp(() async {
+    root = Directory.systemTemp.createTempSync('popoling_gh_');
+    gh = FakeGitHub();
+    await gh.start();
+    tokens = MemoryTokenStore();
+  });
+  tearDown(() async {
+    await gh.server.close(force: true);
+    root.deleteSync(recursive: true);
+  });
+
+  group('약속', () {
+    gitHubCiContract(() async {
+      root = Directory.systemTemp.createTempSync('popoling_gh_');
+      return GitHubCiFixture(
+          ci: make(), folder: repo(root, 'https://github.com/o/r.git'), denyNextLogin: () async => gh.loginReply = 'access_denied');
+    });
+  });
+
+  test('GitHub 주소만 인정한다', () {
+    expect(parseGitHubRepo('https://github.com/a/b.git'), (owner: 'a', repo: 'b'));
+    expect(parseGitHubRepo('https://github.com/a/b/'), (owner: 'a', repo: 'b'));
+    expect(parseGitHubRepo('git@github.com:a/b'), (owner: 'a', repo: 'b'));
+    expect(parseGitHubRepo('ssh://git@github.com/a/b.git'), (owner: 'a', repo: 'b'));
+    expect(parseGitHubRepo('https://gitlab.com/a/b'), isNull);
+    expect(parseGitHubRepo('https://github.com.evil.com/a/b'), isNull);
+    expect(parseGitHubRepo('https://github.com/a'), isNull);
+  });
+
+  test('원격이 GitHub 가 아니면 notGitHub', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    final r = await make().pullRequests(repo(root, 'https://gitlab.com/o/r.git'));
+    expect(r, isA<CiUnavailable>().having((r) => r.reason, 'reason', CiUnavailableReason.notGitHub));
+  });
+
+  test('PR 과 단계 결과를 읽는다', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    gh.pulls = [pull(7, 'abc')];
+    gh.checks['abc'] = [
+      run('analyze', 'success', '2026-11-30T00:00:00Z', '2026-11-30T00:00:42Z'),
+      run('test (runner)', 'failure', '2026-11-30T00:00:10Z', '2026-11-30T00:02:40Z'),
+    ];
+    final r = await make().pullRequests(repo(root, 'git@github.com:o/r.git')) as CiPulls;
+    final p = r.pulls.single;
+    expect((p.number, p.title, p.head, p.base, p.url), (7, 'PR 7', 'feat/x', 'dev', 'https://github.com/o/r/pull/7'));
+    expect(p.state, CiState.failed);
+    expect(p.duration, const Duration(minutes: 2, seconds: 40));
+    expect(p.jobs.map((j) => (j.name, j.state, j.duration)), [
+      ('analyze', CiState.passed, const Duration(seconds: 42)),
+      ('test (runner)', CiState.failed, const Duration(minutes: 2, seconds: 30)),
+    ]);
+  });
+
+  test('도는 중인 단계가 있으면 도는 중이고 시간이 없다', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    gh.pulls = [pull(1, 's')];
+    gh.checks['s'] = [run('analyze', null, '2026-11-30T00:00:00Z', null)];
+    final p = (await make().pullRequests(repo(root, 'https://github.com/o/r')) as CiPulls).pulls.single;
+    expect((p.state, p.duration, p.jobs.single.duration), (CiState.running, null, null));
+  });
+
+  test('check run 이 없으면 CI 없음', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    gh.pulls = [pull(1, 'none')];
+    final p = (await make().pullRequests(repo(root, 'https://github.com/o/r')) as CiPulls).pulls.single;
+    expect(p.state, CiState.none);
+  });
+
+  test('401 이면 noAccess 이고 토큰을 지운다', () async {
+    tokens = MemoryTokenStore('gho_old');
+    final ci = make();
+    final r = await ci.pullRequests(repo(root, 'https://github.com/o/r'));
+    expect(r, isA<CiUnavailable>().having((r) => r.reason, 'reason', CiUnavailableReason.noAccess));
+    expect(await ci.account(), isNull);
+  });
+
+  test('서버가 꺼져 있으면 offline', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    final folder = repo(root, 'https://github.com/o/r');
+    final ci = make();
+    await gh.server.close(force: true);
+    final r = await ci.pullRequests(folder);
+    expect(r, isA<CiUnavailable>().having((r) => r.reason, 'reason', CiUnavailableReason.offline));
+    await gh.start(); // tearDown 이 닫을 서버
+  });
+
+  test('토큰은 오류 메시지에 들어가지 않는다', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    gh.status = 500;
+    Object? caught;
+    CiReport? r;
+    try {
+      r = await make().pullRequests(repo(root, 'https://github.com/o/r'));
+    } catch (e) {
+      caught = e;
+    }
+    expect('$r $caught', isNot(contains('gho_secret123')));
+    expect(r, isA<CiUnavailable>());
+  });
+
+  test('로그인하면 토큰을 저장하고 이름을 돌려준다', () async {
+    final ci = make();
+    expect(await ci.finishLogin(await ci.startLogin()), 'octo');
+    expect(await tokens.read(), 'gho_secret123');
+  });
+
+  test('만료되면 expired, 저장 안 함', () async {
+    gh.loginReply = 'expired_token';
+    final ci = make();
+    await expectLater(ci.finishLogin(await ci.startLogin()),
+        throwsA(isA<GitHubLoginFailed>().having((e) => e.reason, 'reason', LoginFailure.expired)));
+    expect(await tokens.read(), isNull);
+  });
+
+  test('cancelLogin 하면 cancelled', () async {
+    gh.loginReply = 'pending';
+    final ci = make();
+    final waiting = ci.finishLogin(await ci.startLogin());
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    ci.cancelLogin();
+    await expectLater(waiting, throwsA(isA<GitHubLoginFailed>().having((e) => e.reason, 'reason', LoginFailure.cancelled)));
+  });
+
+  test('Client ID 가 없으면 로그인할 수 없다', () {
+    expect(RunnerGitHubCi(git: GitAdapter(), tokens: tokens, clientId: '').canLogin, isFalse);
+    expect(make().canLogin, isTrue);
+  });
+
+  test('보안 저장소를 읽지 못하면 로그인 안 한 것으로 본다', () async {
+    tokens = BrokenTokenStore();
+    final ci = make();
+    expect(await ci.account(), isNull);
+    final r = await ci.pullRequests(repo(root, 'https://github.com/o/r'));
+    expect(r, isA<CiUnavailable>().having((r) => r.reason, 'reason', CiUnavailableReason.loggedOut));
+  });
+
+  test('로그인 확인 중 서버가 HTML 503 을 주면 GitHubLoginFailed(offline)', () async {
+    gh.loginReply = '503';
+    final ci = make();
+    await expectLater(ci.finishLogin(await ci.startLogin()),
+        throwsA(isA<GitHubLoginFailed>().having((e) => e.reason, 'reason', LoginFailure.offline)));
+  });
+
+  test('토큰을 저장하지 못하면 GitHubLoginFailed', () async {
+    tokens = BrokenTokenStore();
+    final ci = make();
+    await expectLater(ci.finishLogin(await ci.startLogin()), throwsA(isA<GitHubLoginFailed>()));
+  });
+
+  test('/user 응답 형식이 다르면 account 는 null', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    gh.userIsList = true;
+    expect(await make().account(), isNull);
+  });
+
+  test('Device Flow 가 꺼져 있으면 rejected 와 GitHub 오류 이름', () async {
+    gh.deviceError = 'device_flow_disabled';
+    await expectLater(make().startLogin(),
+        throwsA(isA<GitHubLoginFailed>().having((e) => (e.reason, e.code), 'reason', (LoginFailure.rejected, 'device_flow_disabled'))));
+  });
+
+  test('확인 중 모르는 오류는 rejected 와 오류 이름', () async {
+    gh.loginReply = 'incorrect_client_credentials';
+    final ci = make();
+    await expectLater(ci.finishLogin(await ci.startLogin()),
+        throwsA(isA<GitHubLoginFailed>().having((e) => (e.reason, e.code), 'reason', (LoginFailure.rejected, 'incorrect_client_credentials'))));
+  });
+
+  test('요청 한도를 넘으면 rateLimited 이고 토큰은 그대로', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    gh.rateLimited = true;
+    final r = await make().pullRequests(repo(root, 'https://github.com/o/r'));
+    expect(r, isA<CiUnavailable>().having((r) => r.reason, 'reason', CiUnavailableReason.rateLimited));
+    expect(await tokens.read(), 'gho_secret123');
+  });
+}

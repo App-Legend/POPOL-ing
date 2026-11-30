@@ -63,6 +63,7 @@ void _registerDemo(AppRegistry app) {
     ..provide<ItemLauncher>(FakeItemLauncher(projects))
     ..provide<LogExcerpt>(FakeLogExcerpt(projects, logs: _demoLogLines))
     ..provide<FileHistory>(FakeFileHistory(projects))
+    ..provide<GitHubCi>(FakeGitHubCi.withSamples())
     // 등록 분석은 실제 폴더를 훑지 않는다(데모 PC 의 폴더가 화면에 나오지 않게)
     ..provide<ProjectAnalyzer>(FakeProjectAnalyzer())
     ..provide<ProjectAnalysisStore>(FakeProjectAnalysisStore())

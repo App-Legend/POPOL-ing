@@ -1,0 +1,147 @@
+/// GitHub 로그인과 PR 의 CI 결과(FR-20). `GitHubCi` 가 주고받는다.
+library;
+
+/// CI 결과. 화면에는 `통과`·`실패`·`도는 중`·`CI 없음` 글자와 함께 보인다.
+enum CiState { passed, failed, running, none }
+
+/// CI 의 단계 하나(GitHub check run, 예: `analyze`, `test (runner)`).
+class CiJob {
+  const CiJob({required this.name, required this.state, this.duration, required this.url});
+
+  final String name;
+  final CiState state;
+
+  /// 끝나지 않았거나 시작 시각을 모르면 null.
+  final Duration? duration;
+
+  /// GitHub 에서 이 단계를 보는 주소.
+  final String url;
+}
+
+/// 열린 PR 하나와 그 CI 결과.
+class PullCi {
+  const PullCi({
+    required this.number,
+    required this.title,
+    required this.head,
+    required this.base,
+    required this.url,
+    required this.state,
+    this.duration,
+    this.jobs = const [],
+  });
+
+  final int number;
+  final String title;
+
+  /// 합칠 브랜치. 예: `feat/github-ci`
+  final String head;
+
+  /// 합쳐질 브랜치. 예: `dev`
+  final String base;
+
+  /// GitHub 에서 PR 을 보는 주소.
+  final String url;
+
+  /// 단계들로 계산한 전체 결과([ciStateOf]).
+  final CiState state;
+
+  /// 가장 이른 시작부터 가장 늦은 끝까지. 도는 중이거나 단계가 없으면 null.
+  final Duration? duration;
+  final List<CiJob> jobs;
+}
+
+/// 단계들의 결과로 PR 전체 결과를 정한다. 실패가 하나라도 있으면 실패, 도는 중이 있으면 도는 중,
+/// 단계가 없으면 CI 없음, 모두 통과면 통과.
+CiState ciStateOf(List<CiJob> jobs) {
+  if (jobs.isEmpty) return CiState.none;
+  if (jobs.any((j) => j.state == CiState.failed)) return CiState.failed;
+  if (jobs.any((j) => j.state == CiState.running)) return CiState.running;
+  return CiState.passed;
+}
+
+/// CI 결과를 볼 수 없는 이유.
+enum CiUnavailableReason {
+  /// 원격(origin)이 없거나 GitHub 주소가 아니다.
+  notGitHub,
+
+  /// GitHub 에 로그인하지 않았다.
+  loggedOut,
+
+  /// 로그인이 만료됐거나 이 저장소를 볼 권한이 없다.
+  noAccess,
+
+  /// 인터넷에 연결되지 않았다.
+  offline,
+
+  /// GitHub 요청 한도를 넘었다. 다시 로그인해도 풀리지 않고 시간이 지나면 풀린다.
+  rateLimited,
+}
+
+/// `GitHubCi.pullRequests` 의 결과.
+sealed class CiReport {
+  const CiReport();
+}
+
+/// 열린 PR(최근순 최대 10개)과 CI 결과.
+final class CiPulls extends CiReport {
+  const CiPulls(this.pulls);
+
+  final List<PullCi> pulls;
+}
+
+/// 결과를 볼 수 없다. 화면은 [reason] 에 맞는 안내를 한 줄 보여 준다.
+final class CiUnavailable extends CiReport {
+  const CiUnavailable(this.reason);
+
+  final CiUnavailableReason reason;
+}
+
+/// 진행 중인 디바이스 로그인. 사용자는 [verificationUri] 에서 [userCode] 를 넣고 [허용]을 누른다.
+class DeviceLogin {
+  const DeviceLogin({
+    required this.userCode,
+    required this.verificationUri,
+    required this.expiresAt,
+    required this.interval,
+    required this.deviceCode,
+  });
+
+  /// 화면에 보여 줄 코드. 예: `WDJB-MJHT`
+  final String userCode;
+  final String verificationUri;
+  final DateTime expiresAt;
+
+  /// 허용됐는지 다시 물어보는 간격.
+  final Duration interval;
+
+  /// 구현이 쓰는 값. 화면·로그에 보이지 않는다.
+  final String deviceCode;
+
+  @override
+  String toString() => 'DeviceLogin($userCode)';
+}
+
+/// 로그인이 끝나지 못한 이유.
+enum LoginFailure {
+  denied,
+  expired,
+  cancelled,
+  offline,
+
+  /// GitHub 가 로그인 요청 자체를 받지 않았다(Device Flow 꺼짐, Client ID 틀림 등). [GitHubLoginFailed.code] 에 GitHub 의 오류 이름.
+  rejected,
+}
+
+/// 로그인 실패. 메시지에 토큰이나 코드를 넣지 않는다.
+class GitHubLoginFailed implements Exception {
+  const GitHubLoginFailed(this.reason, {this.code});
+
+  final LoginFailure reason;
+
+  /// GitHub 가 준 오류 이름(예: `device_flow_disabled`). 원인을 찾기 쉽게 화면에 함께 보인다. 비밀값은 들어가지 않는다.
+  final String? code;
+
+  @override
+  String toString() => 'GitHubLoginFailed(${reason.name}${code == null ? '' : ', $code'})';
+}
