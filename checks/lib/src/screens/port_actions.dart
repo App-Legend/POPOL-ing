@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:popoling_core/models.dart';
 import 'package:popoling_core/ui.dart';
 
-/// 포트 표 한 줄의 동작(FR-06·AT-17). 버튼은 포폴링이 띄운 내 항목에만 준다. 외부 프로그램은 경고만 한다.
+/// 포트 표 한 줄의 동작(FR-06·AT-03·AT-17). 내 항목은 [중지]/[시작], 외부 프로그램은 PID 를 알 때만 확인 후 [종료하고 시작].
 sealed class PortAction {
   const PortAction();
 }
