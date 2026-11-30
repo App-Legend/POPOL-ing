@@ -30,14 +30,6 @@ void main() {
     expect(() => Registry().read<QaRunner>(), throwsStateError);
   });
 
-  test('가짜 조립에는 가짜 구현과 목업 화면이 들어 있다', () {
-    final app = buildRegistry(features: false);
-    expect(app.read<ProjectRepository>(), isA<FakeProjectRepository>());
-    expect(app.read<QaRunner>(), isA<FakeQaRunner>());
-    expect(app.read<HttpProbe>(), isA<FakeHttpProbe>());
-    expect(app.routes.keys, containsAll(['/', '/dialogs']));
-  });
-
   test('기본 조립은 기능 패키지의 진짜 구현으로 바꿔 끼운다', () {
     final app = buildRegistry();
     expect(app.read<ProjectRepository>(), isNot(isA<FakeProjectRepository>()));
@@ -49,11 +41,16 @@ void main() {
     expect(app.read<QaRunner>(), isNot(isA<FakeQaRunner>()));
   });
 
-  test('가짜 Orchestrator 는 바꿔 끼운 ProjectRepository 의 프로젝트를 본다', () async {
-    final app = buildRegistry(features: false);
-    final real = FakeProjectRepository(existingFolders: ['/projects/new']);
-    app.provide<ProjectRepository>(real);
-    final added = await real.addProject('/projects/new');
-    expect(await app.read<Orchestrator>().lastRun(added.id), isNull); // 옛 저장소를 보면 ProjectNotFoundException
+  test('앱 조립에는 카테고리 선택만 있고 옛 확인 창 시안(/dialogs)은 없다', () {
+    final app = buildRegistry();
+    expect(app.routes.keys, contains('/'));
+    expect(app.routes.keys, isNot(contains('/dialogs')));
+  });
+
+  test('기본 조립에 가짜 구현이 남지 않는다', () {
+    final app = buildRegistry();
+    expect(app.read<PortProbe>(), isNot(isA<FakePortProbe>()));
+    expect(app.read<RuntimeQuery>(), isNot(isA<FakeRuntimeQuery>()));
+    expect(app.read<ProjectScan>(), isNot(isA<FakeProjectScan>()));
   });
 }

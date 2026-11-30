@@ -3,32 +3,38 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling/main.dart';
+import 'package:popoling/registry.dart';
+import 'package:popoling_core/contracts.dart';
+import 'package:popoling_core/fakes.dart';
 import 'package:popoling/screens/splash_screen.dart';
 
-const _routes = ['/', '/dialogs'];
+/// 화면 테스트용 조립. 진짜 구현은 파일·OS 보안 저장소를 써서 테스트 대역(core/fakes)을 넣는다.
+Registry testRegistry() {
+  final projects = FakeProjectRepository.withSamples();
+  final app = Registry()
+    ..provide<ProjectRepository>(projects)
+    ..provide<Orchestrator>(FakeOrchestrator(projects));
+  registerScreens(app);
+  return app;
+}
 
 void main() {
-  // 모든 목업 화면이 데스크톱 기본 크기에서 오류(넘침 포함) 없이 그려지는지 확인한다.
-  for (final route in _routes) {
-    testWidgets('$route 화면이 그려진다', (tester) async {
-      tester.view.physicalSize = const Size(1280, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+  testWidgets('카테고리 선택 화면이 데스크톱 기본 크기에서 오류 없이 그려진다', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
 
-      await tester.pumpWidget(PopolingApp(registry: buildRegistry(features: false), splash: false));
-      if (route != '/') {
-        tester.state<NavigatorState>(find.byType(Navigator)).pushNamed(route);
-        await tester.pumpAndSettle();
-      }
-      expect(tester.takeException(), isNull);
-    });
-  }
+    await tester.pumpWidget(PopolingApp(registry: testRegistry(), splash: false));
+    await tester.pumpAndSettle();
+    expect(find.text('어떤 포트폴리오를 관리할까요?'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('앱은 개발 홈(/home)부터 열리고, 뒤로 가면 카테고리 선택이다', (tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final registry = buildRegistry(features: false)..route('/home', (_) => const Scaffold(body: Text('개발 홈')));
+    final registry = testRegistry()..route('/home', (_) => const Scaffold(body: Text('개발 홈')));
 
     await tester.pumpWidget(PopolingApp(registry: registry, splash: false));
     await tester.pumpAndSettle();

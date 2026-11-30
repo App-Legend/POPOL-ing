@@ -16,7 +16,6 @@ import 'package:popoling_runner/runner.dart' as runner;
 import 'ai_slots.dart';
 import 'registry.dart';
 import 'screens/category_screen.dart';
-import 'screens/dialogs_screen.dart';
 import 'screens/splash_screen.dart';
 
 Future<void> main() async {
@@ -25,26 +24,24 @@ Future<void> main() async {
   runApp(PopolingApp(registry: buildRegistry()));
 }
 
-/// 가짜 구현과 목업 화면을 먼저 깔고, 기능의 `register()` 로 덮어쓴다.
-/// 진짜 기능이 생기면 아래 목록에 `<기능>.register(app);` 한 줄을 더한다.
-/// [features] 가 false 면 가짜와 목업만 깐다(목업 화면 테스트용. 진짜 구현은 파일·OS 보안 저장소를 쓴다).
-Registry buildRegistry({bool features = true, bool demo = _demo}) {
+/// 기능 패키지의 진짜 구현을 엮는다. 새 기능이 생기면 아래 목록에 `<기능>.register(app);` 한 줄을 더한다.
+Registry buildRegistry({bool demo = _demo}) {
   final app = Registry();
-  _registerFakes(app);
-  _registerMockups(app);
-  if (features) {
-    project.register(app);
-    runner.register(app, logsDir: demo ? _demoLogs : null);
-    checks.register(app);
-    compose.register(app);
-    qa.register(app);
-    catalog.register(app);
-    ai.register(app);
-    app.provide<ProjectPanels>(projectPanels(app));
-    if (demo) _registerDemo(app);
-  }
+  registerScreens(app);
+  project.register(app);
+  runner.register(app, logsDir: demo ? _demoLogs : null);
+  checks.register(app);
+  compose.register(app);
+  qa.register(app);
+  catalog.register(app);
+  ai.register(app);
+  app.provide<ProjectPanels>(projectPanels(app));
+  if (demo) _registerDemo(app);
   return app;
 }
+
+/// 기능 패키지에 속하지 않는 앱 화면. 카테고리 선택은 왼쪽 메뉴 "카테고리 · 개발"과 뒤로 가기로 연다.
+void registerScreens(AppRegistry app) => app.route('/', (_) => const CategoryScreen());
 
 /// `flutter run --dart-define=POPOLING_DEMO=true`: 진짜 화면에 샘플 데이터를 넣어 본다(화면 확인·발표 연습용).
 /// 사용자 앱 데이터(등록 목록·실행 기록·환경 기록·AI 기록·로그)는 쓰지 않는다. 로그 탭은 임시 폴더의 샘플 로그를 읽는다.
@@ -119,27 +116,6 @@ const _demoLogLines = {
   ],
 };
 
-void _registerFakes(AppRegistry app) {
-  app.provide<ProjectRepository>(FakeProjectRepository.withSamples());
-  // 다른 가짜도 진짜 ProjectRepository 로 바뀐 뒤의 프로젝트를 보게 한다.
-  final projects = _LazyProjects(app.read<ProjectRepository>);
-  app.provide<ConfigValidator>(FakeConfigValidator());
-  app.provide<QaRunner>(FakeQaRunner(projects));
-  // AI-04 "앱이 확인" 줄. 진짜(C, #107)가 오기 전까지 샘플 프로젝트 하나에 AT-33 결과를 꾸며 둔다.
-  app.provide<ProjectScan>(FakeProjectScan(projects, reports: {
-    SampleProjects.myTeamProject.id: FakeProjectScan.at33Report(SampleProjects.myTeamProject.id),
-  }));
-  app.provide<PortProbe>(FakePortProbe());
-  app.provide<HttpProbe>(FakeHttpProbe());
-  app.provide<RuntimeQuery>(FakeRuntimeQuery());
-  app.provide<Orchestrator>(FakeOrchestrator(projects));
-}
-
-void _registerMockups(AppRegistry app) {
-  app.route('/', (_) => const CategoryScreen());
-  app.route('/dialogs', (_) => const DialogsScreen());
-}
-
 class PopolingApp extends StatelessWidget {
   PopolingApp({super.key, required this.registry, this.splash = true});
 
@@ -163,32 +139,7 @@ class PopolingApp extends StatelessWidget {
         },
         routes: registry.routes,
         // 앱은 개발 홈부터 연다(카테고리는 개발 하나뿐이라). 카테고리 선택(`/`)은 왼쪽 메뉴 "카테고리 · 개발"이나 뒤로 가기로 연다.
-        // 개발 홈이 없는 목업 모드(features: false)는 카테고리 선택부터.
+        // 개발 홈이 없는 조립(화면 테스트)은 카테고리 선택부터.
         initialRoute: registry.routes.containsKey('/home') ? '/home' : '/',
       );
-}
-
-/// 쓸 때마다 등록된 [ProjectRepository] 를 꺼내 넘긴다. 가짜 구현이 만들어질 때 아직 교체 전이라서.
-class _LazyProjects implements ProjectRepository {
-  _LazyProjects(this._read);
-
-  final ProjectRepository Function() _read;
-
-  @override
-  Future<List<Project>> listProjects() => _read().listProjects();
-
-  @override
-  Stream<List<Project>> watchProjects() => _read().watchProjects();
-
-  @override
-  Future<Project> getProject(String id) => _read().getProject(id);
-
-  @override
-  Future<Project> addProject(String folderPath, {String? name}) => _read().addProject(folderPath, name: name);
-
-  @override
-  Future<Project> updateProject(Project project) => _read().updateProject(project);
-
-  @override
-  Future<void> removeProject(String id) => _read().removeProject(id);
 }
