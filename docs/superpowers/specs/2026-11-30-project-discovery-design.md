@@ -1,0 +1,184 @@
+# 프로젝트 찾기·실행 방법 자동 채우기 설계
+
+- 날짜: 2026-11-30
+- 상태: 초안(승인 대기)
+- 관련: 기획서 비목표 "실행 명령 자동 감지·추천", AI-01 프로젝트 파악(둘 다 MVP 직후 → MVP로 올림)
+
+## 1. 왜 필요한가
+
+지금은 프로젝트를 등록해도 폴더에 `popoling.yaml`이 없으면 실행 항목이 0개다. 대시보드에는 "실행 항목이 아직 없어요. popoling.yaml 에 실행 방법을 적어 주세요."만 뜨고, 설정 탭도 아직 실행 항목을 편집하지 못한다(#92). 사용자는 YAML을 손으로 써야 한다.
+
+포폴링의 취지는 "등록만 하면 알아서 기술 스택·실행 방법을 파악해 실행해 주는 것"이다. 사용자가 설정 파일을 직접 쓰게 하면 이 취지와 맞지 않고, 터미널이 익숙하지 않은 팀원은 여기서 멈춘다.
+
+그리고 `popoling.yaml`은 포폴링이 만드는 파일이라, 처음 등록하는 프로젝트에 이 파일이 있을 리 없다. 지금 흐름에서는 사실상 모든 신규 등록이 빈 상태에서 시작한다.
+
+## 2. 목표 / 비목표 / 실패 조건
+
+**목표**
+- 내 컴퓨터에서 프로젝트로 보이는 폴더를 찾아 "프로젝트로 보이는 것이 N건 있어요" 목록으로 보여 주고, 골라서 한 번에 등록한다.
+- 등록할 때 앱이 기술 스택(`about.stack`)과 실행 항목(`services`)을 채운다. 먼저 규칙으로, 안 되면 AI(AI-01)로.
+- 폴더를 직접 골라 등록하는 기존 방법도 남긴다. 이 경우에도 같은 자동 채우기를 쓴다.
+
+**비목표**
+- 팀원 간 `popoling.yaml` 공유. 설정은 각자 컴퓨터에만 생기고, 각자 등록할 때 각자 찾는다.
+- 규칙으로 모든 언어·프레임워크 지원. 규칙은 아래 5가지 유형만, 나머지는 AI-01 또는 직접 입력.
+- 실행 항목 편집 화면(#92 범위).
+
+**실패 조건(동작해도 실패로 본다)**
+- 사용자 확인 없이 추측한 명령을 실행한다.
+- 사용자 저장소에 git 변경(새 파일·`.gitignore` 수정)이 생긴다.
+- 홈 폴더 밖, 시스템 폴더를 훑거나 스캔 중 화면이 멈춘다.
+- `.env` 값이나 API 키가 Gemini로 나간다.
+
+## 3. 사용자 흐름
+
+```
+[프로젝트 추가] 화면
+ ├─ [내 컴퓨터에서 찾기]
+ │    → "홈 폴더(~/) 아래를 훑어요. 문서·데스크톱 접근을 macOS가 물을 수 있어요." [시작] [취소]
+ │    → 진행: "훑는 중… 412개 폴더 · 찾은 프로젝트 7건"  [멈추기]
+ │    → 결과: "프로젝트로 보이는 것이 7건 있어요"
+ │         ☑ my-team-project   ~/dev/my-team-project   Spring Boot · React   실행 항목 3개
+ │         ☑ blog              ~/dev/blog              Next.js               실행 항목 1개
+ │         ☐ thesis-scripts    ~/Documents/thesis      (실행 방법 못 찾음)   [AI로 파악하기]
+ │         ⓘ shop (이미 등록됨)
+ │       [선택한 2개 등록]
+ │    → 실행될 명령 확인 창(프로젝트별 명령 목록) [취소] [등록]
+ │    → 등록 후 홈(개발 홈)으로
+ └─ [폴더 직접 고르기]  (기존 흐름 + 자동 채우기)
+      → 폴더에 popoling.yaml 있음: 지금처럼 그 파일을 읽어 확인 창
+      → 없음: 규칙으로 초안 → 못 찾으면 [AI로 파악하기] 제안 / [비워 두고 등록]
+      → 실행될 명령 확인 창 → 등록
+```
+
+`popoling.yaml`이 이미 있는 폴더(목록에서 뺐다가 다시 등록하는 경우, `samples/`)는 찾기·채우기를 건너뛰고 그 파일을 쓴다.
+
+대시보드 빈 상태 문구는 "실행 방법을 아직 못 찾았어요." + [실행 방법 찾기](규칙 다시 → AI-01) 버튼으로 바꾼다.
+
+## 4. 동작 규칙
+
+### 4-1. 프로젝트 찾기(스캔)
+
+- **훑는 범위:** 홈 폴더 아래만. 컴퓨터 전체는 몇 분씩 걸리고 쓸데없는 결과가 많다.
+- **건너뛰는 폴더(이름 기준, OS 분기 없음):** 숨김 폴더(`.`으로 시작), `node_modules`, `Library`, `AppData`, `.Trash`, `build`, `dist`, `target`, `vendor`, `venv`, `.venv`, `Pods`, `Applications`.
+- **프로젝트로 보는 기준:** 폴더에 아래 중 하나가 있으면 프로젝트다. 프로젝트를 찾으면 그 안으로는 더 내려가지 않는다(모노레포는 저장소 하나로 묶임).
+  - `.git` 폴더
+  - `package.json`, `pubspec.yaml`, `pom.xml`, `build.gradle`, `build.gradle.kts`, `pyproject.toml`, `requirements.txt`, `docker-compose.yml`, `docker-compose.yaml`, `compose.yaml`
+- **깊이 제한:** 홈 기준 6단계까지(builder가 조정 가능).
+- **이미 등록된 폴더**는 결과에 "이미 등록됨"으로 표시하고 체크할 수 없다.
+- **진행·중단:** 찾는 대로 하나씩 목록에 흘려보낸다(Stream). [멈추기]를 누르면 그때까지 찾은 것으로 끝낸다. 무거운 일은 isolate에서 돌려 화면이 멈추지 않게 한다(`checks/` `SystemProjectScan`과 같은 방식).
+- 읽을 수 없는 폴더는 조용히 건너뛴다.
+
+### 4-2. 규칙으로 채우기
+
+폴더 맨 위(프로젝트 루트)와 한 단계 아래 하위 폴더(예: `frontend/`, `backend/`, `api/`)의 파일을 본다. 찾은 것마다 `ProcessService`/`ComposeService` 하나.
+
+| 보이는 파일 | 스택 태그 | 실행 항목 |
+|---|---|---|
+| `package.json` | Node.js + 의존성에 따라 React·Next.js·Vue·Vite·Express | `scripts`에 `dev`가 있으면 `["npm","run","dev"]`, 없고 `start`가 있으면 `["npm","start"]`. 둘 다 없으면 항목 없음. `pnpm-lock.yaml`/`yarn.lock`이 있으면 `pnpm`/`yarn` |
+| `docker-compose.yml` 등 | Docker | `type: compose`, `file: ./<파일명>` |
+| `pubspec.yaml` | Flutter(또는 Dart) | Flutter면 `["flutter","run"]` |
+| `pyproject.toml`/`requirements.txt` | Python + Django·FastAPI·Flask | `manage.py` → `["python","manage.py","runserver"]`, `main.py`/`app.py` → `["python","<파일>"]` |
+| `build.gradle(.kts)`/`pom.xml` | Java/Kotlin + Spring Boot | `gradlew` 있으면 `["./gradlew","bootRun"]`, `mvnw`면 `["./mvnw","spring-boot:run"]` |
+
+- `cwd`는 그 파일이 있는 폴더(프로젝트 루트 기준 상대 경로).
+- `id`는 하위 폴더 이름(루트면 스택 이름 소문자, 예: `web`). 겹치면 뒤에 숫자.
+- **포트**는 확실할 때만: Vite 5173, Next.js 3000, Django 8000, Spring Boot 8080. `package.json` 스크립트에 `--port N`이 있으면 N. 모르면 비운다.
+- `ready`는 포트가 있으면 포트 열림, 없으면 기본값.
+- Compose와 다른 항목이 함께 있으면 Compose를 먼저 띄우도록 `dependsOn`을 건다.
+- `about.summary`는 `package.json`의 `description` 또는 README 첫 문단 한 줄(있으면).
+- 결과는 `ConfigValidator`로 검증하고, 실패하면 그 항목은 빼고 나머지만 쓴다.
+
+명령은 인자 배열로만 만든다. 셸 문자열(`npm run dev && ...`)은 만들지 않는다.
+
+### 4-3. AI로 파악하기(AI-01)
+
+- 규칙으로 실행 항목을 하나도 못 찾았거나, 사용자가 대시보드에서 [실행 방법 찾기]를 눌렀을 때 버튼이 나온다.
+- 보낼 파일 목록(README, 설정 파일, 의존성 파일, 최대 5개)과 내용을 보여 주고 **[보내기]를 누른 뒤에만** Gemini로 보낸다. `.env`·`.env.*`와 `.gitignore`에 적힌 파일은 고르지 않는다. 비밀값처럼 보이는 줄은 `●●●`로 가린다(AI-04와 같은 방식).
+- Gemini에게 `about`(summary·stack)과 `services` 초안을 정해 둔 YAML 모양으로 받는다. 받은 초안은 규칙 결과와 똑같이 `ConfigValidator`를 거친 뒤 확인 창으로 간다.
+- AI 결과도 "남이 만든 설정"과 같이 취급한다. 확인 없이 저장·실행하지 않는다.
+
+### 4-4. 확인 후 저장
+
+1. 실행될 명령 목록을 확인 창으로 보여 준다(기존 `summarizeCommands` + 확인 창 재사용).
+2. 확인하면 `addProject` → 초안을 넣어 `updateProject`로 폴더에 `popoling.yaml`을 쓴다.
+3. 폴더가 git 저장소(`.git` 폴더가 있음)이고 `popoling.yaml`이 추적되지 않은 새 파일이면 `.git/info/exclude`에 `popoling.yaml` 한 줄을 추가한다(이미 있으면 그대로). `.gitignore`는 건드리지 않는다. 저장소 파일이라 바꾸면 그 자체가 변경으로 보이기 때문이다.
+4. 쓰기에 실패하면 등록은 유지하고 "실행 방법을 저장하지 못했어요" 안내 + 다시 시도.
+
+## 5. 만드는 방법(Approaches)
+
+1. **`core/` 계약 + `project/` 구현 + `ai/` AI-01 (채택)**: 계약만 `core/`에 추가하고, 찾기·규칙·화면은 등록과 `popoling.yaml` 쓰기를 이미 하는 `project/`에 새 파일로 둔다. AI-01은 같은 "초안" 계약을 `ai/`에서 구현한다. 지금 구조와 모듈 경계를 그대로 쓰고 사람별로 동시에 만들 수 있다.
+2. **새 `discover/` 패키지**: 담당 경계는 깔끔하지만 패키지·CI·import 검사 설정이 늘고, 결과는 결국 `project/`가 써야 해서 이점이 작다. 1.5주 일정에 부담.
+3. **`checks/` `scanFolder` 재사용**: 시작은 빠르지만 AI-04 전용 동작(보낼 파일 고르기·비밀값 세기)과 "프로젝트를 찾으면 멈추기"가 섞여 둘 다 복잡해진다.
+
+1번을 골랐다(건우 결정).
+
+## 6. 계약(core, 추가만)
+
+```dart
+/// 프로젝트로 보이는 폴더 하나.
+class DiscoveredProject {
+  final String folderPath;
+  final String name;              // 폴더 이름
+  final List<String> markers;     // 찾은 근거 파일 이름. 예: ['.git','package.json']
+  final String? registeredId;     // 이미 등록돼 있으면 그 ID
+}
+
+/// 내 컴퓨터에서 프로젝트 폴더를 찾는다. 읽기만 하고 아무 데도 보내지 않는다.
+abstract interface class ProjectDiscovery {
+  /// [roots] 아래를 훑으며 찾는 대로 내보낸다. 구독을 취소하면 멈춘다.
+  Stream<DiscoveredProject> discover(List<String> roots);
+}
+
+/// 폴더 → 실행 설정 초안. 규칙 구현(project/)과 AI 구현(ai/)이 같은 모양을 돌려준다.
+class ConfigDraft {
+  final ProjectConfig config;     // about + services
+  final String source;            // 'rules' | 'ai'
+}
+
+abstract interface class ConfigGuesser {
+  /// 못 찾으면 services 가 빈 초안. 명령을 실행하지 않는다. 폴더 밖은 읽지 않는다.
+  Future<ConfigDraft> guess(String folderPath);
+}
+```
+
+- 이름·필드는 builder가 기존 계약 스타일에 맞춰 다듬어도 된다. 가짜 구현(`core/fakes`)과 계약 테스트(`core/testing`)를 함께 둔다.
+- AI-01은 [보내기] 확인을 받아야 하므로 `ConfigGuesser`를 바로 부르지 않고, D가 확인 창 → `LlmClient` → 초안 순으로 감싼다. 화면 연결 방식은 D와 A가 정한다.
+
+## 7. 바뀌는 곳과 담당
+
+| 곳 | 내용 | 담당 |
+|---|---|---|
+| `core/` | 위 계약·모델 추가, 가짜, 계약 테스트 | A |
+| `project/` | 스캔 구현, 규칙 구현, 후보 목록 화면, 등록 화면에 [내 컴퓨터에서 찾기]·자동 채우기, `.git/info/exclude` 쓰기. **새 파일 위주**, `add_project_screen.dart`는 진입 버튼·채우기 연결만 수정 | A (B 패키지라 B에게 알림) |
+| `ai/` | AI-01: 보낼 파일 확인 → Gemini → `ConfigDraft` | D |
+| `runner/` | 대시보드 빈 상태 문구·[실행 방법 찾기] 버튼 | A |
+| `app/` | 진짜 구현 연결(`provide`) | A |
+| 문서 | 기획서: 비목표에서 "실행 명령 자동 감지"·AI-01 제거, FR(프로젝트 찾기·자동 채우기)·AT 추가. 역할분담·일정 | A(PM) |
+
+B에게는 새 일을 주지 않는다.
+
+## 8. 시험(인수 테스트 후보)
+
+- 홈 아래 `~/dev/a`(`package.json`에 `dev` 스크립트), `~/dev/b`(compose), `~/dev/c`(설정 파일 없음, `.git`만)를 두고 찾기 → 3건, a·b는 실행 항목 표시, c는 "못 찾음"+[AI로 파악하기].
+- `node_modules` 안의 `package.json`은 찾지 않는다. 이미 등록된 폴더는 "이미 등록됨".
+- [멈추기] 후 그때까지 찾은 것만 남는다. 스캔 중에도 화면이 반응한다.
+- 등록 후 `git status`에 변경이 없다(`.git/info/exclude`에 `popoling.yaml`).
+- 확인 창에서 [취소]하면 아무것도 등록·저장되지 않는다.
+- AI-01: [보내기] 전에는 네트워크 호출이 없다. 보낸 내용에 `.env` 값이 없다.
+- 규칙 단위 테스트: 표의 유형별 예시 폴더 → 기대 초안.
+
+## 9. 한계
+
+- 규칙에 없는 유형은 AI-01이나 직접 입력에 맡긴다. 포트는 확실할 때만 채운다.
+- 처음 훑을 때 macOS가 문서·데스크톱·다운로드 접근 권한 창을 띄운다.
+- 추측한 명령은 틀릴 수 있다. 반드시 확인 창을 거친다.
+- 설정은 각자 컴퓨터에만 생긴다(팀 공유 없음).
+- 일정: 개발 마감 12/11까지 약 1.5주, A의 남은 이슈가 13개라 부담이 크다. 우선순위는 규칙 채우기(폴더 직접 등록에도 효과) → 찾기 화면 → AI-01.
+
+## 10. builder에게 맡기는 것
+
+- 깊이 제한·건너뛸 폴더 목록 세부, 스택 태그 이름 표기.
+- 후보 목록 화면의 세부 배치(기존 `core/ui` 컴포넌트와 목업 v2 톤을 따른다).
+- 계약 이름·필드 다듬기(추가만, 기존 계약 변경 금지).
+- 여러 개를 한꺼번에 등록할 때 확인 창을 한 번에 보여 줄지 프로젝트별로 보여 줄지(제안: 한 창에 프로젝트별로 묶어서).
