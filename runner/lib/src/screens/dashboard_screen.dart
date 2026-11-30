@@ -559,7 +559,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final s = _selectedService;
     final logs = widget.logs;
     final qa = widget.qa;
-    final health = qa == null ? null : HealthSection(projectId: _id, qa: qa, summary: widget.panels.qaSummary);
+    final health = qa == null ? null : HealthSection(projectId: _id, qa: qa, projects: widget.projects, summary: widget.panels.qaSummary);
     if (s == null || logs == null) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
         const Text('로그가 있는 실행 항목이 없어요.', style: TextStyle(color: C.muted)),

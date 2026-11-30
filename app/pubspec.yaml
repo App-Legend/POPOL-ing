@@ -46,6 +46,8 @@ dependencies:
     path: ../compose
   popoling_project:
     path: ../project
+  popoling_qa:
+    path: ../qa
   popoling_runner:
     path: ../runner
 

@@ -19,6 +19,28 @@ void main() {
     configValidatorContract(() => FakeConfigValidator());
   });
 
+  group('FakeProjectScan', () {
+    projectScanContract(() async {
+      final team = SampleProjects.myTeamProject.id;
+      final noIgnore = SampleProjects.popoling.id;
+      return ProjectScanFixture(
+        scan: FakeProjectScan(FakeProjectRepository.withSamples(), reports: {
+          team: FakeProjectScan.at33Report(team),
+          noIgnore: FakeProjectScan.at33Report(noIgnore, gitignore: false),
+        }),
+        sampleProjectId: team,
+        noGitignoreProjectId: noIgnore,
+      );
+    });
+
+    test('넣어 두지 않은 프로젝트는 빈 결과', () async {
+      final r = await FakeProjectScan(FakeProjectRepository.withSamples()).scan(SampleProjects.algoStudy.id);
+      expect(r.secretLines, isEmpty);
+      expect(r.testFileCount, 0);
+      expect(r.filesToSend, isEmpty);
+    });
+  });
+
   group('FakeQaRunner', () {
     qaRunnerContract(() async => QaRunnerFixture(
           runner: FakeQaRunner(FakeProjectRepository.withSamples()),

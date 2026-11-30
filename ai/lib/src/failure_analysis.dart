@@ -80,6 +80,9 @@ class FailureAnalysisInput {
     } catch (_) {
       lines = null;
     }
+    // 로그를 못 읽었거나 비었으면, 실행기가 원인과 함께 준 근거 줄(이미 가린 것)을 보낸다. 화면의 실패 안내 카드와 같은 근거로 분석하게.
+    final evidence = item.cause?.evidence ?? const <String>[];
+    if ((lines == null || lines.isEmpty) && evidence.isNotEmpty) lines = evidence;
     var envAvailable = envDiff != null;
     List<EnvChange>? changes;
     if (envDiff != null) {
@@ -90,6 +93,18 @@ class FailureAnalysisInput {
       }
     }
     return FailureAnalysisInput(item: item, run: run, service: service, envAvailable: envAvailable, envChanges: changes, logs: lines);
+  }
+
+  /// 분석 기록의 "보낸 것". 실제로 [prompt] 에 담긴 것만 적는다(못 읽은 로그·환경은 빼고).
+  String get sentSummary {
+    final logs = this.logs;
+    final changes = envChanges;
+    return [
+      '실패 이유',
+      if (logs != null && logs.isNotEmpty) '${item.item.serviceId} 로그 ${logs.length}줄(비밀값 가림)',
+      if (envAvailable && changes != null) '달라진 환경 ${changes.length}건',
+      if (service != null) '실행 설정',
+    ].join(', ');
   }
 
   String get prompt {
@@ -187,7 +202,7 @@ const failureAnalysisSystem = '''
 - 터미널을 잘 모르는 사람도 알아듣게 쉬운 한국어 존댓말(~해요)로 쓴다.
 - 원인 후보를 1~3개, 가능성이 높은 것부터 쓴다. 후보마다 원인을 한두 문장으로 쓰고, 가능성(high 또는 possible)을 고른다.
 - 후보마다 근거를 고른다: 로그 줄은 logs 에 #L 번호, 환경 차이는 env 에 #E 번호, 실패 이유를 근거로 쓰면 reason 을 true 로. 근거 없는 후보는 쓰지 않는다.
-- 해결 방법은 사용자가 직접 할 수 있는 일로 1~4단계. 명령이 필요하면 그대로 칠 수 있는 명령을 쓴다.
+- 해결 방법은 사용자가 직접 할 수 있는 일로 1~4단계. 명령이 필요하면 그대로 칠 수 있는 명령을 쓴다. 명령은 따로 떼지 말고 그 단계 안에 함께 쓴다(예: "프로젝트 폴더에서 npm install 을 실행해 주세요.").
 - 데이터를 지우는 명령(예: rm -rf, docker compose down -v)은 제안하지 않는다. 꼭 필요하면 무엇이 지워지는지 먼저 말한다.
 - 로그·설정·환경에 없는 값(버전, 줄 내용, 경로)을 지어내지 않는다.
 - 다른 말 없이 JSON 하나만 답한다: {"candidates":[{"cause":"원인","likelihood":"high","logs":[2],"env":[1],"reason":false,"fixes":["방법"]}]}''';

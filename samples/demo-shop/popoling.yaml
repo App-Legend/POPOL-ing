@@ -1,0 +1,48 @@
+# 포폴링 데모 샘플 1: 정상 실행 (db → api → web)
+# Node 18 이상과 Docker Desktop 만 있으면 돌아가요. npm install 은 필요 없어요.
+version: 1
+name: demo-shop
+about:
+  summary: 포폴링 데모용 작은 쇼핑몰 (db·api·web 세 개를 차례로 띄워요)
+  stack: [Node.js, PostgreSQL]
+  memo: 발표·인수 테스트용 샘플이에요. 비밀값은 없어요.
+requires:
+  - cli: node
+    version: ">=18"
+  - docker: true
+
+services:
+  - id: db
+    type: compose
+    file: ./docker-compose.yml
+    ready:
+      type: compose-healthy
+      timeout: 120
+
+  - id: api
+    type: process
+    cwd: ./api
+    command: ["node", "server.js"]
+    ports: [8081]
+    dependsOn: [db]
+    ready:
+      type: http
+      url: http://localhost:8081/health
+      timeout: 30
+
+  - id: web
+    type: process
+    cwd: ./web
+    command: ["node", "server.js"]
+    ports: [5174]
+    dependsOn: [api]
+    ready:
+      type: port
+      port: 5174
+
+checks:
+  - name: 상점 첫 화면
+    url: http://localhost:5174
+  - name: API 헬스
+    url: http://localhost:8081/health
+    expectStatus: 200

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:popoling_core/contracts.dart';
 
 import '../port_owner/port_owner_lookup.dart';
+import 'cli_location.dart';
 import 'version.dart';
 import 'windows_cli.dart';
 
@@ -13,6 +14,9 @@ export '../port_owner/port_owner_lookup.dart' show RunProcess;
 /// 실행하면 안 되는 경로면 [FormatException].
 typedef ResolveCli = List<String>? Function(String cli, List<String> args);
 
+/// 명령 파일의 위치(설치 위치 칸). 못 찾으면 null.
+typedef LocateCli = String? Function(String cli);
+
 /// 환경 점검(FR-07)의 진짜 구현. `requires` 의 명령을 실제로 실행해 버전을 읽는다.
 ///
 /// - 버전은 `<명령> --version` 의 출력(stdout·stderr)에서 처음 나오는 `x.y(.z)` 로 읽는다.
@@ -20,13 +24,20 @@ typedef ResolveCli = List<String>? Function(String cli, List<String> args);
 /// - 명령 이름은 [_safeName] 만 실행한다. popoling.yaml 은 남이 만든 것일 수 있어서.
 /// - 명령마다 [timeout] 안에 답이 없으면 점검 실패로 본다.
 class SystemEnvChecker implements EnvChecker {
-  SystemEnvChecker({RunProcess run = runProcess, ResolveCli? resolve, this.timeout = const Duration(seconds: 10)})
+  SystemEnvChecker({
+    RunProcess run = runProcess,
+    ResolveCli? resolve,
+    LocateCli? locate,
+    this.timeout = const Duration(seconds: 10),
+  })
       // ignore: prefer_initializing_formals, 이름 있는 매개변수는 _ 로 시작할 수 없다
       : _run = run,
-        _resolve = resolve ?? resolveCliForPlatform;
+        _resolve = resolve ?? resolveCliForPlatform,
+        _locate = locate ?? locateCliForPlatform;
 
   final RunProcess _run;
   final ResolveCli _resolve;
+  final LocateCli _locate;
 
   /// 명령 하나를 기다리는 시간.
   final Duration timeout;
@@ -56,8 +67,13 @@ class SystemEnvChecker implements EnvChecker {
   }
 
   Future<EnvCheckResult> _cli(CliRequirement r) async {
-    EnvCheckResult result(EnvStatus status, {String? found, String? message}) =>
-        EnvCheckResult(requirement: r, status: status, foundVersion: found, message: message);
+    EnvCheckResult result(EnvStatus status, {String? found, String? message}) => EnvCheckResult(
+          requirement: r,
+          status: status,
+          foundVersion: found,
+          message: message,
+          installPath: status == EnvStatus.notInstalled ? null : _where(r.cli),
+        );
     final cli = r.cli;
 
     if (!_safeName.hasMatch(cli) || cli.startsWith('.')) {
@@ -92,10 +108,23 @@ class SystemEnvChecker implements EnvChecker {
       _NotFound() => EnvCheckResult(
           requirement: r, status: EnvStatus.notInstalled, message: 'docker 명령을 찾을 수 없어요. Docker Desktop 을 설치해 주세요.'),
       _Failed() => EnvCheckResult(
-          requirement: r, status: EnvStatus.daemonNotRunning, message: 'Docker 가 꺼져 있어요. Docker Desktop 을 실행해 주세요.'),
+          requirement: r,
+          status: EnvStatus.daemonNotRunning,
+          message: 'Docker 가 꺼져 있어요. Docker Desktop 을 실행해 주세요.',
+          installPath: _where('docker')),
       _Output(:final text) => EnvCheckResult(
-          requirement: r, status: EnvStatus.passed, foundVersion: readVersion(text) ?? text.trim()),
+          requirement: r, status: EnvStatus.passed, foundVersion: readVersion(text) ?? text.trim(), installPath: _where('docker')),
     };
+  }
+
+  /// 설치 위치. 찾다가 문제가 생겨도 점검은 계속한다.
+  String? _where(String cli) {
+    if (!_safeName.hasMatch(cli) || cli.startsWith('.')) return null;
+    try {
+      return _locate(cli);
+    } on Object {
+      return null;
+    }
   }
 
   /// [cli] 를 [args] 로 실행한다. [requireSuccess] 면 종료 코드가 0 이 아닐 때 [_Failed].
