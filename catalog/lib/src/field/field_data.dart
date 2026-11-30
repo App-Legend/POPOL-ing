@@ -165,9 +165,7 @@ const fieldBackground = <PixelRect>[
   (17, 43, 0.8, 8.5, 0xFFE4572E),
   (0, 52, 90, 98, 0xFF2F62A8),
   (0, 52, 90, 1, 0xFFF4E9E2),
-  (0, 76, 90, 1, 0xFFF4E9E2),
-  (0, 100, 90, 1, 0xFFF4E9E2),
-  (0, 124, 90, 1, 0xFFF4E9E2),
+  // 레인 사이 줄은 레인 수에 맞춰 FieldPainter 가 긋는다.
   (0, 148, 90, 1, 0xFFF4E9E2),
   (12, 52, 1, 96, 0xFFF4E9E2),
   (84, 52, 1, 1, 0xFFFFFFFF),
