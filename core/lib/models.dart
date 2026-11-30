@@ -3,6 +3,7 @@ library;
 
 export 'models/check_config.dart';
 export 'models/config_issue.dart';
+export 'models/discovered_project.dart';
 export 'models/docker_blocked.dart';
 export 'models/env_change.dart';
 export 'models/env_check.dart';
@@ -14,6 +15,7 @@ export 'models/file_commit.dart';
 export 'models/llm.dart';
 export 'models/probe.dart';
 export 'models/project.dart';
+export 'models/project_analysis.dart';
 export 'models/project_config.dart';
 export 'models/project_scan.dart';
 export 'models/qa.dart';
