@@ -70,12 +70,54 @@ void main() {
     expect(fieldLineup([broken], now).lanes.single.status, '설정 오류');
   });
 
+  Future<void> pumpField(WidgetTester tester, {bool reduceMotion = false}) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final lineup = fieldLineup([entry('a', running(1)), entry('b', failed())], now);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(disableAnimations: reduceMotion), child: child!),
+      home: Scaffold(body: Row(children: [const Spacer(), FieldPanel(lineup: lineup)])),
+    ));
+  }
+
+  int frameOf(WidgetTester tester) => (tester.widget<CustomPaint>(find.byKey(const ValueKey('field-paint'))).painter! as FieldPainter).frame.value;
+
+  testWidgets('운동장은 1초에 8장면씩 넘어간다', (tester) async {
+    await pumpField(tester);
+    expect(frameOf(tester), 0);
+    await tester.pump(const Duration(milliseconds: 130));
+    expect(frameOf(tester), 1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(frameOf(tester), 1, reason: '8장면을 돌아 같은 장면');
+  });
+
+  testWidgets('애니메이션 줄이기를 켜면 멈춘 그림 그대로', (tester) async {
+    await pumpField(tester, reduceMotion: true);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(frameOf(tester), 0);
+  });
+
+  testWidgets('운동장을 접으면 멈추고, 펼치면 다시 움직인다', (tester) async {
+    await pumpField(tester);
+    await tester.tap(find.byTooltip('운동장 숨기기'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byTooltip('운동장 보기'));
+    await tester.pump();
+    expect(frameOf(tester), 0, reason: '접은 동안은 넘어가지 않았다');
+    await tester.pump(const Duration(milliseconds: 130));
+    expect(frameOf(tester), 1);
+  });
+
   testWidgets('field fits a 1280x720 window without overflow', (tester) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final lineup = fieldLineup([entry('a', running(1)), entry('b', stopped(daysAgo: 200))], now);
     await tester.pumpWidget(MaterialApp(
+      builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(disableAnimations: true), child: child!), // 운동장 애니메이션 끄기(pumpAndSettle 이 끝나게)
+
       theme: buildTheme(),
       home: Scaffold(body: Row(children: [const Spacer(), FieldPanel(lineup: lineup)])),
     ));
