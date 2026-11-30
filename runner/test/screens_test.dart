@@ -126,6 +126,23 @@ class _CrashOrchestrator extends FakeOrchestrator {
   }
 }
 
+/// [unknown] 에 든 항목은 `확인 불가`. 멈추면 실패한다(남의 프로세스일 수 있다).
+class _UnknownOrchestrator extends FakeOrchestrator {
+  _UnknownOrchestrator(super.projects, this.unknown);
+
+  final Set<ItemRef> unknown;
+  final stops = <ItemRef>[];
+
+  @override
+  ItemState stateOf(ItemRef item) => unknown.contains(item) ? ItemState.unknown : super.stateOf(item);
+
+  @override
+  Future<ItemResult> stop(ItemRef item) async {
+    stops.add(item);
+    return super.stop(item);
+  }
+}
+
 /// fetch 하면 [remote] 로 바뀌는 Git 상태.
 class _FakeGit extends GitAdapter {
   _FakeGit(this.current, {this.remote});
@@ -169,7 +186,7 @@ void main() {
     setUp(() => projects = FakeProjectRepository.withSamples());
 
     DashboardScreen dashboard(Orchestrator runner,
-            {PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
+            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
         DashboardScreen(
           projectId: id,
           projects: projects,
@@ -183,6 +200,8 @@ void main() {
           panels: panels,
           setupPanels: setupPanels,
           qa: qa,
+          forget: forget,
+          unknownPid: unknownPid,
         );
 
     testWidgets('머리에 프로젝트 요약 상태를 보여 주고, 전체 실행하면 실행 흐름 카드 상태가 바뀐다', (tester) async {
@@ -406,6 +425,36 @@ void main() {
       await tester.tap(find.text('다시 켜기'));
       await tester.pumpAndSettle();
       expect(runner.stateOf(_web), ItemState.ready);
+    });
+
+    testWidgets('확인 불가면 뜻·PID·직접 확인 방법을 보여 주고, 끄는 버튼 없이 [기록 지우고 다시 시작]만 준다 (AT-07, #102)', (tester) async {
+      final runner = _UnknownOrchestrator(projects, {_web});
+      final forgotten = <ItemRef>[];
+      await pumpScreen(
+        tester,
+        dashboard(runner, unknownPid: (item) => item == _web ? 4242 : null, forget: (item) async {
+          forgotten.add(item);
+          runner.unknown.remove(item);
+        }),
+      );
+      expect(find.textContaining('web · 확인 불가'), findsOneWidget);
+      expect(find.textContaining('끄지 않았어요'), findsOneWidget);
+      expect(find.textContaining('PID 4242'), findsOneWidget);
+      expect(find.text('끄기'), findsNothing);
+      expect(find.widgetWithText(OutlinedButton, '끄기'), findsNothing, reason: '그 프로세스를 끄는 버튼은 없다');
+
+      await tester.tap(find.text('기록 지우고 다시 시작'));
+      await tester.pumpAndSettle();
+      expect(forgotten, [_web]);
+      expect(runner.stateOf(_web), ItemState.ready);
+      expect(runner.stops, isEmpty);
+      expect(find.text('기록 지우고 다시 시작'), findsNothing);
+    });
+
+    testWidgets('기록을 지울 수 없는 실행기면 [기록 지우고 다시 시작] 없이 안내만 보여 준다', (tester) async {
+      await pumpScreen(tester, dashboard(_UnknownOrchestrator(projects, {_web})));
+      expect(find.textContaining('web · 확인 불가'), findsOneWidget);
+      expect(find.text('기록 지우고 다시 시작'), findsNothing);
     });
 
     testWidgets('포트 주인이 내 다른 항목이면 그 항목 중지 버튼을 보여 준다 (AT-17)', (tester) async {

@@ -34,6 +34,8 @@ class DashboardScreen extends StatefulWidget {
     this.setupPanels = const ProjectSetupPanels(),
     this.qa,
     this.usage,
+    this.forget,
+    this.unknownPid,
   });
 
   final String projectId;
@@ -63,6 +65,12 @@ class DashboardScreen extends StatefulWidget {
 
   /// 머리의 사용량 패널(FR-21). 없으면 [사용량] 버튼을 숨긴다.
   final UsageTracker? usage;
+
+  /// `확인 불가` 항목의 실행 기록만 지운다(프로세스는 건드리지 않는다). 없으면 [기록 지우고 다시 시작]을 숨긴다.
+  final Future<void> Function(ItemRef item)? forget;
+
+  /// `확인 불가` 항목의 기록에 남은 PID. 사용자가 직접 찾아보게 알려 준다.
+  final int? Function(ItemRef item)? unknownPid;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -226,6 +234,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _stop(ServiceConfig s) => _run(s.id, () async {
         final r = await widget.runner.stop(_ref(s));
         setState(() => _reasons[r.item] = r.reason);
+      });
+
+  /// `확인 불가` 기록을 지우고 다시 켠다. 예전 프로그램이 아직 포트를 쓰면 포트 충돌 안내로 이어진다.
+  Future<void> _forgetAndStart(Future<void> Function(ItemRef) forget, ServiceConfig s) => _run(s.id, () async {
+        await forget(_ref(s));
+        final r = await widget.runner.start(_ref(s));
+        setState(() => _reasons[r.item] = r.reason);
+        if (widget.runner.stateOf(r.item) == ItemState.portBusy) await _findOwner(r.item);
       });
 
   /// 준비 시간을 넘겨 켜져 있는 항목을 끄고 다시 켠다.
@@ -496,6 +512,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Btn('${portOwnerName(usage)} 종료하고 ${s.id} 시작', small: true, onPressed: busy ? null : () => _endOutsider(s, usage)),
       ]);
     }
+    if (state == ItemState.unknown) {
+      // 남의 프로세스일 수 있으니 끄는 버튼은 주지 않는다(AT-07). 화면에 OS 분기를 두지 않으려고 두 도구 이름을 함께 쓴다.
+      final pid = widget.unknownPid?.call(item);
+      final where = pid == null ? '활동 모니터나 작업 관리자에서' : '활동 모니터나 작업 관리자에서 PID $pid 를 찾아';
+      return _notice(C.idle, [
+        '${s.id} · 확인 불가 · 앱을 다시 켜기 전에 띄운 프로그램이 포폴링이 띄운 것인지 확인할 수 없어요.',
+        '다른 프로그램일 수도 있어서 끄지 않았어요.',
+        '$where 직접 확인해 주세요. 내 프로젝트가 맞으면 거기서 끈 뒤 [기록 지우고 다시 시작]을 눌러 주세요.',
+      ].join('\n'), [
+        if (widget.forget case final forget?) Btn('기록 지우고 다시 시작', small: true, onPressed: busy ? null : () => _forgetAndStart(forget, s)),
+      ]);
+    }
     if (state == ItemState.readyTimeout) {
       // 전체 실행에서 넘긴 것도 보이게 마지막 요약의 이유를 쓴다
       final why = reason ?? _summary?.items.where((r) => r.item == item).firstOrNull?.reason ?? '준비 시간을 넘겼어요.';
@@ -592,7 +620,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               action,
             ]),
             const SizedBox(height: 2),
-            _dotLabel(skipped ? const StatusChip('건너뜀', C.idle) : stateChip(state)),
+            if (state == ItemState.unknown)
+              Tooltip(message: '포폴링이 띄운 프로그램인지 확인할 수 없어 끄지 않았어요. 위 안내를 봐 주세요.', child: _dotLabel(stateChip(state)))
+            else
+              _dotLabel(skipped ? const StatusChip('건너뜀', C.idle) : stateChip(state)),
           ]),
         ),
       ),
