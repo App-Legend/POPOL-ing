@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../contracts/port_probe.dart';
 import '../models/probe.dart';
@@ -26,7 +27,7 @@ class AppPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const _SideMenu(),
+        if (context.getInheritedWidgetOfExactType<_MenuOutside>() == null) const _SideMenu(),
         Expanded(
           child: SingleChildScrollView(
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -70,8 +71,104 @@ class AppPage extends StatelessWidget {
   }
 }
 
+/// 지금 맨 위 화면의 라우트 이름. [AppShell] 의 메뉴가 고른 항목을 표시할 때 쓴다.
+class ShellObserver extends NavigatorObserver {
+  final current = ValueNotifier<String?>(null);
+
+  /// 떠 있는 확인 창·팝업들의 막 색. 비어 있지 않으면 메뉴를 막는다(창의 막이 Navigator 안만 덮어서).
+  final popups = ValueNotifier<List<Color>>(const []);
+
+  void _popup(Route<dynamic> r, {required bool open}) {
+    if (r is! PopupRoute) return;
+    final color = r.barrierColor ?? const Color(0x00000000);
+    final next = [...popups.value];
+    open ? next.add(color) : next.remove(color);
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => popups.value = next);
+    } else {
+      popups.value = next;
+    }
+  }
+
+  void _set(Route<dynamic>? r) {
+    if (r is! PageRoute) return; // 대화상자는 화면이 아니다
+    // Navigator 가 처음 화면을 그리는 도중에 불리면 메뉴를 다시 그릴 수 없어서 그 프레임 뒤로 미룬다.
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => current.value = r.settings.name);
+    } else {
+      current.value = r.settings.name;
+    }
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _popup(route, open: true);
+    _set(route);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _popup(route, open: false);
+    _set(previousRoute);
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => _popup(route, open: false);
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) => _set(newRoute);
+}
+
+/// 화면이 바뀌어도 왼쪽 메뉴가 그대로 있게, 메뉴를 Navigator 밖에 한 번만 그린다. `MaterialApp.builder` 에서 감싼다.
+/// [showMenu] 가 false 인 화면(카테고리 선택 등)에서는 메뉴를 숨긴다.
+class AppShell extends StatelessWidget {
+  const AppShell({super.key, required this.navigatorKey, required this.observer, required this.showMenu, required this.child});
+
+  final GlobalKey<NavigatorState> navigatorKey;
+  final ShellObserver observer;
+  final bool Function(String? route) showMenu;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+        valueListenable: observer.current,
+        builder: (context, route, _) => _MenuOutside(
+          navigatorKey: navigatorKey,
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (showMenu(route))
+              ValueListenableBuilder(
+                valueListenable: observer.popups,
+                builder: (_, popups, menu) => popups.isEmpty
+                    ? menu!
+                    : Stack(children: [
+                        IgnorePointer(child: menu),
+                        // 확인 창의 막과 같은 색으로 덮고, 누르면 아무 일도 하지 않는다
+                        Positioned.fill(child: ColoredBox(key: const ValueKey('menu-blocker'), color: popups.last)),
+                      ]),
+                child: _SideMenu(current: route, outside: true),
+              ),
+            Expanded(key: const ValueKey('shell-body'), child: child), // 메뉴가 생기거나 사라져도 Navigator 를 새로 만들지 않게
+          ]),
+        ),
+      );
+}
+
+class _MenuOutside extends InheritedWidget {
+  const _MenuOutside({required this.navigatorKey, required super.child});
+  final GlobalKey<NavigatorState> navigatorKey;
+  @override
+  bool updateShouldNotify(_MenuOutside oldWidget) => navigatorKey != oldWidget.navigatorKey;
+}
+
+/// 화면 안이면 그 화면의 Navigator, [AppShell] 메뉴처럼 화면 밖이면 앱의 Navigator.
+NavigatorState appNavigator(BuildContext context) =>
+    Navigator.maybeOf(context) ?? context.getInheritedWidgetOfExactType<_MenuOutside>()!.navigatorKey.currentState!;
+
 class _SideMenu extends StatelessWidget {
-  const _SideMenu();
+  const _SideMenu({this.current, this.outside = false});
+
+  /// [AppShell] 이 화면 밖에 그릴 때(outside) 지금 화면 이름을 준다. 아니면 이 메뉴가 들어 있는 화면에서 읽는다.
+  final String? current;
+  final bool outside;
 
   static const _items = [
     ('내 프로젝트', '/home', Icons.folder_outlined),
@@ -81,23 +178,25 @@ class _SideMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final current = ModalRoute.of(context)?.settings.name;
+    final current = outside ? this.current : ModalRoute.of(context)?.settings.name;
+    NavigatorState nav() => appNavigator(context);
     final active = current == '/dashboard' ? '/home' : current;
     final status = ShellScope.statusOf(context);
-    return Container(
-      width: 224,
+    return Material(
       color: C.nav,
+      child: Container(
+      width: 224,
       padding: const EdgeInsets.fromLTRB(10, 14, 10, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         InkWell(
-          onTap: () => Navigator.popUntil(context, (r) => r.isFirst),
+          onTap: () => nav().popUntil((r) => r.isFirst),
           child: const Padding(
             padding: EdgeInsets.fromLTRB(12, 2, 12, 10),
             child: Row(children: [Logo(size: 18), SizedBox(width: 8), Text('포폴링', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: Colors.white))]),
           ),
         ),
         InkWell(
-          onTap: () => go(context, '/'),
+          onTap: () => goWith(nav(), '/'),
           borderRadius: BorderRadius.circular(8),
           child: const Padding(
             padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -118,7 +217,7 @@ class _SideMenu extends StatelessWidget {
               child: InkWell(
                 key: ValueKey('menu-$route'),
                 borderRadius: BorderRadius.circular(8),
-                onTap: () => go(context, route),
+                onTap: () => goWith(nav(), route),
                 child: SizedBox(
                   height: 42,
                   child: Padding(
@@ -139,13 +238,15 @@ class _SideMenu extends StatelessWidget {
           ConstrainedBox(constraints: const BoxConstraints(maxHeight: 360), child: SingleChildScrollView(child: status)),
         ],
       ]),
+      ),
     );
   }
 }
 
 /// 같은 화면이 스택에 있으면 거기로 돌아가고, 없으면 새로 연다.
-void go(BuildContext context, String route) {
-  final nav = Navigator.of(context);
+void go(BuildContext context, String route) => goWith(Navigator.of(context), route);
+
+void goWith(NavigatorState nav, String route) {
   var found = false;
   nav.popUntil((r) {
     if (r.settings.name == route) found = true;
