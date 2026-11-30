@@ -7,6 +7,8 @@ class MainFlutterWindow: NSWindow {
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
+    // 더 줄이면 왼쪽 메뉴·운동장 고정 폭 때문에 가운데 목록이 사라진다. Windows win32_window.cpp 와 같은 크기.
+    self.minSize = NSSize(width: 960, height: 600)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
