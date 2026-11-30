@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_runner/src/git/git_adapter.dart';
 import 'package:popoling_runner/src/screens/branch_graph.dart';
@@ -31,6 +32,31 @@ void main() {
     test('없는 부모는 선을 만들지 않는다', () {
       final l = layoutGraph(BranchHistory(branches: [(name: 'main', tip: 'b')], commits: [gc('b', ['gone'])]));
       expect(l.edges, isEmpty);
+    });
+  });
+
+  group('BranchGraph', () {
+    testWidgets('이름 칸과 지금 내 브랜치를 보여 주고 넓으면 오른쪽 끝부터', (tester) async {
+      final commits = [for (var i = 0; i < 60; i++) gc('c$i', i == 0 ? [] : ['c${i - 1}'])];
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 500,
+            child: BranchGraph(history: BranchHistory(branches: [(name: 'main', tip: 'c59')], commits: commits, current: 'main')),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('main'), findsOneWidget);
+      expect(find.text('지금 내 브랜치'), findsOneWidget);
+      final s = tester.widget<SingleChildScrollView>(find.byType(SingleChildScrollView)).controller!;
+      expect(s.position.maxScrollExtent, greaterThan(0));
+      expect(s.offset, s.position.maxScrollExtent);
+    });
+
+    testWidgets('커밋이 없으면 안내 문구', (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: Scaffold(body: BranchGraph(history: BranchHistory(branches: [], commits: [])))));
+      expect(find.text('최근 30일 동안 커밋이 없어요'), findsOneWidget);
     });
   });
 }

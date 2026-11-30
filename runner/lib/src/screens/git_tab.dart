@@ -3,6 +3,7 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
 import '../git/git_adapter.dart';
+import 'branch_graph.dart';
 
 /// 프로젝트 화면 Git 탭(FR-19, 목업 v2 G 위쪽 "원격과 비교"). 상태와 [최신 코드 받기](#84).
 class GitTab extends StatefulWidget {
@@ -21,6 +22,7 @@ class GitTab extends StatefulWidget {
 
 class _GitTabState extends State<GitTab> {
   GitStatus? _status;
+  BranchHistory? _history;
   var _loaded = false;
   var _pulling = false;
   PullResult? _pulled;
@@ -34,8 +36,13 @@ class _GitTabState extends State<GitTab> {
   Future<void> _load() async {
     try {
       final p = await widget.projects.getProject(widget.projectId);
-      final s = await widget.git.status(p.folderPath);
-      if (mounted) setState(() => _status = s);
+      final (s, h) = await (widget.git.status(p.folderPath), widget.git.history(p.folderPath)).wait;
+      if (mounted) {
+        setState(() {
+          _status = s;
+          _history = h;
+        });
+      }
     } catch (_) {
       // 읽지 못하면 저장소가 아닌 것처럼 보인다
     }
@@ -70,7 +77,7 @@ class _GitTabState extends State<GitTab> {
         : s.behind > 0
             ? TextSpan(children: [TextSpan(text: '원격(${s.upstream})보다 '), TextSpan(text: '${s.behind}커밋 뒤처져 있어요', style: strong)])
             : TextSpan(text: '원격(${s.upstream})과 같아요 · 최신이에요');
-    return Panel(
+    final comparePanel = Panel(
       title: '원격과 비교',
       titleAction: Tag(s.branch ?? '브랜치 없음'),
       padding: EdgeInsets.zero,
@@ -110,5 +117,12 @@ class _GitTabState extends State<GitTab> {
           ),
       ]),
     );
+    final h = _history;
+    if (h == null) return comparePanel;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      comparePanel,
+      const SizedBox(height: 16),
+      Panel(title: '브랜치 흐름', child: BranchGraph(history: h)),
+    ]);
   }
 }

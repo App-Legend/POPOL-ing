@@ -1,3 +1,6 @@
+import 'package:flutter/material.dart';
+import 'package:popoling_core/ui.dart';
+
 import '../git/git_adapter.dart';
 
 /// 그래프에 그릴 줄·점·선. 칸 번호는 [BranchHistory.commits] 의 인덱스다.
@@ -43,4 +46,145 @@ GraphLayout layoutGraph(BranchHistory h) {
           if (column[p] case final from?) (fromLane: lane[p]!, fromColumn: from, toLane: lane[c.id]!, toColumn: column[c.id]!),
     ],
   );
+}
+
+/// Git 탭 "브랜치 흐름"(FR-20, 목업 v2 G). 이름 칸은 고정하고 그래프만 가로로 넘긴다. 처음엔 오른쪽(최근)을 보인다.
+class BranchGraph extends StatefulWidget {
+  const BranchGraph({super.key, required this.history});
+
+  final BranchHistory history;
+
+  @override
+  State<BranchGraph> createState() => _BranchGraphState();
+}
+
+const _col = 28.0, _row = 36.0, _axis = 22.0, _names = 200.0;
+
+class _BranchGraphState extends State<BranchGraph> {
+  final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final h = widget.history;
+    if (h.commits.isEmpty) return const Text('최근 30일 동안 커밋이 없어요', style: TextStyle(fontSize: 13.5, color: C.muted));
+    final layout = layoutGraph(h);
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(
+        width: _names,
+        child: Column(children: [
+          for (final name in layout.lanes)
+            SizedBox(
+              height: _row,
+              child: Row(children: [
+                Flexible(
+                  child: Text(name,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13, color: name == deletedLane ? C.muted : C.text, fontWeight: FontWeight.w600)),
+                ),
+                if (name == h.current) ...[const SizedBox(width: 6), const Tag('지금 내 브랜치', tone: C.remote)],
+              ]),
+            ),
+        ]),
+      ),
+      Expanded(
+        child: SingleChildScrollView(
+          controller: _scroll,
+          scrollDirection: Axis.horizontal,
+          child: CustomPaint(
+            size: Size(h.commits.length * _col, layout.lanes.length * _row + _axis),
+            painter: _GraphPainter(layout, h.commits),
+          ),
+        ),
+      ),
+    ]);
+  }
+}
+
+class _GraphPainter extends CustomPainter {
+  _GraphPainter(this.layout, this.commits);
+
+  final GraphLayout layout;
+  final List<GraphCommit> commits;
+
+  static final _palette = [C.primary, C.ok.$2, C.warn.$2, C.bad.$2, C.remote.$2, C.port.$2, C.text2];
+
+  Color _color(int lane) => layout.lanes[lane] == deletedLane ? C.borderStrong : _palette[lane % _palette.length];
+  static Offset _at(int lane, int column) => Offset(column * _col + _col / 2, lane * _row + _row / 2);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final e in layout.edges) {
+      final a = _at(e.fromLane, e.fromColumn), b = _at(e.toLane, e.toColumn);
+      final path = Path()..moveTo(a.dx, a.dy);
+      if (e.fromLane == e.toLane) {
+        path.lineTo(b.dx, b.dy);
+      } else if (commits[e.toColumn].parents.first == commits[e.fromColumn].id) {
+        // 갈라짐: 부모 바로 옆에서 꺾고 새 줄을 따라간다
+        path
+          ..cubicTo(a.dx + _col / 2, a.dy, a.dx + _col / 2, b.dy, a.dx + _col, b.dy)
+          ..lineTo(b.dx, b.dy);
+      } else {
+        // 합침: 원래 줄을 따라오다 합친 커밋 바로 앞에서 꺾는다
+        path
+          ..lineTo(b.dx - _col, a.dy)
+          ..cubicTo(b.dx - _col / 2, a.dy, b.dx - _col / 2, b.dy, b.dx, b.dy);
+      }
+      canvas.drawPath(path, Paint()..color = _color(e.fromLane == e.toLane ? e.toLane : e.fromLane)..style = PaintingStyle.stroke..strokeWidth = 2);
+    }
+    for (final d in layout.dots) {
+      final p = _at(d.lane, d.column), paint = Paint()..color = _color(d.lane);
+      if (d.merge) {
+        canvas.drawPath(
+            Path()
+              ..moveTo(p.dx, p.dy - 6)
+              ..lineTo(p.dx + 6, p.dy)
+              ..lineTo(p.dx, p.dy + 6)
+              ..lineTo(p.dx - 6, p.dy)
+              ..close(),
+            paint);
+      } else {
+        canvas.drawCircle(p, 4.5, paint);
+      }
+    }
+    _paintDates(canvas, layout.lanes.length * _row);
+  }
+
+  /// 날이 바뀌는 칸에 M/D. 앞 글자와 4칸 이상 떨어질 때만, 마지막 칸이 오늘이면 '오늘'.
+  void _paintDates(Canvas canvas, double top) {
+    final now = DateTime.now();
+    bool sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+    void label(String text, int column) {
+      final tp = TextPainter(text: TextSpan(text: text, style: const TextStyle(fontSize: 11, color: C.muted)), textDirection: TextDirection.ltr)
+        ..layout();
+      final x = (column * _col + _col / 2 - tp.width / 2).clamp(0.0, (commits.length * _col - tp.width).clamp(0.0, double.infinity)); // 칸이 글자보다 좁아도 던지지 않게
+      tp.paint(canvas, Offset(x, top + 4));
+    }
+
+    var last = -99;
+    for (var i = 0; i < commits.length; i++) {
+      final t = commits[i].time;
+      if (i > 0 && sameDay(t, commits[i - 1].time)) continue;
+      if (sameDay(t, now) || i - last < 4) continue;
+      label('${t.month}/${t.day}', i);
+      last = i;
+    }
+    if (sameDay(commits.last.time, now)) label('오늘', commits.length - 1);
+  }
+
+  @override
+  bool shouldRepaint(_GraphPainter old) => old.layout != layout;
 }
