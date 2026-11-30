@@ -17,7 +17,7 @@ final class PortFree extends PortUsage {
 ///
 /// 누가 쓰는지 알아내지 못하면(권한 부족 등) [pid]·[processName] 이 null 이다.
 /// 이 값만으로 프로세스를 종료하지 않는다(PID 는 재사용된다). 포폴링이 띄운 내 항목인지는
-/// 실행 기록(A 의 `RuntimeQuery`)으로 판단하고, 외부 프로그램이면 이름·PID 만 보여준다.
+/// 실행 기록(A 의 `RuntimeQuery`)으로 판단하고, 외부 프로그램은 사용자가 확인한 뒤 `PortProbe.endProcess` 로만 끈다.
 final class PortInUse extends PortUsage {
   const PortInUse(super.port, {this.pid, this.processName});
 
