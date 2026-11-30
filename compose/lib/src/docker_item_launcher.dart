@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:popoling_core/contracts.dart';
 
 import 'docker_cli.dart';
+import 'env_refs.dart';
 
 /// [ItemLauncher] 의 진짜 구현. Compose 는 `docker compose` CLI 로, 원격은 [HttpProbe]·[PortProbe] 로 다룬다.
 ///
@@ -42,7 +43,7 @@ class DockerItemLauncher implements ItemLauncher {
       case ProcessService():
         throw StateError('unreachable');
       case RemoteService():
-        return _checkRemote(service);
+        return _checkRemote(project, service);
       case ComposeService():
         final c = await _compose(project, service);
         await c.run(['up', '-d', ...service.services], action: '시작하지');
@@ -79,7 +80,7 @@ class DockerItemLauncher implements ItemLauncher {
       case ProcessService():
         throw StateError('unreachable');
       case RemoteService():
-        return _checkRemote(service);
+        return _checkRemote(project, service);
       case ComposeService():
         return _status(await _compose(project, service));
     }
@@ -133,23 +134,50 @@ class DockerItemLauncher implements ItemLauncher {
     return item == null ? null : ItemRef(projectId: projectId, serviceId: item.id);
   }
 
-  Future<RemoteStatus> _checkRemote(RemoteService service) async {
-    final probe = switch (service.ready) {
-      HttpReady(:final url, :final expectStatus) => await _http().get(url, expectStatus: expectStatus),
-      PortReady(:final port, :final host) => await _ports().connect(port, host: host, timeout: remotePortTimeout),
+  /// 원격 항목 연결 확인. 주소·host 의 `${이름}` 은 프로젝트 `.env` 값으로 바꿔 요청하고(FR-18),
+  /// 결과에는 바꾸기 전 모양만 남긴다. `.env` 에 없는 이름이 있으면 요청하지 않는다.
+  Future<RemoteStatus> _checkRemote(Project project, RemoteService service) async {
+    final ready = service.ready;
+    final raw = switch (ready) {
+      HttpReady(:final url) => url,
+      PortReady(:final host?) => host,
+      _ => null,
+    };
+    var used = const <String, String>{};
+    String? expanded;
+    if (raw != null && envRef.hasMatch(raw)) {
+      final r = expandEnvRefs(raw, readEnvMap('${project.folderPath}${Platform.pathSeparator}.env'));
+      if (r.missing.isNotEmpty) {
+        return RemoteStatus(ProbeResult(
+          target: raw,
+          ok: false,
+          failureReason: '프로젝트 폴더의 .env 에 ${r.missing.join(', ')} 값이 없어요. .env 에 적은 뒤 [다시 확인]을 눌러 주세요.',
+        ));
+      }
+      used = r.used;
+      expanded = r.text;
+    }
+    final probe = switch (ready) {
+      HttpReady(:final url, :final expectStatus) => await _http().get(expanded ?? url, expectStatus: expectStatus),
+      PortReady(:final port, :final host) =>
+        await _ports().connect(port, host: host == null ? null : expanded ?? host, timeout: remotePortTimeout),
       _ => null,
     };
     if (probe == null) {
       return RemoteStatus(
           ProbeResult(target: service.id, ok: false, failureReason: '원격 항목은 http 또는 port 준비 조건이 필요해요'));
     }
-    if (probe.ok) return RemoteStatus(probe);
+    final target = hideEnvValues(probe.target, used);
+    if (probe.ok) {
+      return RemoteStatus(ProbeResult(target: target, ok: true, statusCode: probe.statusCode, elapsed: probe.elapsed));
+    }
+    final reason = remoteFailureReason(probe.failureReason);
     return RemoteStatus(ProbeResult(
-      target: probe.target,
+      target: target,
       ok: false,
       statusCode: probe.statusCode,
       elapsed: probe.elapsed,
-      failureReason: remoteFailureReason(probe.failureReason),
+      failureReason: hideEnvValues(reason, used),
     ));
   }
 
