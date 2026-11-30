@@ -47,6 +47,14 @@ void register(AppRegistry app) {
     '/ai',
     (_) => CodeCheckScreen(projects: app.read<ProjectRepository>(), keys: keys, client: app.read<LlmClient>(), store: checks, source: ProjectScanSource(app.read<ProjectScan>()), checkKey: gemini.checkKey),
   );
-  // 왼쪽 메뉴 [앱 설정](#105). 지금은 API 키만 둔다.
-  app.route('/app-settings', (_) => AppSettingsScreen(keys: keys, client: app.read<LlmClient>(), checkKey: gemini.checkKey));
+  // 왼쪽 메뉴 [앱 설정](#105). API 키와 GitHub 연동.
+  app.route('/app-settings', (_) {
+    AppSettingsPanels panels;
+    try {
+      panels = app.read<AppSettingsPanels>(); // GitHub 연동 칸(A). app/ 이 채운다
+    } on Object {
+      panels = const AppSettingsPanels();
+    }
+    return AppSettingsScreen(keys: keys, client: app.read<LlmClient>(), checkKey: gemini.checkKey, panels: panels);
+  });
 }

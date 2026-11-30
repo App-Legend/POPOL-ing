@@ -6,11 +6,11 @@ import 'api_key_dialog.dart';
 import 'api_key_status.dart';
 import 'api_key_store.dart';
 
-/// 앱 설정(왼쪽 메뉴 [앱 설정], `/app-settings`, #105). 지금은 Gemini API 키 한 가지만 둔다.
+/// 앱 설정(왼쪽 메뉴 [앱 설정], `/app-settings`, #105). Gemini API 키와, 다른 기능이 [panels] 로 끼우는 GitHub 연동(기획서 v1.7 §9).
 ///
-/// 키 말고 다른 항목은 팀에 제안하고 기획서에 적은 뒤에 넣는다.
+/// 다른 항목은 팀에 제안하고 기획서에 적은 뒤에 넣는다.
 class AppSettingsScreen extends StatelessWidget {
-  const AppSettingsScreen({super.key, required this.keys, required this.client, this.checkKey});
+  const AppSettingsScreen({super.key, required this.keys, required this.client, this.checkKey, this.panels = const AppSettingsPanels()});
 
   final ApiKeyStore keys;
 
@@ -19,6 +19,9 @@ class AppSettingsScreen extends StatelessWidget {
 
   /// 키 입력 창의 [연결 확인]. null 이면 버튼이 없다.
   final ApiKeyCheck? checkKey;
+
+  /// 다른 기능이 끼우는 자리. 비어 있으면 숨긴다.
+  final AppSettingsPanels panels;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +46,7 @@ class AppSettingsScreen extends StatelessWidget {
             const Text('키가 없어도 실행·종료·헬스체크는 그대로 쓸 수 있어요. AI 분석([원인 분석]·[AI 요약])에만 필요해요.', style: note),
           ]),
         ),
+        if (panels.github case final github?) Panel(title: 'GitHub 연동', child: github(context)),
       ],
     );
   }
