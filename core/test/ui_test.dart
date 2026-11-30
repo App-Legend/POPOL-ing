@@ -279,4 +279,52 @@ void main() {
     expect(theme.scaffoldBackgroundColor, C.bg);
     expect(theme.colorScheme.primary, C.primary);
   });
+
+  testWidgets('AppShell: 화면이 바뀌어도 왼쪽 메뉴는 하나 그대로 있고, 메뉴 안에서도 화면을 연다', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final key = GlobalKey<NavigatorState>();
+    final observer = ShellObserver();
+    var built = 0;
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      navigatorKey: key,
+      navigatorObservers: [observer],
+      builder: (_, child) => ShellScope(
+        status: Builder(builder: (c) {
+          built++;
+          return TextButton(onPressed: () => appNavigator(c).pushNamed('/ai'), child: const Text('상태 항목'));
+        }),
+        child: AppShell(navigatorKey: key, observer: observer, showMenu: (r) => r != null && r != '/', child: child!),
+      ),
+      routes: {
+        '/': (c) => TextButton(onPressed: () => Navigator.pushNamed(c, '/home'), child: const Text('카테고리')),
+        '/home': (_) => const AppPage(crumbs: [('홈', null)], children: [Text('첫 화면')]),
+        '/ai': (_) => const AppPage(crumbs: [('AI 검사', null)], children: [Text('둘째 화면')]),
+      },
+    ));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('menu-/ai')), findsNothing, reason: '카테고리 화면에는 메뉴가 없다');
+
+    await tester.tap(find.text('카테고리'));
+    await tester.pumpAndSettle();
+    final menu = tester.getTopLeft(find.byKey(const ValueKey('menu-/ai')));
+    final before = built;
+
+    await tester.tap(find.byKey(const ValueKey('menu-/ai')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const ValueKey('menu-/ai')), findsOneWidget, reason: '전환 중에도 메뉴는 하나다');
+    expect(tester.getTopLeft(find.byKey(const ValueKey('menu-/ai'))), menu);
+    await tester.pumpAndSettle();
+    expect(find.text('둘째 화면'), findsOneWidget);
+    expect(built, before, reason: '지금 상태 목록을 다시 만들지 않는다');
+
+    await tester.tap(find.byKey(const ValueKey('menu-/home')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('상태 항목'));
+    await tester.pumpAndSettle();
+    expect(find.text('둘째 화면'), findsOneWidget);
+  });
 }

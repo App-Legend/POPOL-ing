@@ -124,6 +124,7 @@ class PopolingApp extends StatelessWidget {
   /// 시작 로딩(화면 0)을 보여 줄지. 화면 테스트는 끈다.
   final bool splash;
   final _navigator = GlobalKey<NavigatorState>();
+  final _shell = ShellObserver();
   late final Widget _status = catalog.statusList(registry);
 
   @override
@@ -132,8 +133,13 @@ class PopolingApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
         navigatorKey: _navigator,
+        navigatorObservers: [_shell],
         builder: (_, child) {
-          final shell = ShellScope(status: _status, child: runner.exitGuard(registry, _navigator, child!));
+          final shell = ShellScope(
+            status: _status,
+            // '/' 카테고리 선택에는 왼쪽 메뉴가 없다.
+            child: AppShell(navigatorKey: _navigator, observer: _shell, showMenu: (r) => r != null && r != '/', child: runner.exitGuard(registry, _navigator, child!)),
+          );
           if (!splash) return shell;
           return SplashGate(load: () => registry.read<ProjectRepository>().listProjects(), child: shell);
         },

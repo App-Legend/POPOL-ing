@@ -46,6 +46,10 @@ ThemeData buildTheme() => ThemeData(
       colorScheme: ColorScheme.fromSeed(seedColor: C.primary, primary: C.primary, surface: C.surface),
       textTheme: const TextTheme().apply(bodyColor: C.text, displayColor: C.text),
       dividerColor: C.divider,
+      // 왼쪽 메뉴는 AppShell 이 화면 밖에 그려서, 전환 효과는 본문에만 걸린다.
+      pageTransitionsTheme: PageTransitionsTheme(builders: {
+        for (final p in TargetPlatform.values) p: const _FadePageTransitions(),
+      }),
       // 목업 v2 확인 창: 흰 바탕, 모서리 14, 버튼은 높이 38·모서리 8(공통 Btn 과 같은 모양).
       dialogTheme: DialogThemeData(
         backgroundColor: C.surface,
@@ -67,3 +71,17 @@ final _buttonShape = ButtonStyle(
   shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
   textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: bodyFont, fontSize: 14, fontWeight: FontWeight.w600)),
 );
+
+/// 본문이 12px 아래에서 살짝 떠오르며 나타난다. 이전 화면은 움직이지 않는다.
+class _FadePageTransitions extends PageTransitionsBuilder {
+  const _FadePageTransitions();
+
+  @override
+  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) {
+    final a = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+    return FadeTransition(
+      opacity: a,
+      child: AnimatedBuilder(animation: a, builder: (_, c) => Transform.translate(offset: Offset(0, 12 * (1 - a.value)), child: c), child: child),
+    );
+  }
+}

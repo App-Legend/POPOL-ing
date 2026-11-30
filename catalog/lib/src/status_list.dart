@@ -61,7 +61,7 @@ class _StatusListState extends State<StatusList> {
       for (final (p, label, color, pose) in rows)
         InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: () => Navigator.pushNamed(context, '/dashboard', arguments: p.id),
+          onTap: () => appNavigator(context).pushNamed('/dashboard', arguments: p.id), // 왼쪽 메뉴(화면 밖)에 있다
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
             child: Row(spacing: 10, children: [
