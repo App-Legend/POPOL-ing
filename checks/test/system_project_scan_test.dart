@@ -181,6 +181,14 @@ void main() {
       await write(dir, {for (var i = 0; i < 10; i++) 'src/f$i.js': "const token = 'abcdefgh1234567$i';\n"});
       final r = await scanOf(dir, maxFiles: 3);
       expect(r.secretLines, hasLength(3));
+      expect(r.truncated, isTrue);
+    });
+
+    test('한도 안이면 다 훑었다고 답한다', () async {
+      final dir = await folder('p');
+      await write(dir, {for (var i = 0; i < 3; i++) 'src/f$i.js': '// $i\n'});
+      final r = await scanOf(dir, maxFiles: 3);
+      expect(r.truncated, isFalse);
     });
   });
 
