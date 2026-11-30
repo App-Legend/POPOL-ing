@@ -120,7 +120,7 @@ void main() {
     setUp(() => projects = FakeProjectRepository.withSamples());
 
     DashboardScreen dashboard(Orchestrator runner,
-            {PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), String id = 'my-team-project', QaRunner? qa}) =>
+            {PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
         DashboardScreen(
           projectId: id,
           projects: projects,
@@ -132,6 +132,7 @@ void main() {
           launcher: FakeItemLauncher(projects),
           tabs: tabs,
           panels: panels,
+          setupPanels: setupPanels,
           qa: qa,
         );
 
@@ -242,6 +243,17 @@ void main() {
       await pumpScreen(tester, dashboard(FakeOrchestrator(projects), id: 'algo-study'));
       expect(find.textContaining('실행 항목이 아직 없어요'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('실행 항목이 없고 setup 자리가 있으면 "실행 방법을 아직 못 찾았어요." 와 그 위젯', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), id: 'algo-study', setupPanels: ProjectSetupPanels(setup: (_, p) => Text('setup 위젯 ${p.id}'))));
+      expect(find.text('실행 방법을 아직 못 찾았어요.'), findsOneWidget);
+      expect(find.text('setup 위젯 algo-study'), findsOneWidget);
+    });
+
+    testWidgets('머리에 headline 위젯이 보인다', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), setupPanels: ProjectSetupPanels(headline: (_, p) => Text('요약 ${p.id}'))));
+      expect(find.text('요약 my-team-project'), findsOneWidget);
     });
 
     testWidgets('narrow window', (tester) async {

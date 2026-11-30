@@ -18,7 +18,7 @@ import 'stale_check.dart';
 /// [프로젝트 추가] `/add-project`. 목업 v2 개발 홈.
 /// 카드의 [전체 실행]·[전체 종료]는 [runner] 에 맡기고, 실패하면 카드에 한 줄로 남긴다.
 class CatalogScreen extends StatefulWidget {
-  const CatalogScreen({super.key, required this.projects, required this.runs, required this.runner, this.env, this.qa, this.layout, this.clock});
+  const CatalogScreen({super.key, required this.projects, required this.runs, required this.runner, this.env, this.qa, this.layout, this.setup, this.clock});
 
   final ProjectRepository projects;
   final RunInfoSource runs;
@@ -30,6 +30,9 @@ class CatalogScreen extends StatefulWidget {
 
   /// 홈 묶음·고정(FR-14). 없으면 카드에 핀·묶음 버튼이 없고 한 목록으로 보인다.
   final HomeLayoutStore? layout;
+
+  /// 실행 항목이 없는 카드에 등록 분석 상태를 끼울 자리(FR-23). 없으면 "실행 방법 없음" 그대로.
+  final ProjectSetupPanels? setup;
 
   /// 지금 시각. 테스트에서 고정한다.
   final DateTime Function()? clock;
@@ -403,6 +406,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final succeeded = e.run.lastSucceeded;
     // 설정 파일을 읽지 못했으면 실행 방법이 없는 게 아니라 고칠 곳이 있는 것이다.
     final issues = p.configIssues.length;
+    final setup = !hasServices && issues == 0 ? widget.setup?.setup : null;
     final chip = issues > 0
         ? const StatusChip('설정 오류', C.bad)
         : !hasServices
@@ -432,7 +436,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
           Expanded(
             child: Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
               Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              chip,
+              if (setup == null) chip,
             ]),
           ),
           if (widget.layout != null) ..._placementButtons(p),
@@ -452,6 +456,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
         if (p.about.stack.isNotEmpty) Wrap(spacing: 6, runSpacing: 6, children: [for (final s in p.about.stack) Tag(s)]),
         if (issues > 0)
           Text('설정 파일에 고칠 곳이 $issues개 있어요. [열기]를 눌러 설정 탭에서 확인해 주세요.', style: TextStyle(fontSize: 13.5, color: C.bad.$2))
+        else if (setup != null)
+          setup(context, p)
         else if (!hasServices)
           const Text('실행 항목이 아직 없어요', style: small)
         else if (last != null)
