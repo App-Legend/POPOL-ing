@@ -141,14 +141,15 @@ ServiceConfig? _service(MapReader r, Map<String, Object?> map, String path) {
       );
 
     case 'compose':
-      r.onlyKeys(map, path, {..._commonServiceKeys, 'file', 'services'});
+      r.onlyKeys(map, path, {..._commonServiceKeys, 'file', 'services', 'ports'});
       final file = _insidePath(r, map, 'file', path, required: true);
       final services = r.strings(map, 'services', path);
+      final ports = r.ints(map, 'ports', path, min: 1, max: 65535);
       final ready = _ready(r, map['ready'], readyPath, allowed: const ['port', 'http', 'log', 'compose-healthy', 'none']);
       if (id == null || file == null) {
         return null;
       }
-      return ComposeService(id: id, file: file, services: services, dependsOn: dependsOn, ready: ready ?? const NoneReady());
+      return ComposeService(id: id, file: file, services: services, ports: ports, dependsOn: dependsOn, ready: ready ?? const NoneReady());
 
     case 'remote':
       r.onlyKeys(map, path, _commonServiceKeys);
