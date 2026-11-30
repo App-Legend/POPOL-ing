@@ -241,6 +241,19 @@ void main() {
     expect(read(mine, 'a.txt'), '2');
   });
 
+  group('remoteUrl', () {
+    test('origin 주소를 읽는다', () async {
+      expect(await adapter.remoteUrl(mine), endsWith('remote.git'));
+    });
+
+    test('원격이 없거나 저장소가 아니면 null', () async {
+      git(mine, ['remote', 'remove', 'origin']);
+      expect(await adapter.remoteUrl(mine), isNull);
+      final plain = Directory(at('plain'))..createSync();
+      expect(await adapter.remoteUrl(plain.path), isNull);
+    });
+  });
+
   group('history', () {
     test('브랜치 3개와 합친 지점을 읽는다 (AT-30)', () async {
       git(mine, ['checkout', '-qb', 'dev']);

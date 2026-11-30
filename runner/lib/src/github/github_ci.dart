@@ -1,0 +1,245 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:popoling_core/contracts.dart';
+
+import '../git/git_adapter.dart';
+import 'token_store.dart';
+
+/// 포폴링 OAuth 앱의 Client ID(공개값). 팀이 GitHub 에 OAuth 앱(Device Flow 켬)을 등록하면 채운다.
+/// 비어 있으면 로그인 버튼 대신 "GitHub 연결은 준비 중이에요"를 보인다.
+const githubClientId = '';
+
+/// `https://github.com/o/r(.git)`, `git@github.com:o/r(.git)`, `ssh://git@github.com/o/r(.git)` 만 GitHub 로 본다.
+({String owner, String repo})? parseGitHubRepo(String url) {
+  final m = RegExp(r'^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$')
+      .firstMatch(url.trim());
+  return m == null ? null : (owner: m[1]!, repo: m[2]!);
+}
+
+/// [GitHubCi] 진짜 구현. GitHub REST 를 `dart:io HttpClient` 로 부른다.
+class RunnerGitHubCi implements GitHubCi {
+  RunnerGitHubCi({
+    required this.git,
+    required this.tokens,
+    this.clientId = githubClientId,
+    Uri? apiBase,
+    Uri? webBase,
+  })  : _api = apiBase ?? Uri.parse('https://api.github.com'),
+        _web = webBase ?? Uri.parse('https://github.com');
+
+  final GitAdapter git;
+  final TokenStore tokens;
+
+  /// OAuth 앱 Client ID. 비어 있으면 로그인할 수 없다.
+  final String clientId;
+  final Uri _api;
+  final Uri _web;
+  final _http = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+  Completer<void>? _cancel;
+
+  static const _timeout = Duration(seconds: 10);
+
+  @override
+  bool get canLogin => clientId.isNotEmpty;
+
+  @override
+  Future<String?> account() async {
+    final token = await tokens.read();
+    if (token == null) return null;
+    try {
+      final r = await _get('/user', token);
+      if (r.status == 401) await tokens.delete();
+      return r.status == 200 ? (r.body as Map)['login'] as String? : null;
+    } on _Offline {
+      return null;
+    }
+  }
+
+  @override
+  Future<DeviceLogin> startLogin() async {
+    try {
+      final r = await _post('/login/device/code', {'client_id': clientId, 'scope': 'repo'});
+      final b = r.body as Map;
+      return DeviceLogin(
+        userCode: b['user_code'] as String,
+        verificationUri: b['verification_uri'] as String,
+        expiresAt: DateTime.now().add(Duration(seconds: (b['expires_in'] as num).toInt())),
+        interval: Duration(seconds: (b['interval'] as num?)?.toInt() ?? 5),
+        deviceCode: b['device_code'] as String,
+      );
+    } on _Offline {
+      throw const GitHubLoginFailed(LoginFailure.offline);
+    } on Object {
+      throw const GitHubLoginFailed(LoginFailure.offline); // 응답 형식이 다르면 연결 문제로 본다
+    }
+  }
+
+  @override
+  Future<String> finishLogin(DeviceLogin login) async {
+    final cancel = _cancel = Completer<void>();
+    var interval = login.interval;
+    try {
+      while (true) {
+        if (cancel.isCompleted) throw const GitHubLoginFailed(LoginFailure.cancelled);
+        if (DateTime.now().isAfter(login.expiresAt)) throw const GitHubLoginFailed(LoginFailure.expired);
+        final Map b;
+        try {
+          b = (await _post('/login/oauth/access_token', {
+            'client_id': clientId,
+            'device_code': login.deviceCode,
+            'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
+          }))
+              .body as Map;
+        } on _Offline {
+          throw const GitHubLoginFailed(LoginFailure.offline);
+        }
+        if (cancel.isCompleted) throw const GitHubLoginFailed(LoginFailure.cancelled);
+        final token = b['access_token'] as String?;
+        if (token != null) {
+          await tokens.write(token);
+          final name = await account();
+          if (name == null) {
+            await tokens.delete();
+            throw const GitHubLoginFailed(LoginFailure.offline);
+          }
+          return name;
+        }
+        switch (b['error']) {
+          case 'authorization_pending':
+            break;
+          case 'slow_down':
+            interval += const Duration(seconds: 5);
+          case 'access_denied':
+            throw const GitHubLoginFailed(LoginFailure.denied);
+          case 'expired_token':
+            throw const GitHubLoginFailed(LoginFailure.expired);
+          default:
+            throw const GitHubLoginFailed(LoginFailure.denied);
+        }
+        await Future.any([Future<void>.delayed(interval), cancel.future]);
+      }
+    } finally {
+      if (identical(_cancel, cancel)) _cancel = null;
+    }
+  }
+
+  @override
+  void cancelLogin() {
+    final c = _cancel;
+    if (c != null && !c.isCompleted) c.complete();
+  }
+
+  @override
+  Future<void> logout() => tokens.delete();
+
+  @override
+  Future<CiReport> pullRequests(String folder) async {
+    final url = await git.remoteUrl(folder);
+    final repo = url == null ? null : parseGitHubRepo(url);
+    if (repo == null) return const CiUnavailable(CiUnavailableReason.notGitHub);
+    final token = await tokens.read();
+    if (token == null) return const CiUnavailable(CiUnavailableReason.loggedOut);
+    try {
+      final base = '/repos/${repo.owner}/${repo.repo}';
+      final r = await _get('$base/pulls?state=open&sort=updated&direction=desc&per_page=10', token);
+      if (r.status != 200) return await _denied(r.status);
+      final pulls = <PullCi>[];
+      for (final p in (r.body as List).cast<Map>()) {
+        final head = p['head'] as Map;
+        final c = await _get('$base/commits/${head['sha']}/check-runs?per_page=100', token);
+        if (c.status != 200) return await _denied(c.status);
+        final runs = ((c.body as Map)['check_runs'] as List).cast<Map>();
+        final jobs = [for (final run in runs) _job(run)];
+        final state = ciStateOf(jobs);
+        pulls.add(PullCi(
+          number: (p['number'] as num).toInt(),
+          title: p['title'] as String? ?? '',
+          head: head['ref'] as String? ?? '',
+          base: (p['base'] as Map)['ref'] as String? ?? '',
+          url: p['html_url'] as String? ?? '',
+          state: state,
+          duration: state == CiState.running ? null : _span(runs),
+          jobs: jobs,
+        ));
+      }
+      return CiPulls(pulls);
+    } on _Offline {
+      return const CiUnavailable(CiUnavailableReason.offline);
+    } on Object {
+      // 응답 형식이 예상과 다르다. 토큰이 섞일 수 있는 원문은 남기지 않는다
+      return const CiUnavailable(CiUnavailableReason.offline);
+    }
+  }
+
+  Future<CiReport> _denied(int status) async {
+    if (status == 401) await tokens.delete();
+    return CiUnavailable(status == 401 || status == 403 || status == 404 ? CiUnavailableReason.noAccess : CiUnavailableReason.offline);
+  }
+
+  static CiJob _job(Map run) {
+    final done = run['status'] == 'completed';
+    final state = !done
+        ? CiState.running
+        : const {'success', 'neutral', 'skipped'}.contains(run['conclusion'])
+            ? CiState.passed
+            : CiState.failed;
+    final start = DateTime.tryParse(run['started_at'] as String? ?? '');
+    final end = DateTime.tryParse(run['completed_at'] as String? ?? '');
+    return CiJob(
+      name: run['name'] as String? ?? '',
+      state: state,
+      duration: done && start != null && end != null ? end.difference(start) : null,
+      url: run['html_url'] as String? ?? '',
+    );
+  }
+
+  /// 가장 이른 시작부터 가장 늦은 끝까지.
+  static Duration? _span(List<Map> runs) {
+    final starts = runs.map((r) => DateTime.tryParse(r['started_at'] as String? ?? '')).nonNulls;
+    final ends = runs.map((r) => DateTime.tryParse(r['completed_at'] as String? ?? '')).nonNulls;
+    if (starts.isEmpty || ends.isEmpty) return null;
+    return ends.reduce((a, b) => a.isAfter(b) ? a : b).difference(starts.reduce((a, b) => a.isBefore(b) ? a : b));
+  }
+
+  Future<({int status, Object? body})> _get(String path, String token) =>
+      _send('GET', _api.resolve(path), {'Authorization': 'Bearer $token', 'Accept': 'application/vnd.github+json'});
+
+  Future<({int status, Object? body})> _post(String path, Map<String, String> form) =>
+      _send('POST', _web.resolve(path), {'Accept': 'application/json'}, form);
+
+  Future<({int status, Object? body})> _send(String method, Uri uri, Map<String, String> headers, [Map<String, String>? form]) async {
+    try {
+      final q = await _http.openUrl(method, uri).timeout(_timeout);
+      q.headers.set('User-Agent', 'popoling');
+      headers.forEach(q.headers.set);
+      if (form != null) {
+        q.headers.contentType = ContentType('application', 'x-www-form-urlencoded', charset: 'utf-8');
+        q.write(Uri(queryParameters: form).query);
+      }
+      final r = await q.close().timeout(_timeout);
+      final text = await r.transform(utf8.decoder).join().timeout(_timeout);
+      Object? body;
+      try {
+        body = text.isEmpty ? null : jsonDecode(text);
+      } on FormatException {
+        body = null;
+      }
+      return (status: r.statusCode, body: body);
+    } on SocketException {
+      throw const _Offline();
+    } on HandshakeException {
+      throw const _Offline();
+    } on TimeoutException {
+      throw const _Offline();
+    } on HttpException {
+      throw const _Offline();
+    }
+  }
+}
+
+/// 연결 실패(인터넷 끊김·시간 초과). 밖으로 내보내지 않는다.
+class _Offline implements Exception {
+  const _Offline();
+}
