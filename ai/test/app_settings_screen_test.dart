@@ -50,6 +50,12 @@ void main() {
     expect(find.textContaining('rt12'), findsNothing);
   });
 
+  testWidgets('보안 저장소를 읽지 못하면 키를 읽지 못함으로 알린다', (tester) async {
+    await open(tester, _BrokenStore());
+    expect(find.widgetWithText(StatusChip, '키를 읽지 못함'), findsOneWidget);
+    expect(find.text('이 컴퓨터의 보안 저장소에서 API 키를 읽지 못했어요.'), findsOneWidget);
+  });
+
   testWidgets('#105: 키를 저장하면 바로 끝 4자리가 보인다', (tester) async {
     final keys = MemoryApiKeyStore();
     await open(tester, keys);
@@ -64,4 +70,16 @@ void main() {
     expect(find.text('API 키를 저장했어요.'), findsOneWidget);
     expectNoRawKey(tester);
   });
+}
+
+/// OS 보안 저장소를 쓸 수 없는 컴퓨터(잠김 등).
+class _BrokenStore implements ApiKeyStore {
+  @override
+  Future<String?> read() async => throw StateError('keychain locked');
+
+  @override
+  Future<void> write(String key) async => throw StateError('keychain locked');
+
+  @override
+  Future<void> delete() async => throw StateError('keychain locked');
 }

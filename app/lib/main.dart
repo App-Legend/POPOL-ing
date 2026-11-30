@@ -10,6 +10,7 @@ import 'package:popoling_catalog/catalog.dart' as catalog;
 import 'package:popoling_checks/checks.dart' as checks;
 import 'package:popoling_compose/compose.dart' as compose;
 import 'package:popoling_project/project.dart' as project;
+import 'package:popoling_qa/qa.dart' as qa;
 import 'package:popoling_runner/runner.dart' as runner;
 
 import 'ai_slots.dart';
@@ -35,6 +36,7 @@ Registry buildRegistry({bool features = true, bool demo = _demo}) {
     runner.register(app);
     checks.register(app);
     compose.register(app);
+    qa.register(app);
     catalog.register(app);
     ai.register(app);
     app.provide<ProjectPanels>(projectPanels(app));
@@ -76,6 +78,10 @@ void _registerFakes(AppRegistry app) {
   final projects = _LazyProjects(app.read<ProjectRepository>);
   app.provide<ConfigValidator>(FakeConfigValidator());
   app.provide<QaRunner>(FakeQaRunner(projects));
+  // AI-04 "앱이 확인" 줄. 진짜(C, #107)가 오기 전까지 샘플 프로젝트 하나에 AT-33 결과를 꾸며 둔다.
+  app.provide<ProjectScan>(FakeProjectScan(projects, reports: {
+    SampleProjects.myTeamProject.id: FakeProjectScan.at33Report(SampleProjects.myTeamProject.id),
+  }));
   app.provide<PortProbe>(FakePortProbe());
   app.provide<HttpProbe>(FakeHttpProbe());
   app.provide<RuntimeQuery>(FakeRuntimeQuery());

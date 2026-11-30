@@ -1,0 +1,19 @@
+name: popoling_qa
+description: "기본 QA(C): popoling.yaml 의 checks 를 검사하고 결과 이력을 남긴다(FR-10)."
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.13.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  popoling_core:
+    path: ../core
+  path_provider: ^2.1.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
