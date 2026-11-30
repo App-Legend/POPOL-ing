@@ -20,17 +20,31 @@ Finder btn(String label) => find.ancestor(of: find.text(label), matching: find.b
 
 /// 규칙 검사(C, #107) 대신 쓰는 가짜 재료.
 class FakeSource implements CodeCheckSource {
+  FakeSource({
+    this.files = const [
+      CodeCheckFile('README.md', '# my-team-project'),
+      CodeCheckFile('api/config.js', 'const port = 8080;\nconst SECRET_KEY = "sk-live-abcdefghijklmnop";'),
+    ],
+    this.hidden = const {},
+  });
+
+  final List<CodeCheckFile> files;
+  final Set<String> hidden;
+
   @override
-  Future<List<CodeCheckFile>> filesToSend(String projectId) async => const [
-        CodeCheckFile('README.md', '# my-team-project'),
-        CodeCheckFile('api/config.js', 'const port = 8080;\nconst SECRET_KEY = "sk-live-abcdefghijklmnop";'),
-      ];
+  Future<List<CodeCheckFile>> filesToSend(String projectId) async => files;
 
   @override
   Future<Map<CheckCriterion, List<String>>> appFindings(String projectId) async => const {
         CheckCriterion.config: ['.gitignore 에 .env 없음'],
         CheckCriterion.release: ['테스트 파일 0개'],
       };
+
+  @override
+  Future<Set<String>> hiddenLines(String projectId) async => hidden;
+
+  @override
+  void forget(String projectId) {}
 }
 
 /// 보낸 글을 남기는 가짜 AI.
@@ -108,6 +122,20 @@ void main() {
     expect(find.text('보낸 것: 고른 파일 2개 · 가린 비밀값 1개 · gemini-flash-latest · 11/28 15:04'), findsOneWidget);
     expect(find.textContaining('점수는 매기지 않아요'), findsOneWidget);
     expect((await store.load())['my-team-project']!.countsLabel, '위험 1 · 주의 2 · 좋음 1');
+  });
+
+  testWidgets('규칙 검사가 짚은 줄도 확인 창에서 가려 보낸다', (tester) async {
+    await open(tester, source: FakeSource(hidden: const {'README.md:1'}));
+    await tester.tap(btn('AI 검사 시작'));
+    await tester.pumpAndSettle();
+    final preview = tester.widget<SelectableText>(find.byKey(const Key('send-preview'))).data!;
+    expect(preview, contains('[가린 비밀값 2곳] README.md:1, api/config.js:2'));
+  });
+
+  testWidgets('보낼 파일이 없으면 [AI 검사 시작] 대신 안내', (tester) async {
+    await open(tester, source: FakeSource(files: const []));
+    expect(btn('AI 검사 시작'), findsNothing);
+    expect(find.textContaining('보낼 코드 파일을 찾지 못해'), findsOneWidget);
   });
 
   testWidgets('저장해 둔 결과를 처음부터 보이고, 검사함 필터로 거른다', (tester) async {

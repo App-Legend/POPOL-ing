@@ -417,9 +417,13 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final hasServices = p.config?.services.isNotEmpty ?? false;
     final succeeded = e.run.lastSucceeded;
     // 설정 파일을 읽지 못했으면 실행 방법이 없는 게 아니라 고칠 곳이 있는 것이다.
-    final issues = p.configIssues.length;
+    // 명령을 아직 확인하지 않은 것(#34)은 고칠 곳이 아니라 확인할 것이라 따로 센다. 진짜 설정 오류가 먼저다.
+    final issues = p.configIssues.where((i) => !i.isUnconfirmedCommands).length;
+    final needsConfirm = issues == 0 && !e.isRunning && p.configIssues.any((i) => i.isUnconfirmedCommands);
     final chip = issues > 0
         ? const StatusChip('설정 오류', C.bad)
+        : needsConfirm
+        ? const StatusChip('명령 확인 필요', C.warn)
         : !hasServices
         ? const StatusChip('실행 방법 없음', C.idle)
         : switch (cardStateOf(e, now)) {
@@ -467,6 +471,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
         if (p.about.stack.isNotEmpty) Wrap(spacing: 6, runSpacing: 6, children: [for (final s in p.about.stack) Tag(s)]),
         if (issues > 0)
           Text('설정 파일에 고칠 곳이 $issues개 있어요. [열기]를 눌러 설정 탭에서 확인해 주세요.', style: TextStyle(fontSize: 13.5, color: C.bad.$2))
+        else if (needsConfirm)
+          Text('처음 실행하기 전에 실행할 명령을 확인해 주세요. [명령 확인]을 누르면 프로젝트 화면이 열려요.', style: TextStyle(fontSize: 13.5, color: C.warn.$2))
         else if (!hasServices)
           const Text('실행 항목이 아직 없어요', style: small)
         else if (last != null)
@@ -478,7 +484,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
         const SizedBox(height: 4),
         Row(spacing: 8, children: [
           Expanded(child: Btn('열기', primary: e.isRunning, onPressed: () => _open('/dashboard', p.id))),
-          if (hasServices)
+          if (needsConfirm)
+            Expanded(child: Btn('명령 확인', onPressed: () => _open('/dashboard', p.id)))
+          else if (hasServices)
             Expanded(
               child: !e.isRunning && _busy[p.id] == null && !_requestFailed.contains(p.id) && (problem != null || succeeded == false)
                   ? Btn('원인 보기', onPressed: () => _open('/dashboard', p.id))

@@ -9,7 +9,7 @@ class FieldLineup {
   /// 넘치면 마지막 레인이 "외 n개" 묶음([FieldRunner.crowd])이다.
   final List<FieldRunner> lanes;
 
-  /// 레인에 서지 않는 프로젝트(중지·실행 방법 없음·설정 오류): 이름표 두 줄. 예: `출발 대기 3`, `중지 2 · 방법 없음 1`
+  /// 레인에 서지 않는 프로젝트(중지·실행 방법 없음·명령 확인 필요·설정 오류): 이름표 두 줄. 예: `출발 대기 3`, `중지 2 · 방법 없음 1`
   final (String, String)? waiting;
 
   /// 벤치에서 조는 프로젝트(오래됨): 이름과 상태 글자.
@@ -53,7 +53,7 @@ FieldLineup fieldLineup(List<CatalogEntry> entries, DateTime now) {
   }
   int count(String status) => all.where((r) => r.status == status).length;
   final idle = [
-    for (final (status, short) in [('중지 · 출발선 대기', '중지'), ('실행 방법 없음', '방법 없음'), ('설정 오류', '설정 오류')])
+    for (final (status, short) in [('중지 · 출발선 대기', '중지'), ('실행 방법 없음', '방법 없음'), ('명령 확인 필요', '확인 필요'), ('설정 오류', '설정 오류')])
       if (count(status) > 0) '$short ${count(status)}',
   ];
   final idleCount = all.length - active.length;
@@ -81,7 +81,9 @@ FieldRunner _crowd(Iterable<FieldRunner> rest) {
 
 FieldRunner _runner(CatalogEntry e) {
   final p = e.project;
-  if (p.configIssues.isNotEmpty) return FieldRunner(projectId: p.id, name: p.name, status: '설정 오류', pose: FieldPose.empty);
+  if (p.configIssues.any((i) => !i.isUnconfirmedCommands)) return FieldRunner(name: p.name, status: '설정 오류', pose: FieldPose.empty);
+  // 명령을 아직 확인하지 않았으면 실행기가 실행하지 않는다(#34). 이미 떠 있는 것은 그대로 달린다.
+  if (p.configIssues.isNotEmpty && !e.isRunning) return FieldRunner(name: p.name, status: '명령 확인 필요', pose: FieldPose.empty);
   if (e.serviceCount == 0 && (p.config?.services.isEmpty ?? true)) {
     return FieldRunner(projectId: p.id, name: p.name, status: '실행 방법 없음', pose: FieldPose.empty);
   }

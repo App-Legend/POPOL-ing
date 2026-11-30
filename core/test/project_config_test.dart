@@ -410,4 +410,10 @@ void main() {
       expect(config.about.stack, ['Spring Boot', 'React', 'MySQL']);
     });
   });
+
+  test('명령 미확인 표시는 경로 없는 그 문장 하나만 알아본다', () {
+    expect(ConfigIssue.unconfirmedCommands.isUnconfirmedCommands, isTrue);
+    expect(const ConfigIssue(path: '', message: '포트는 숫자여야 해요.').isUnconfirmedCommands, isFalse);
+    expect(ConfigIssue(path: 'services[0]', message: ConfigIssue.unconfirmedCommands.message).isUnconfirmedCommands, isFalse);
+  });
 }

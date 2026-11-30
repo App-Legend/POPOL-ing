@@ -67,6 +67,9 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
   /// 고른 프로젝트의 "앱이 확인" 줄.
   Future<Map<CheckCriterion, List<String>>>? _findings;
 
+  /// 고른 프로젝트에서 보낼 파일. 하나도 없으면 [AI 검사 시작] 대신 안내를 보여 준다.
+  Future<List<CodeCheckFile>>? _files;
+
   /// 마지막으로 보낸 글. 답을 읽을 때 보낸 파일 목록을 같이 남긴다.
   PreparedCheck? _sent;
 
@@ -92,7 +95,10 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
 
   void _select(String? id) {
     _selected = id;
+    // 고를 때마다 새로 훑는다(그사이 파일이 바뀌었을 수 있어서). 보여 준 줄·보낼 파일은 같은 한 번의 결과다.
+    if (id != null) widget.source?.forget(id);
     _findings = id == null ? null : widget.source?.appFindings(id).catchError((Object _) => <CheckCriterion, List<String>>{});
+    _files = id == null ? null : widget.source?.filesToSend(id).catchError((Object _) => <CodeCheckFile>[]);
   }
 
   Future<String> _content(String projectId) async {
@@ -101,6 +107,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
       await source.filesToSend(projectId),
       await (_findings ?? Future.value(const <CheckCriterion, List<String>>{})),
       secrets: [?await widget.keys.read()],
+      hideLines: await source.hiddenLines(projectId),
     );
     _sent = prepared;
     // 확인 창 미리보기 맨 위에 보낼 파일과 가린 곳을 보여 준다(기획서 §9 "AI 검사 보내기 확인").
@@ -218,7 +225,29 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           child: const Text('보낼 파일을 고르는 규칙 검사가 아직 준비 중이라 AI 검사를 시작할 수 없어요. 준비되면 이 자리에 [AI 검사 시작]이 생겨요.', style: TextStyle(fontSize: 14, height: 1.6)),
         )
       else
-        AiRequestView<CodeCheckResult>(
+        FutureBuilder<List<CodeCheckFile>>(
+          future: _files,
+          builder: (context, snap) => switch (snap.data) {
+            null => const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('보낼 파일을 고르는 중이에요…', style: muted)),
+            [] => Notice(
+                bg: C.headBg,
+                border: C.border,
+                icon: Icons.folder_off_outlined,
+                iconColor: C.muted,
+                child: const Text('보낼 코드 파일을 찾지 못해 AI 검사를 할 수 없어요. 프로젝트 폴더가 그대로 있는지 확인해 주세요.', style: TextStyle(fontSize: 14, height: 1.6)),
+              ),
+            _ => _requestView(p, r),
+          },
+        ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: Btn('프로젝트 열기', onPressed: () => Navigator.pushNamed(context, '/dashboard', arguments: p.id)),
+      ),
+    ]);
+  }
+
+  /// [AI 검사 시작] → 확인 창 → 검사 중 → 결과.
+  Widget _requestView(Project p, CodeCheckResult? r) => AiRequestView<CodeCheckResult>(
           key: ValueKey('check-${p.id}'),
           client: widget.client,
           keys: widget.keys,
@@ -235,13 +264,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           cancelLabel: '검사 취소',
           checkKey: widget.checkKey,
           onDone: _saved,
-        ),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: Btn('프로젝트 열기', onPressed: () => Navigator.pushNamed(context, '/dashboard', arguments: p.id)),
-      ),
-    ]);
-  }
+        );
 
   /// 기준 하나: 상태(글자로)·이유·고칠 방법·"앱이 확인" 줄·근거.
   Widget _criterion(CheckCriterion c, CriterionResult? r, List<String> findings) {

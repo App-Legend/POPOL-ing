@@ -162,6 +162,9 @@ class PopolingApp extends StatelessWidget {
           return SplashGate(load: () => registry.read<ProjectRepository>().listProjects(), child: shell);
         },
         routes: registry.routes,
+        // 앱은 개발 홈부터 연다(카테고리는 개발 하나뿐이라). 카테고리 선택(`/`)은 왼쪽 메뉴 "카테고리 · 개발"이나 뒤로 가기로 연다.
+        // 개발 홈이 없는 목업 모드(features: false)는 카테고리 선택부터.
+        initialRoute: registry.routes.containsKey('/home') ? '/home' : '/',
       );
 }
 
