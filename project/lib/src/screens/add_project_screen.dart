@@ -74,19 +74,22 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
       _failures = const [];
     });
     final failures = <String>[];
-    for (final d in picked) {
-      try {
-        _started(await widget.projects.addProject(d.folderPath, name: d.name));
-      } on PopolingException catch (e) {
-        failures.add('${d.name}: ${e.message}');
+    try {
+      for (final d in picked) {
+        try {
+          _started(await widget.projects.addProject(d.folderPath, name: d.name));
+        } on PopolingException catch (e) {
+          failures.add('${d.name}: ${e.message}');
+        } on Object catch (e) {
+          failures.add('${d.name}: 등록하지 못했어요 ($e)'); // 약속에 없는 오류도 나머지 등록을 막지 않는다
+        }
       }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
     if (!mounted) return;
     if (failures.isEmpty) return _goHome();
-    setState(() {
-      _busy = false;
-      _failures = failures;
-    });
+    setState(() => _failures = failures);
   }
 
   @override

@@ -49,11 +49,23 @@ class SetupController extends ChangeNotifier {
   final _states = <String, SetupState>{};
   final _running = <String>{};
 
+  /// 마지막 분석. 저장한 뒤 실행 항목을 다 지우면 이걸로 다시 확인을 받는다.
+  final _analyses = <String, ProjectAnalysis>{};
+
+  /// [confirm] 직후 화면이 아직 들고 있는 옛 Project(실행 항목 없음). 그 Project 에만 [Configured] 를 준다.
+  final _confirmedFrom = <String, Project>{};
+
   static const saveFailed = '실행 방법을 저장하지 못했어요. 다시 시도해 주세요.';
 
   /// 지금 상태. 실행 항목이 있으면 [Configured]. 아직 아무것도 모르면 null — [ensure] 를 부른다.
-  SetupState? stateOf(Project p) =>
-      _states[p.id] ?? ((p.config?.services.isNotEmpty ?? false) ? const Configured() : null);
+  SetupState? stateOf(Project p) {
+    if (p.config?.services.isNotEmpty ?? false) return const Configured();
+    final s = _states[p.id];
+    if (s is! Configured) return s;
+    if (identical(p, _confirmedFrom[p.id])) return s;
+    // 저장한 뒤 실행 항목을 모두 지웠다. 빈 카드가 되지 않게 마지막 분석으로 다시 확인을 받는다
+    return switch (_analyses[p.id]) { final a? => _fromAnalysis(a), null => null };
+  }
 
   void _set(String id, SetupState s) {
     _states[id] = s;
@@ -67,7 +79,8 @@ class SetupController extends ChangeNotifier {
     if (_states.containsKey(p.id) || _running.contains(p.id)) return;
     final saved = await store.get(p.id);
     if (saved == null) return analyze(p);
-    if (stateOf(p) is! Configured) _set(p.id, _fromAnalysis(saved));
+    _analyses[p.id] = saved;
+    _set(p.id, _fromAnalysis(saved)); // 실행 항목이 있으면 stateOf 가 Configured 로 본다
   }
 
   /// 규칙으로 다시 분석한다. 같은 프로젝트를 동시에 두 번 돌리지 않는다.
@@ -78,7 +91,8 @@ class SetupController extends ChangeNotifier {
       if (!configured) _set(p.id, const Analyzing(AnalysisStep.stack));
       final a = await analyzer.analyze(p.folderPath, onStep: configured ? null : (s) => _set(p.id, Analyzing(s)));
       await store.save(p.id, a);
-      _set(p.id, configured ? const Configured() : _fromAnalysis(a));
+      _analyses[p.id] = a;
+      _set(p.id, _fromAnalysis(a));
     } on Object catch (e) {
       _set(p.id, Failed('분석하지 못했어요: ${e is PopolingException ? e.message : e}'));
     } finally {
@@ -89,7 +103,8 @@ class SetupController extends ChangeNotifier {
   /// AI 결과(AI-01)를 저장하고 상태를 바꾼다.
   Future<void> merge(Project p, ProjectAnalysis a) async {
     await store.save(p.id, a);
-    if (stateOf(p) is! Configured) _set(p.id, _fromAnalysis(a));
+    _analyses[p.id] = a;
+    _set(p.id, _fromAnalysis(a));
   }
 
   /// 확인한 실행 방법을 `popoling.yaml` 에 저장한다. 새로 만들었으면 `.git/info/exclude` 에 넣는다.
@@ -107,7 +122,14 @@ class SetupController extends ChangeNotifier {
           ? About(summary: a.summary, stack: a.stack, links: config.about.links, memo: config.about.memo)
           : config.about;
       await projects.updateProject(current.copyWith(config: config.copyWith(about: about, services: a.services)));
-      if (created) await addGitExclude(p.folderPath, FileProjectRepository.configFileName);
+      if (created) {
+        try {
+          await addGitExclude(p.folderPath, FileProjectRepository.configFileName);
+        } on Object {
+          // popoling.yaml 은 이미 저장됐다. 여기서 실패로 돌리면 다시 시도해도 exclude 는 영영 안 들어간다
+        }
+      }
+      _confirmedFrom[p.id] = p;
       _set(p.id, const Configured());
     } on Object {
       _set(p.id, const Failed(saveFailed));

@@ -12,6 +12,9 @@ class FileAnalysisStore implements ProjectAnalysisStore {
   final _changes = StreamController<String>.broadcast();
   Map<String, Object?>? _cache;
 
+  /// 저장을 하나씩 줄 세운다. 동시에 쓰면 같은 임시 파일을 두고 다투다 결과가 사라져서.
+  Future<void> _tail = Future.value();
+
   Future<Map<String, Object?>> _read() async {
     if (_cache case final c?) return c;
     final file = await _file();
@@ -39,7 +42,13 @@ class FileAnalysisStore implements ProjectAnalysisStore {
   }
 
   @override
-  Future<void> save(String projectId, ProjectAnalysis analysis) async {
+  Future<void> save(String projectId, ProjectAnalysis analysis) {
+    final next = _tail.then((_) => _write(projectId, analysis));
+    _tail = next.catchError((Object _) {}); // 하나가 실패해도 다음 저장은 이어 간다
+    return next;
+  }
+
+  Future<void> _write(String projectId, ProjectAnalysis analysis) async {
     final all = {...await _read(), projectId: analysis.toMap()};
     final file = await _file();
     await file.parent.create(recursive: true);

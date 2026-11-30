@@ -123,4 +123,32 @@ void main() {
     expect(c.stateOf(p), isA<NeedsConfirm>());
     expect(store.saved[p.id]!.services.single.id, 'web');
   });
+
+  test('confirm 뒤 실행 항목을 모두 지우면 다시 NeedsConfirm(빈 카드가 되지 않는다)', () async {
+    final p = await repo.addProject(folder.path);
+    await c.analyze(p);
+    await c.confirm(p);
+    final saved = await repo.getProject(p.id);
+    expect(c.stateOf(saved), isA<Configured>());
+    final emptied = await repo.updateProject(saved.copyWith(config: saved.config!.copyWith(services: const [])));
+    expect(c.stateOf(emptied), isA<NeedsConfirm>());
+  });
+
+  test('실행 항목이 있는 프로젝트를 다시 분석한 뒤 항목을 지워도 NeedsConfirm', () async {
+    await yaml().writeAsString('version: 1\nservices:\n  - id: web\n    type: process\n    command: [npm, start]\n');
+    final p = await repo.addProject(folder.path);
+    await c.analyze(p);
+    expect(c.stateOf(p), isA<Configured>());
+    final emptied = await repo.updateProject(p.copyWith(config: p.config!.copyWith(services: const [])));
+    expect(c.stateOf(emptied), isA<NeedsConfirm>());
+  });
+
+  test('exclude 를 못 써도 popoling.yaml 은 저장됐으니 Configured', () async {
+    await Directory('${folder.path}/.git/info/exclude').create(recursive: true); // 파일 자리에 폴더 → 쓰기 실패
+    final p = await repo.addProject(folder.path);
+    await c.analyze(p);
+    await c.confirm(p);
+    expect(c.stateOf(p), isA<Configured>());
+    expect(yaml().existsSync(), isTrue);
+  });
 }

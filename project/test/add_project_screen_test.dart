@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/contracts.dart';
@@ -166,4 +168,30 @@ void main() {
     await tester.pumpAndSettle();
     expect((await repo.listProjects()).single.name, '쇼핑몰 클론');
   });
+
+  testWidgets('후보 등록 중 예상 밖 오류가 나도 나머지는 등록하고, 버튼이 다시 눌린다', (tester) async {
+    repo = _BrokenRepo(existingFolders: ['/h/a', '/h/b']);
+    setup = SetupController(analyzer: FakeProjectAnalyzer(), store: store, projects: repo);
+    await pump(tester, found: const [DiscoveredProject(folderPath: '/h/a', name: 'a'), DiscoveredProject(folderPath: '/h/broken', name: 'broken'), DiscoveredProject(folderPath: '/h/b', name: 'b')]);
+    for (var i = 0; i < 3; i++) {
+      await tester.tap(find.byType(Checkbox).at(i));
+    }
+    await tester.pump();
+    await tester.tap(find.text('선택한 3개 등록'));
+    await tester.pumpAndSettle();
+    expect((await repo.listProjects()).map((p) => p.name), ['a', 'b']);
+    expect(find.textContaining('broken:'), findsOneWidget);
+    expect(tester.widget<Checkbox>(find.byType(Checkbox).first).onChanged, isNotNull);
+  });
+}
+
+/// 한 폴더에서 앱 데이터 쓰기 오류(약속에 없는 예외)를 낸다.
+class _BrokenRepo extends FakeProjectRepository {
+  _BrokenRepo({super.existingFolders});
+
+  @override
+  Future<Project> addProject(String folderPath, {String? name}) async {
+    if (folderPath == '/h/broken') throw const FileSystemException('쓸 수 없어요');
+    return super.addProject(folderPath, name: name);
+  }
 }

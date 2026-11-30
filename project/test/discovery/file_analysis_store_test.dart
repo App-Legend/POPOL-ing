@@ -47,4 +47,13 @@ void main() {
     await store.save('p1', a('하나'));
     expect((await FileAnalysisStore(() async => file).get('p1'))!.summary, '하나');
   });
+
+  test('여러 프로젝트를 동시에 저장해도 모두 남는다', () async {
+    final store = FileAnalysisStore(() async => file);
+    await Future.wait([for (var i = 0; i < 5; i++) store.save('p$i', a('$i'))]);
+    final fresh = FileAnalysisStore(() async => file);
+    for (var i = 0; i < 5; i++) {
+      expect((await fresh.get('p$i'))?.summary, '$i');
+    }
+  });
 }
