@@ -76,10 +76,6 @@ class _CatalogScreenState extends State<CatalogScreen> {
       (projects) => setState(() {
         _projects = projects;
         _error = null;
-        // 고른 태그가 목록에서 사라졌으면 빈 화면에 갇히지 않게 전체로 돌아간다.
-        if (_filter.isTag && !stackTags(projects).map(CatalogFilter.tag).contains(_filter)) {
-          _filter = CatalogFilter.all;
-        }
       }),
       onError: (Object e) => setState(() => _error = e),
     );
@@ -195,7 +191,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
   List<Widget> _catalog(List<Project> projects, DateTime now) {
     final entries = [for (final p in projects) CatalogEntry(p, _runs[p.id] ?? RunInfo.none)];
     final visible = visibleEntries(entries, query: _query, filter: _filter, sort: _sort, now: now);
-    final filters = [CatalogFilter.all, CatalogFilter.running, CatalogFilter.stale, ...stackTags(projects).map(CatalogFilter.tag)];
+    // 기술 스택 칩은 두지 않는다. 기술 이름은 검색 칸으로 찾는다(홈을 팀·개인·회사 섹션으로 보는 게 먼저라서).
+    final filters = [CatalogFilter.all, CatalogFilter.running, CatalogFilter.stale];
     final search = Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             SizedBox(
               width: 230,
@@ -258,11 +255,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
     ];
   }
 
-  /// 정리한 게 없으면 한 목록. 있으면 고정 → 팀 → 개인 → 회사 → 묶음 없음 순으로 나눈다(FR-14).
+  /// 고정 → 팀 → 개인 → 회사 → 묶음 없음 순으로 나눈다(FR-14). 빈 섹션은 숨긴다.
   /// 고정한 카드는 자기 묶음에도 보인다(AT-35). 묶음이 없으면 고정에만.
   List<Widget> _sections(List<CatalogEntry> visible, DateTime now) {
     HomePlacement placed(CatalogEntry e) => _placements[e.project.id] ?? HomePlacement.none;
-    if (visible.every((e) => placed(e).isEmpty)) return [AutoGrid(minItemWidth: 240, gap: 12, children: [for (final e in visible) _card(e, now)])];
+    // 묶음·고정 저장소가 없으면(정리할 수 없으면) 한 목록. 있으면 정하지 않은 프로젝트도 '묶음 없음' 섹션으로 나눠 보인다.
+    if (widget.layout == null) return [AutoGrid(minItemWidth: 240, gap: 12, children: [for (final e in visible) _card(e, now)])];
     // 카드가 적은 묶음도 다른 묶음과 카드 폭이 같게, 한 줄에 들어갈 칸 수만큼 빈 칸을 채운다
     // (AutoGrid 는 칸 수를 카드 수로 줄여서, 고정 카드 하나가 한 줄을 다 차지했다).
     Widget grid(List<CatalogEntry> entries) => LayoutBuilder(builder: (context, box) {
