@@ -27,7 +27,7 @@ class _BrokenQa implements QaRunner {
 
 class _Git extends GitAdapter {
   _Git(this.s);
-  final GitStatus? s;
+  GitStatus? s;
   @override
   Future<GitStatus?> status(String folder) async => s;
   @override
@@ -84,6 +84,33 @@ void main() {
     expect(find.textContaining('3커밋 뒤처져 있어요', findRichText: true), findsOneWidget);
     expect(find.textContaining('커밋 안 한 변경 2개', findRichText: true), findsOneWidget);
     expect(find.text('dev'), findsOneWidget);
+  });
+
+  testWidgets('git tab pull button shows result and reloads (#84)', (tester) async {
+    final g = _Git(const GitStatus(branch: 'dev', changed: 0, upstream: 'origin/dev', behind: 3));
+    await _pump(
+        tester,
+        GitTab(projectId: _id, projects: projects, git: g, pull: () async {
+          g.s = const GitStatus(branch: 'dev', changed: 0, upstream: 'origin/dev');
+          return const PullResult(outcome: ItemOutcome.ok, message: 'origin/dev에서 새 커밋 3개를 받았어요.');
+        }));
+    await tester.tap(find.text('최신 코드 받기'));
+    await tester.pumpAndSettle();
+    expect(find.text('origin/dev에서 새 커밋 3개를 받았어요.'), findsOneWidget);
+    expect(find.textContaining('최신이에요', findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('git tab pull skipped', (tester) async {
+    await _pump(
+        tester,
+        GitTab(
+            projectId: _id,
+            projects: projects,
+            git: _Git(const GitStatus(branch: 'dev', changed: 1)),
+            pull: () async => const PullResult(outcome: ItemOutcome.skipped, message: '커밋하지 않은 변경 1개가 있어요.')));
+    await tester.tap(find.text('최신 코드 받기'));
+    await tester.pumpAndSettle();
+    expect(find.text('받지 않았어요 · 커밋하지 않은 변경 1개가 있어요.'), findsOneWidget);
   });
 
   testWidgets('git tab not a repo', (tester) async {

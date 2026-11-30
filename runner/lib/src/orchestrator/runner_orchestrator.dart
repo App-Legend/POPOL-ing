@@ -71,6 +71,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
   /// 진행 중인 전체 실행의 [시작 취소]. 누르면 완료한다.
   final _cancelRuns = <String, Completer<void>>{};
 
+  /// 프로젝트마다 Git 탭에서 받고 있는 최신 코드. 전체 실행은 이게 끝난 뒤 띄운다.
+  final _pullNows = <String, Future<PullResult?>>{};
+
   /// 프로세스 항목의 출력과 끝남. [더 기다리기]가 준비 확인을 다시 걸 때 쓴다.
   final _lines = <ItemRef, Stream<String>>{};
   final _exits = <ItemRef, Future<int>>{};
@@ -192,6 +195,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
 
   Future<RunSummary> _runAll(String projectId, Completer<void> cancel) async {
     final stopAlls = _stopAlls[projectId] ?? 0; // 첫 await 전에 읽어야 그 사이 누른 전체 종료를 놓치지 않는다
+    await _pullNows[projectId]?.then((_) {}, onError: (_) {}); // 받는 도중에 띄우면 반쯤 바뀐 코드로 실행된다. 실패는 Git 탭이 보여 준다
     final project = await _project(projectId);
     final startedAt = DateTime.now();
     const cancelled = PullResult(outcome: ItemOutcome.skipped, message: '시작 취소를 눌러서 최신 코드를 받지 않았어요.');
@@ -249,11 +253,36 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
   /// 지금 코드를 바꾸면 안 되는 이유. [stopAlls] 는 전체 실행을 시작할 때의 전체 종료 횟수.
   String? _noPull(String projectId, int stopAlls) {
     if ((_stopAlls[projectId] ?? 0) != stopAlls) return '전체 종료를 눌러서 최신 코드를 받지 않았어요.';
+    return _busy(projectId) ? '실행 중인 항목이 있어 최신 코드를 받지 않았어요. 전체 종료 뒤 다시 실행하면 받아요.' : null;
+  }
+
+  bool _busy(String projectId) {
     const up = {ItemState.starting, ItemState.running, ItemState.ready, ItemState.stopping};
-    final busy = _running.keys.any((i) => i.projectId == projectId) ||
+    return _running.keys.any((i) => i.projectId == projectId) ||
         _starting.keys.any((i) => i.projectId == projectId) ||
         _launched.keys.any((i) => i.projectId == projectId && up.contains(stateOf(i)));
-    return busy ? '실행 중인 항목이 있어 최신 코드를 받지 않았어요. 전체 종료 뒤 다시 실행하면 받아요.' : null;
+  }
+
+  /// Git 탭 [최신 코드 받기](#84). 받는 방식·안전장치는 전체 실행 전 받기와 같고, 실행 중이면 코드를 바꾸지 않는다.
+  /// 저장소가 아니면 null. 이미 받는 중이면 그 결과를 함께 쓴다.
+  Future<PullResult?> pullNow(String projectId) {
+    if (_pullNows[projectId] case final running?) return running;
+    late final Future<PullResult?> pulling;
+    pulling = _pullNow(projectId).whenComplete(() {
+      if (identical(_pullNows[projectId], pulling)) _pullNows.remove(projectId);
+    });
+    return _pullNows[projectId] = pulling;
+  }
+
+  Future<PullResult?> _pullNow(String projectId) async {
+    const busy = '실행 중인 항목이 있어요. 전체 종료한 뒤 다시 눌러 주세요.';
+    // 받기 시작 뒤 누른 전체 실행은 이 받기를 기다리니, 전체 실행 중인지는 처음에만 본다
+    String? veto() => _busy(projectId) ? busy : null;
+    final git = this.git;
+    if (git == null) return null;
+    if (_runAlls.containsKey(projectId) || _busy(projectId)) return const PullResult(outcome: ItemOutcome.skipped, message: busy);
+    final project = await _project(projectId, checkConfig: false);
+    return git.pull(project.folderPath, veto: veto, beforeRun: false);
   }
 
   @override

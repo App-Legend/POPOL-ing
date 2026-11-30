@@ -994,6 +994,32 @@ void main() {
       expect(s.pull!.outcome, ItemOutcome.skipped);
       expect(s.pull!.message, contains('실행 중인 항목'));
     });
+
+    test('Git 탭 [최신 코드 받기]는 실행 문구 없이 받고, 실행 중이면 받지 않는다 (#84)', () async {
+      final git = _FakeGit(ok);
+      final o = orchestrator(project(pull: false), git: git);
+      addTearDown(() => o.stopAll('demo'));
+      expect(await o.pullNow('demo'), ok);
+      expect(git.beforeRun, isFalse);
+      await o.start(const ItemRef(projectId: 'demo', serviceId: 'x'));
+      final r = (await o.pullNow('demo'))!;
+      expect((r.outcome, r.message), (ItemOutcome.skipped, '실행 중인 항목이 있어요. 전체 종료한 뒤 다시 눌러 주세요.'));
+      expect(git.calls, 1);
+    });
+
+    test('Git 탭에서 받는 중에 누른 전체 실행은 받기가 끝난 뒤 띄운다 (#84)', () async {
+      final git = _SlowGit();
+      final o = orchestrator(project(pull: false), git: git);
+      addTearDown(() => o.stopAll('demo'));
+      final pulling = o.pullNow('demo');
+      await Future<void>.delayed(_ms300);
+      final running = o.runAll('demo');
+      await Future<void>.delayed(_ms300);
+      expect(o.liveProcesses, isEmpty);
+      git.gate.complete();
+      expect((await pulling)!.outcome, ItemOutcome.ok);
+      expect((await running).succeeded, isTrue);
+    });
   });
 }
 
@@ -1004,10 +1030,12 @@ class _FakeGit extends GitAdapter {
   final PullResult result;
   final void Function()? onPull;
   var calls = 0;
+  bool? beforeRun;
 
   @override
-  Future<PullResult?> pull(String folder, {String? Function()? veto}) async {
+  Future<PullResult?> pull(String folder, {String? Function()? veto, bool beforeRun = true}) async {
     calls++;
+    this.beforeRun = beforeRun;
     onPull?.call();
     return switch (veto?.call()) {
       final reason? => PullResult(outcome: ItemOutcome.skipped, message: reason),
@@ -1021,7 +1049,7 @@ class _SlowGit extends GitAdapter {
   final gate = Completer<void>();
 
   @override
-  Future<PullResult?> pull(String folder, {String? Function()? veto}) async {
+  Future<PullResult?> pull(String folder, {String? Function()? veto, bool beforeRun = true}) async {
     await gate.future;
     return switch (veto?.call()) {
       final reason? => PullResult(outcome: ItemOutcome.skipped, message: reason),
