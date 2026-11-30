@@ -1126,6 +1126,9 @@ class _FakeRunning implements RunningProcess {
   Future<bool> contains(int pid) async => false;
 
   @override
+  Future<GroupUsage?> usage() async => null;
+
+  @override
   Future<StopResult> stop(Duration timeout) async {
     stopped = true;
     finish();

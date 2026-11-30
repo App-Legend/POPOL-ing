@@ -136,6 +136,9 @@ class _WindowsProcess implements RunningProcess {
   @override
   Future<bool> contains(int pid) async => _assigned ? _job.contains(pid) : !_exited && pid == _process.pid;
 
+  @override
+  Future<GroupUsage?> usage() async => _job.usage;
+
   // shortcut: 정상 종료 신호 없이 바로 Job 째 강제 종료하므로 [timeout] 을 쓰지 않고 항상 forced 다.
   // 콘솔 프로그램에 CTRL_BREAK 를 따로 보내려면 새 콘솔 그룹으로 띄워야 해서 CreateProcessW 로 바꿀 때 함께 한다.
   @override
@@ -190,6 +193,9 @@ class _AttachedProcess implements RunningProcess {
 
   @override
   Future<bool> contains(int pid) async => _job.contains(pid);
+
+  @override
+  Future<GroupUsage?> usage() async => _job.usage;
 
   // shortcut: 새로 띄운 것과 같이 정상 종료 신호 없이 Job 째 강제 종료한다.
   @override

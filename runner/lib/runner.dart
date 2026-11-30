@@ -24,6 +24,8 @@ import 'src/screens/dashboard_screen.dart';
 import 'src/screens/exit_guard.dart';
 import 'src/screens/git_tab.dart';
 import 'src/screens/github_connect.dart';
+import 'src/usage/compose_usage.dart';
+import 'src/usage/usage_tracker.dart';
 
 /// 실행 제어의 화면(프로젝트 화면 `/dashboard`)과 구현([Orchestrator]·[RuntimeQuery]·[LogExcerpt]·[FileHistory])을 앱에 등록한다.
 ///
@@ -46,6 +48,14 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
     git: git,
   );
   app.provide<Orchestrator>(orchestrator);
+  // 사용량 패널(FR-21). 항목이 켜져 있는 동안 2초마다 잰다.
+  final usage = UsageTracker(
+    events: orchestrator.events,
+    processes: () => orchestrator.liveProcesses,
+    compose: () => orchestrator.liveCompose,
+    readCompose: (projectId) async => readComposeUsage(projectId, environment: await toolEnvironment()),
+    totalMemory: totalMemory,
+  );
   // 앱을 다시 켜기 전에 띄운 항목을 되살린다(FR-11). 다른 기능이 모두 등록된 뒤 돈다.
   // 데모 모드처럼 Orchestrator 가 가짜로 바뀌었으면 실제 runtime.json 을 건드리지 않는다.
   scheduleMicrotask(() {
@@ -75,6 +85,8 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
             panels: _tryRead<ProjectPanels>(app) ?? const ProjectPanels(),
             setupPanels: _tryRead<ProjectSetupPanels>(app) ?? const ProjectSetupPanels(),
             qa: _tryRead<QaRunner>(app),
+            // 데모 모드처럼 가짜 실행기면 잴 프로세스가 없으니 숨긴다
+            usage: identical(app.read<Orchestrator>(), orchestrator) ? usage : null,
           ));
   app.tab(ProjectTab(
     id: 'git',
