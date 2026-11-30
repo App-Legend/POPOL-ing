@@ -88,6 +88,18 @@ void main() {
     }
   });
 
+  // 앱 창 최소 크기(960, 테두리를 빼면 944). 운동장이 펼쳐져 있으면 목록 칸이 너무 좁다.
+  testWidgets('창이 좁으면 운동장이 접히고 화면이 넘치지 않는다', (tester) async {
+    await open(tester, width: 944);
+    expect(tester.takeException(), isNull);
+    expect(find.byTooltip('운동장 보기'), findsOneWidget);
+  });
+
+  testWidgets('기본 창(1280)에서는 운동장이 펼쳐져 있다', (tester) async {
+    await open(tester, width: 1280);
+    expect(find.byTooltip('운동장 숨기기'), findsOneWidget);
+  });
+
   group('#99 묶음·고정(FR-14)', () {
     testWidgets('AT-35: 핀으로 고정하고 회사 묶음으로 옮기면 고정과 회사에 보인다', (tester) async {
       final layout = HomeLayoutStore.memory();

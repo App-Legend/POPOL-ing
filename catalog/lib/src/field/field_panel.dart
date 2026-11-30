@@ -37,17 +37,23 @@ class FieldRunner {
 ///
 /// 그림만으로 구분하지 않게 이름표에 상태 글자를 함께 쓴다.
 class FieldPanel extends StatefulWidget {
-  const FieldPanel({super.key, required this.lineup});
+  const FieldPanel({super.key, required this.lineup, this.narrow = false});
 
   /// 레인(앞의 4개만 그린다)·벤치·전광판 숫자.
   final FieldLineup lineup;
+
+  /// 창이 좁아 목록 칸이 모자라면 true. 접힌 채로 시작하고, 넓어지면 펼친다.
+  /// 사용자가 직접 접거나 펼친 것은 넓고 좁음이 바뀔 때까지 지킨다.
+  final bool narrow;
 
   @override
   State<FieldPanel> createState() => _FieldPanelState();
 }
 
 class _FieldPanelState extends State<FieldPanel> {
-  var _hidden = false;
+  /// 사용자가 직접 고른 접힘. null 이면 [FieldPanel.narrow] 를 따른다.
+  bool? _userHidden;
+  bool get _hidden => _userHidden ?? widget.narrow;
 
   /// 지금 장면 번호. 그림만 다시 그리게 [CustomPaint] 에 바로 넘긴다(화면 전체는 다시 만들지 않는다).
   final _frame = ValueNotifier<int>(0);
@@ -71,8 +77,17 @@ class _FieldPanelState extends State<FieldPanel> {
     _syncTimer();
   }
 
+  @override
+  void didUpdateWidget(FieldPanel old) {
+    super.didUpdateWidget(old);
+    if (old.narrow != widget.narrow) {
+      _userHidden = null;
+      _syncTimer();
+    }
+  }
+
   void _setHidden(bool hidden) {
-    setState(() => _hidden = hidden);
+    setState(() => _userHidden = hidden);
     _syncTimer();
   }
 

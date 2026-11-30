@@ -154,14 +154,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): _searchFocus.requestFocus,
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _searchFocus.requestFocus,
       },
-      child: Focus(autofocus: true, child: _page(projects, now)),
+      // 화면(왼쪽 메뉴 포함) 폭이 이보다 좁으면 운동장을 접는다. 펼친 채면 목록 칸이 카드 한 장보다 좁아진다.
+      child: Focus(autofocus: true, child: LayoutBuilder(builder: (context, box) => _page(projects, now, narrow: box.maxWidth < _fieldNarrowBelow))),
     );
   }
 
-  Widget _page(List<Project>? projects, DateTime now) {
+  static const _fieldNarrowBelow = 1100.0;
+
+  Widget _page(List<Project>? projects, DateTime now, {required bool narrow}) {
     return AppPage(
       crumbs: const [('내 프로젝트', null)],
-      side: projects == null || projects.isEmpty ? null : _field(projects, now),
+      side: projects == null || projects.isEmpty ? null : _field(projects, now, narrow),
       children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
@@ -185,8 +188,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
   }
 
   /// 오른쪽 운동장: 레인 4개(실행 중·실패·중지·실행 방법 없음 순)와 벤치(오래된 프로젝트).
-  Widget _field(List<Project> projects, DateTime now) =>
-      FieldPanel(lineup: fieldLineup([for (final p in projects) CatalogEntry(p, _runs[p.id] ?? RunInfo.none)], now));
+  Widget _field(List<Project> projects, DateTime now, bool narrow) =>
+      FieldPanel(lineup: fieldLineup([for (final p in projects) CatalogEntry(p, _runs[p.id] ?? RunInfo.none)], now), narrow: narrow);
 
   List<Widget> _catalog(List<Project> projects, DateTime now) {
     final entries = [for (final p in projects) CatalogEntry(p, _runs[p.id] ?? RunInfo.none)];
