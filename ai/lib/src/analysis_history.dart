@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 /// 분석 종류. AI 검사 화면 기록의 이름표.
-enum AnalysisKind { failure, qaSummary }
+enum AnalysisKind { failure, qaSummary, ci }
 
 /// 답을 받았는지, 보내지 못했는지.
 enum AnalysisOutcome { received, failed }

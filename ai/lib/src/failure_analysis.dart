@@ -263,8 +263,8 @@ List<FailureCandidate>? parseFailureAnalysis(String reply, FailureAnalysisInput 
       continue;
     }
     final cause = (c['cause'] as String).trim();
-    final logLines = [for (final n in _numbers(c['logs'], logs.length)) logs[n - 1]];
-    final changes = [for (final n in _numbers(c['env'], env.length)) env[n - 1]];
+    final logLines = [for (final n in pickNumbers(c['logs'], logs.length)) logs[n - 1]];
+    final changes = [for (final n in pickNumbers(c['env'], env.length)) env[n - 1]];
     final reason = c['reason'] == true;
     if (cause.isEmpty || (logLines.isEmpty && changes.isEmpty && !reason)) {
       continue;
@@ -291,7 +291,7 @@ List<FailureCandidate>? parseFailureAnalysis(String reply, FailureAnalysisInput 
 }
 
 /// 1부터 [count] 까지의 정수 번호만, 중복 없이 준 순서대로.
-List<int> _numbers(Object? value, int count) => [
+List<int> pickNumbers(Object? value, int count) => [
       if (value is List)
         ...{
           for (final n in value)
