@@ -93,5 +93,18 @@ void main() {
       expect(secret(r'url: mysql://shop:${DB_PASSWORD}@localhost/shop'), isFalse);
       expect(secret('url: jdbc:mysql://localhost:3306/shop'), isFalse);
     });
+
+    test('ai/ 보내기 전 가리기와 같은 키 모양도 이름 없이 센다', () {
+      expect(secret('sk-abcdefghijklmnopqrstuvwx', path: 'notes.txt'), isTrue); // OpenAI 류
+      expect(secret('AQ.abcdefghijklmnopqrstuvwx', path: 'notes.txt'), isTrue); // Google 새 모양
+      expect(secret('eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl', path: 'notes.txt'), isTrue); // JWT
+      expect(secret('AKIAABCDEFGHIJKLMNOP', path: 'notes.txt'), isTrue); // AWS 접근 키
+    });
+
+    test('키 모양과 비슷하지만 짧거나 다른 글자는 아니다', () {
+      expect(secret('pip install scikit-learn sk-short', path: 'README.md'), isFalse);
+      expect(secret('AKIAabcdefghijklmnop', path: 'notes.txt'), isFalse); // AWS 키는 대문자·숫자만
+      expect(secret('eyJhbGciOiJI', path: 'notes.txt'), isFalse); // 점으로 나뉜 세 조각이 아님
+    });
   });
 }
