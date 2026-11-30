@@ -1,0 +1,112 @@
+import 'package:popoling_core/models.dart';
+import 'package:yaml/yaml.dart';
+
+import 'folder_reader.dart';
+
+/// 부분(구성 요소)의 표지 파일. 앞에 있을수록 먼저 본다. Compose 파일은 부분 표지가 아니다.
+const markerFiles = ['package.json', 'pubspec.yaml', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'pyproject.toml', 'requirements.txt'];
+
+/// 부분 폴더의 상대 경로 `rel` 을 붙인다. 루트(`.`)면 이름 그대로.
+String inPart(String part, String name) => part == '.' ? name : '$part/$name';
+
+/// 한 부분의 의존성. 이름 목록과, 이름을 뽑기 어려운 파일(gradle·pom·pyproject)의 원문.
+class Dependencies {
+  const Dependencies(this.names, this.raw);
+
+  static const none = Dependencies({}, '');
+
+  final Set<String> names;
+  final String raw;
+
+  /// 이름이 정확히 같거나, 원문에 들어 있으면 있다고 본다.
+  bool has(String name) => names.contains(name) || raw.contains(name);
+
+  /// `@aws-sdk/` 처럼 앞부분이 같은 이름이 있는가.
+  bool hasPrefix(String prefix) => names.any((n) => n.startsWith(prefix)) || raw.contains(prefix);
+
+  /// 근거 detail 로 쓸 실제 이름. 없으면 [name].
+  String found(String name) => names.firstWhere((n) => n == name || n.startsWith(name), orElse: () => name);
+}
+
+/// 부분 하나의 의존성을 읽는다. 표지 파일이 여러 개면 모두 합친다.
+Future<Dependencies> partDependencies(FolderReader r, String part) async {
+  final names = <String>{};
+  final raw = StringBuffer();
+  final pkg = await r.json(inPart(part, 'package.json'));
+  if (pkg != null) {
+    for (final key in ['dependencies', 'devDependencies']) {
+      if (pkg[key] case final Map m) names.addAll(m.keys.cast<String>());
+    }
+  }
+  if (await r.yaml(inPart(part, 'pubspec.yaml')) case final YamlMap y) {
+    if (y['dependencies'] case final YamlMap d) names.addAll(d.keys.cast<String>());
+  }
+  if (await r.text(inPart(part, 'requirements.txt')) case final String t) {
+    for (final line in t.split('\n')) {
+      final name = line.trim().split(RegExp(r'[=<>~!;\[\s]')).first.toLowerCase();
+      if (name.isNotEmpty && !name.startsWith('#')) names.add(name);
+    }
+  }
+  for (final f in ['pyproject.toml', 'build.gradle', 'build.gradle.kts', 'pom.xml']) {
+    if (await r.text(inPart(part, f)) case final String t) raw.writeln(t.toLowerCase());
+  }
+  return Dependencies(names, raw.toString());
+}
+
+/// 프로젝트 루트와 바로 아래 폴더 중 표지 파일이 있는 곳을 부분으로 본다. 경로순(루트 `.` 가 먼저).
+Future<List<ProjectPart>> findParts(FolderReader r) async {
+  final parts = <ProjectPart>[];
+  for (final dir in ['.', ...await r.childDirs()]) {
+    final part = await _part(r, dir);
+    if (part != null) parts.add(part);
+  }
+  return parts;
+}
+
+Future<ProjectPart?> _part(FolderReader r, String dir) async {
+  for (final marker in markerFiles) {
+    final rel = inPart(dir, marker);
+    if (!await r.exists(rel)) continue;
+    final deps = await partDependencies(r, dir);
+    final evidence = Evidence(path: rel);
+    switch (marker) {
+      case 'package.json':
+        if (await r.json(rel) == null) continue; // 깨진 파일은 건너뛴다
+        final front = [if (deps.has('react')) 'React', if (deps.has('next')) 'Next.js', if (deps.has('vue')) 'Vue', if (deps.has('vite')) 'Vite'];
+        final back = [if (deps.has('express')) 'Express', if (deps.has('@nestjs/core')) 'NestJS'];
+        final role = front.isNotEmpty ? PartRole.frontend : back.isNotEmpty ? PartRole.backend : PartRole.other;
+        return ProjectPart(path: dir, role: role, stack: ['Node.js', ...front, ...back], evidence: evidence);
+      case 'pubspec.yaml':
+        final flutter = deps.names.contains('flutter');
+        return ProjectPart(path: dir, role: flutter ? PartRole.app : PartRole.other, stack: [flutter ? 'Flutter' : 'Dart'], evidence: evidence);
+      case 'pom.xml' || 'build.gradle' || 'build.gradle.kts':
+        return ProjectPart(path: dir, role: PartRole.backend, stack: ['Java', if (deps.has('spring-boot')) 'Spring Boot'], evidence: evidence);
+      default: // pyproject.toml, requirements.txt
+        final web = [if (deps.has('django')) 'Django', if (deps.has('fastapi')) 'FastAPI', if (deps.has('flask')) 'Flask'];
+        return ProjectPart(path: dir, role: PartRole.backend, stack: ['Python', ...web], evidence: evidence);
+    }
+  }
+  return null;
+}
+
+/// 한 줄 설명: 루트 `package.json` 의 description, 없으면 README 첫 문단(제목 줄 빼고, 120자까지).
+Future<String?> findSummary(FolderReader r) async {
+  if ((await r.json('package.json'))?['description'] case final String d when d.trim().isNotEmpty) return d.trim();
+  for (final name in ['README.md', 'readme.md', 'README']) {
+    final t = await r.text(name);
+    if (t == null) continue;
+    final paragraph = <String>[];
+    for (final line in t.split('\n').map((l) => l.trim())) {
+      if (line.isEmpty) {
+        if (paragraph.isNotEmpty) break;
+        continue;
+      }
+      if (line.startsWith('#') || line.startsWith('![') || line.startsWith('[![')) continue;
+      paragraph.add(line);
+    }
+    if (paragraph.isEmpty) continue;
+    final s = paragraph.join(' ');
+    return s.runes.length > 120 ? String.fromCharCodes(s.runes.take(120)) : s;
+  }
+  return null;
+}
