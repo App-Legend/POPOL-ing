@@ -61,11 +61,12 @@ class DockerItemLauncher implements ItemLauncher {
         return; // 원격은 켜고 끄지 않는다(FR-18).
       case ComposeService():
         final c = await _compose(project, service);
-        // 이 항목의 서비스만 멈추고 지운다. 볼륨은 지우지 않는다(`-v` 를 쓰지 않음).
+        // 이 항목의 서비스만 멈추고 지운다. `-v` 는 그 컨테이너의 **이름 없는** 볼륨만 지운다(이름 있는 볼륨은 남는다).
+        // 이름 없는 볼륨은 컨테이너를 지우면 다시 쓰이지 않고(다음 시작 때 새로 생김) 실행할 때마다 쌓이기만 해서다.
         final names = service.services.isNotEmpty ? service.services : await c.fileServices();
         if (names.isEmpty) return;
-        await c.run(['rm', '--stop', '--force', ...names], action: '멈추지');
-        // 이 프로젝트에 컨테이너가 하나도 안 남았으면 compose 가 만든 네트워크를 정리한다. 볼륨은 남긴다(`-v` 없음).
+        await c.run(['rm', '--stop', '--force', '-v', ...names], action: '멈추지');
+        // 이 프로젝트에 컨테이너가 하나도 안 남았으면 compose 가 만든 네트워크를 정리한다. 이름 있는 볼륨은 남긴다(`down` 에 `-v` 없음).
         if (await c.projectEmpty()) await c.run(['down'], action: '정리하지');
     }
   }

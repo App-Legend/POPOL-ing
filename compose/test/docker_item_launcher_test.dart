@@ -82,27 +82,25 @@ services:
 
     List<String> composeCall(String sub) => docker.calls.firstWhere((c) => c.first == 'compose' && c[5] == sub);
 
-    test('멈출 때는 이 항목의 서비스만 지우고, 볼륨은 지우지 않는다', () async {
+    test('멈출 때는 이 항목의 서비스만 지우고, 이름 없는 볼륨만 함께 지운다', () async {
       docker.stdout['ps'] = 'abc123\n'; // 다른 항목의 컨테이너가 아직 남아 있다
       await launcher.stop('shop', db);
-      expect(composeCall('rm').sublist(5), ['rm', '--stop', '--force', 'mysql']);
+      // compose rm 의 -v 는 그 컨테이너에 붙은 이름 없는 볼륨만 지운다. 이름 있는 볼륨은 남는다.
+      expect(composeCall('rm').sublist(5), ['rm', '--stop', '--force', '-v', 'mysql']);
       expect(docker.calls.where((c) => c.contains('down')), isEmpty, reason: '남은 컨테이너가 있으면 down 하지 않는다');
-      for (final call in docker.calls) {
-        expect(call, isNot(anyOf(contains('-v'), contains('--volumes'))));
-      }
     });
 
     test('프로젝트에 컨테이너가 안 남으면 볼륨 없이 down 해서 네트워크를 정리한다', () async {
       await launcher.stop('shop', db);
       final down = docker.calls.last;
       expect(down.sublist(0, 3), ['compose', '-p', 'popoling-shop']);
-      expect(down.sublist(5), ['down']);
+      expect(down.sublist(5), ['down'], reason: 'down -v 는 이름 있는 볼륨까지 지워서 쓰지 않는다');
     });
 
     test('services 를 비운 항목은 compose 파일의 서비스 목록을 읽어 그것만 지운다', () async {
       docker.stdout['config'] = 'mysql\nredis\n';
       await launcher.stop('shop', whole);
-      expect(composeCall('rm').sublist(5), ['rm', '--stop', '--force', 'mysql', 'redis']);
+      expect(composeCall('rm').sublist(5), ['rm', '--stop', '--force', '-v', 'mysql', 'redis']);
     });
 
     test('compose 파일이 프로젝트 폴더 밖이면 거절하고 docker 를 부르지 않는다', () async {
