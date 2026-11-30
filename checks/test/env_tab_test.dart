@@ -123,12 +123,43 @@ void main() {
     expect(count, greaterThanOrEqualTo(1));
   });
 
-  testWidgets('external port no stop button', (tester) async {
+  testWidgets('외부 프로그램: [중지]·[이동] 대신 [종료하고 시작](v1.6)', (tester) async {
     await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5173, pid: 99, processName: 'java')])));
     expect(find.text('사용 중 1'), findsOneWidget);
     expect(find.text('java (PID 99)'), findsOneWidget);
-    expect(find.textContaining('중지'), findsNothing, reason: '외부 프로그램은 경고만');
+    expect(find.text('java (PID 99) 종료하고 web 시작'), findsOneWidget);
+    expect(find.textContaining('중지'), findsNothing);
     expect(find.textContaining('이동'), findsNothing);
+  });
+
+  testWidgets('외부 프로그램인데 PID 를 모르면 버튼 없이 이름만', (tester) async {
+    await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5173, processName: 'java')])));
+    expect(find.textContaining('종료하고'), findsNothing);
+  });
+
+  testWidgets('[종료하고 시작] → 확인 창 [취소]면 끄지도 시작하지도 않는다', (tester) async {
+    final ports = FakePortProbe(inUse: [const PortInUse(5173, pid: 99, processName: 'java')]);
+    final runner = _RecordingRunner(projects);
+    await pump(tester, tab(ports: ports, runner: runner));
+    await tester.tap(find.text('java (PID 99) 종료하고 web 시작'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('취소'));
+    await tester.pumpAndSettle();
+    expect(ports.ended, isEmpty);
+    expect(runner.started, isEmpty);
+  });
+
+  testWidgets('[종료하고 시작] → [종료]면 그 프로그램을 끄고 이 항목을 시작한다', (tester) async {
+    final ports = FakePortProbe(inUse: [const PortInUse(5173, pid: 99, processName: 'java')]);
+    final runner = _RecordingRunner(projects);
+    await pump(tester, tab(ports: ports, runner: runner));
+    await tester.tap(find.text('java (PID 99) 종료하고 web 시작'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('종료'));
+    await tester.pumpAndSettle();
+    expect(ports.ended, [(99, false)]);
+    expect(runner.started, [const ItemRef(projectId: _id, serviceId: 'web')]);
+    expect(find.text('java (PID 99)을(를) 종료하고 web을(를) 시작했어요'), findsOneWidget);
   });
 
   testWidgets('my other project: 이동·중지하고 시작, 취소하면 아무것도 안 한다', (tester) async {

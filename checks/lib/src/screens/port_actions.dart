@@ -26,7 +26,14 @@ final class OtherProject extends PortAction {
   final ItemRef mine;
 }
 
-/// 포트 한 줄의 동작. 버튼이 없으면 null(외부 프로그램, 확인하지 못함, 이미 켜져 있음 등).
+/// 포폴링이 띄우지 않은 외부 프로그램이 쓰고 있고 PID 를 안다: [java (PID 4321) 종료하고 api 시작](FR-06 v1.6)
+final class EndExternal extends PortAction {
+  const EndExternal({required this.usage, required this.mine});
+  final PortInUse usage;
+  final ItemRef mine;
+}
+
+/// 포트 한 줄의 동작. 버튼이 없으면 null(PID 를 모르는 외부 프로그램, 확인하지 못함 등).
 ///
 /// [usage] 가 null 이면 확인하지 못한 것이다. [owner] 는 포폴링이 띄운 항목이면 그 항목.
 /// [mineUp] 은 이 줄의 이 프로젝트 항목이 켜져 있는가.
@@ -41,6 +48,8 @@ PortAction? portActionFor({
   return switch (usage) {
     PortInUse() when owner != null && owner.projectId == projectId => StopMine(owner),
     PortInUse() when owner != null => OtherProject(owner: owner, mine: mine),
+    // PID 를 모르면 끄는 버튼을 두지 않는다(이름만 보여 준다).
+    final PortInUse u when u.pid != null => EndExternal(usage: u, mine: mine),
     PortFree() when !mineUp => StartMine(mine),
     // 켜져 있지만 아직 포트를 잡기 전(시작 직후 등): 버튼이 사라지지 않게 [중지]를 그대로 준다.
     PortFree() => StopMine(mine),

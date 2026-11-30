@@ -11,8 +11,8 @@ import 'port_actions.dart';
 
 /// 프로젝트 화면 환경 점검 탭(FR-06·07·16, 목업 v2 4번): 포트, 도구 버전, 마지막 성공 때와 달라진 것.
 ///
-/// 고치기 버튼(설치·버전 바꾸기)은 아직 없다(#88). 포트 표 버튼은 포폴링이 띄운 내 항목에만 있고([port_actions.dart]),
-/// 외부 프로그램이 쓰는 포트는 이름·PID 경고만 한다.
+/// 고치기 버튼(설치·버전 바꾸기)은 아직 없다(#88). 포트 표 버튼([port_actions.dart]): 내 항목은 [중지]/[시작],
+/// 외부 프로그램은 PID 를 알 때만 확인 창을 거쳐 [종료하고 시작](FR-06 v1.6), 모르면 이름만 보여 준다.
 class EnvTab extends StatefulWidget {
   const EnvTab({
     super.key,
@@ -228,7 +228,23 @@ class _EnvTabState extends State<EnvTab> {
               ? _doing(_working[owner]!)
               : Btn('$owner 중지하고 ${mine.serviceId} 시작', small: true, onPressed: busy(owner) ? null : () => _stopAndStart(owner, mine)),
         ]),
+      EndExternal(:final usage, :final mine) => _working.containsKey(mine)
+          ? _doing(_working[mine]!)
+          : Btn('${portOwnerName(usage)} 종료하고 ${mine.serviceId} 시작',
+              small: true, onPressed: busy(mine) ? null : () => _endAndStart(usage, mine)),
     };
+  }
+
+  /// 외부 프로그램을 끄고 이 항목을 시작한다(FR-06 v1.6). 확인 창·끄기 직전 PID 재확인·강제 종료 재확인은
+  /// 공용 [endPortOwner] 가 한다. 끄지 못했거나 취소하면 시작하지 않는다.
+  Future<void> _endAndStart(PortInUse usage, ItemRef mine) async {
+    if (!await endPortOwner(context, widget.ports, usage)) {
+      if (mounted) await _load(); // 그 사이 주인이 바뀌었을 수 있다
+      return;
+    }
+    if (!mounted) return;
+    await _act(mine, '${mine.serviceId} 시작하는 중…', () => widget.runner.start(mine),
+        done: '${portOwnerName(usage)}을(를) 종료하고 ${mine.serviceId}을(를) 시작했어요', failed: '${mine.serviceId} 항목을 시작하지 못했어요');
   }
 
   /// 진행 중인 동작: 누를 수 없는 작은 버튼에 도는 동그라미와 "…하는 중" 글자(모양은 [Btn] small 과 같게).
@@ -358,7 +374,9 @@ class _EnvTabState extends State<EnvTab> {
       PortInUse() when r.owner != null && r.owner!.projectId != widget.projectId =>
         ('사용 중', C.warn, '내 다른 프로젝트가 쓰고 있어요. 그 항목을 중지하면 ${r.service}을(를) 시작할 수 있어요.'),
       PortInUse() when r.owner == null =>
-        ('사용 중', C.warn, '포폴링이 띄우지 않은 프로그램이 쓰고 있어요. 포폴링은 멈추지 않으니, 그 프로그램을 직접 끄거나 포트를 바꿔 주세요.'),
+        ('사용 중', C.warn, (r.usage! as PortInUse).pid == null
+            ? '포폴링이 띄우지 않은 프로그램이 쓰고 있어요. 어떤 프로그램인지(PID) 몰라 포폴링이 끌 수 없으니, 그 프로그램을 직접 끄거나 포트를 바꿔 주세요.'
+            : '포폴링이 띄우지 않은 프로그램이 쓰고 있어요. [종료하고 시작]을 누르면 확인한 뒤 그 프로그램을 끄고 시작해요.'),
       _ => ('정상', C.ok, '이 포트를 쓸 수 있어요. 이 프로젝트 항목이 쓰고 있거나 비어 있어요.'),
     };
     return Tooltip(message: why, child: StatusChip(label, tone));
