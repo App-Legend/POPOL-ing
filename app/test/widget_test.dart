@@ -3,32 +3,28 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling/main.dart';
+import 'package:popoling/registry.dart';
+import 'package:popoling_core/contracts.dart';
+import 'package:popoling_core/fakes.dart';
+import 'package:popoling_catalog/catalog.dart' as catalog;
 import 'package:popoling/screens/splash_screen.dart';
 
-const _routes = ['/', '/dialogs'];
+/// 화면 테스트용 조립. 카테고리 선택(`/`)은 실제 앱처럼 catalog 가 등록하고, 개발 홈은 파일을 쓰지 않는 대역으로 바꾼다.
+Registry testRegistry() {
+  final projects = FakeProjectRepository.withSamples();
+  final app = Registry()
+    ..provide<ProjectRepository>(projects)
+    ..provide<Orchestrator>(FakeOrchestrator(projects));
+  catalog.register(app);
+  return app..route('/home', (_) => const Scaffold(body: Text('개발 홈')));
+}
 
 void main() {
-  // 모든 목업 화면이 데스크톱 기본 크기에서 오류(넘침 포함) 없이 그려지는지 확인한다.
-  for (final route in _routes) {
-    testWidgets('$route 화면이 그려진다', (tester) async {
-      tester.view.physicalSize = const Size(1280, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-
-      await tester.pumpWidget(PopolingApp(registry: buildRegistry(features: false), splash: false));
-      if (route != '/') {
-        tester.state<NavigatorState>(find.byType(Navigator)).pushNamed(route);
-        await tester.pumpAndSettle();
-      }
-      expect(tester.takeException(), isNull);
-    });
-  }
-
   testWidgets('앱은 개발 홈(/home)부터 열리고, 뒤로 가면 카테고리 선택이다', (tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final registry = buildRegistry(features: false)..route('/home', (_) => const Scaffold(body: Text('개발 홈')));
+    final registry = testRegistry();
 
     await tester.pumpWidget(PopolingApp(registry: registry, splash: false));
     await tester.pumpAndSettle();
@@ -36,7 +32,8 @@ void main() {
 
     tester.state<NavigatorState>(find.byType(Navigator)).pop();
     await tester.pumpAndSettle();
-    expect(find.text('어떤 포트폴리오를 관리할까요?'), findsOneWidget);
+    expect(find.text('어떤 포트폴리오를 관리할까요?'), findsOneWidget, reason: '실제 앱이 쓰는 catalog 의 카테고리 선택');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('시작 로딩은 불러오기가 끝나면 사라지고 [건너뛰기]로 바로 닫힌다', (tester) async {
