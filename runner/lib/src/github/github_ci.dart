@@ -46,13 +46,22 @@ class RunnerGitHubCi implements GitHubCi {
 
   @override
   Future<String?> account() async {
-    final token = await tokens.read();
+    final token = await _token();
     if (token == null) return null;
     try {
       final r = await _get('/user', token);
       if (r.status == 401) await tokens.delete();
       return r.status == 200 ? (r.body as Map)['login'] as String? : null;
     } on _Offline {
+      return null;
+    }
+  }
+
+  /// 저장한 토큰. 보안 저장소를 읽지 못하면(키체인 잠김 등) 로그인 안 한 것으로 본다.
+  Future<String?> _token() async {
+    try {
+      return await tokens.read();
+    } on Object {
       return null;
     }
   }
@@ -139,7 +148,7 @@ class RunnerGitHubCi implements GitHubCi {
     final url = await git.remoteUrl(folder);
     final repo = url == null ? null : parseGitHubRepo(url);
     if (repo == null) return const CiUnavailable(CiUnavailableReason.notGitHub);
-    final token = await tokens.read();
+    final token = await _token();
     if (token == null) return const CiUnavailable(CiUnavailableReason.loggedOut);
     try {
       final base = '/repos/${repo.owner}/${repo.repo}';

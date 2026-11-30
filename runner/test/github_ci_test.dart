@@ -91,6 +91,16 @@ Map<String, Object?> run(String name, String? conclusion, String start, String? 
       'html_url': 'https://github.com/o/r/runs/1',
     };
 
+/// 보안 저장소를 읽지 못하는 컴퓨터(키체인 잠김 등).
+class BrokenTokenStore implements TokenStore {
+  @override
+  Future<String?> read() => Future.error(StateError('keychain'));
+  @override
+  Future<void> write(String token) => Future.error(StateError('keychain'));
+  @override
+  Future<void> delete() async {}
+}
+
 void main() {
   late Directory root;
   late FakeGitHub gh;
@@ -224,5 +234,13 @@ void main() {
   test('Client ID 가 없으면 로그인할 수 없다', () {
     expect(RunnerGitHubCi(git: GitAdapter(), tokens: tokens, clientId: '').canLogin, isFalse);
     expect(make().canLogin, isTrue);
+  });
+
+  test('보안 저장소를 읽지 못하면 로그인 안 한 것으로 본다', () async {
+    tokens = BrokenTokenStore();
+    final ci = make();
+    expect(await ci.account(), isNull);
+    final r = await ci.pullRequests(repo(root, 'https://github.com/o/r'));
+    expect(r, isA<CiUnavailable>().having((r) => r.reason, 'reason', CiUnavailableReason.loggedOut));
   });
 }
