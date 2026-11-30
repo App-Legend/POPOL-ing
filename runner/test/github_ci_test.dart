@@ -15,7 +15,10 @@ class FakeGitHub {
   String loginReply = 'ok'; // ok | access_denied | expired_token | pending
   String? deviceError; // 정하면 /login/device/code 가 400 과 이 error 로 답한다
   bool rateLimited = false; // API 가 403 + x-ratelimit-remaining: 0 으로 답한다
-  bool userIsList = false; // /user 가 예상과 다른 형식으로 답한다
+  bool userIsList = false;
+  String mergeSha = 'abc'; // PR 의 지금 head. 다르면 409
+  int? mergeStatus; // 정하면 합치기가 이 코드와 message 로 답한다
+  Map<String, Object?>? mergeBody; // 받은 합치기 요청 본문 // /user 가 예상과 다른 형식으로 답한다
   int? status; // 정하면 API 요청이 모두 이 코드로 답한다
   List<Map<String, Object?>> pulls = [];
   Map<String, List<Map<String, Object?>>> checks = {};
@@ -29,6 +32,20 @@ class FakeGitHub {
 
   Future<void> _handle(HttpRequest q) async {
     final path = q.uri.path;
+    if (q.method == 'PUT' && path == '/repos/o/r/pulls/7/merge') {
+      final sent = jsonDecode(await utf8.decoder.bind(q).join()) as Map<String, Object?>;
+      mergeBody = sent;
+      final authed = q.headers.value('authorization') == 'Bearer $token';
+      final code = !authed ? 401 : mergeStatus ?? (sent['sha'] == mergeSha ? 200 : 409);
+      q.response
+        ..statusCode = code
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode(code == 200
+            ? {'merged': true, 'sha': 'm1', 'message': 'Pull Request successfully merged'}
+            : {'message': code == 405 ? 'At least 1 approving review is required by reviewers with write access.' : 'Head branch was modified. Review and try the merge again.'}));
+      await q.response.close();
+      return;
+    }
     Object? body;
     var code = 200;
     if (path == '/login/device/code' && deviceError != null) {
@@ -129,6 +146,8 @@ class BrokenTokenStore implements TokenStore {
   Future<void> delete() async {}
 }
 
+const passed = PullCi(number: 7, title: 'PR 7', head: 'feat/x', base: 'dev', url: 'https://github.com/o/r/pull/7', state: CiState.passed, headSha: 'abc');
+
 void main() {
   late Directory root;
   late FakeGitHub gh;
@@ -151,7 +170,10 @@ void main() {
     gitHubCiContract(() async {
       root = Directory.systemTemp.createTempSync('popoling_gh_');
       return GitHubCiFixture(
-          ci: make(), folder: repo(root, 'https://github.com/o/r.git'), denyNextLogin: () async => gh.loginReply = 'access_denied');
+          ci: make(),
+          folder: repo(root, 'https://github.com/o/r.git'),
+          denyNextLogin: () async => gh.loginReply = 'access_denied',
+          passedPull: passed);
     });
   });
 
@@ -310,5 +332,96 @@ void main() {
     final r = await make().pullRequests(repo(root, 'https://github.com/o/r'));
     expect(r, isA<CiUnavailable>().having((r) => r.reason, 'reason', CiUnavailableReason.rateLimited));
     expect(await tokens.read(), 'gho_secret123');
+  });
+
+  group('합치기', () {
+    late String folder;
+    setUp(() {
+      tokens = MemoryTokenStore('gho_secret123');
+      folder = repo(root, 'https://github.com/o/r');
+    });
+
+    test('본 커밋(sha)과 merge 방식을 보내고 merged', () async {
+      expect((await make().merge(folder, passed)).outcome, MergeOutcome.merged);
+      expect(gh.mergeBody, {'merge_method': 'merge', 'sha': 'abc'});
+    });
+
+    test('그 사이 새 커밋이 올라왔으면 changed', () async {
+      gh.mergeSha = 'def';
+      expect((await make().merge(folder, passed)).outcome, MergeOutcome.changed);
+    });
+
+    test('GitHub 가 막으면 blocked 이고 GitHub 의 이유를 담는다', () async {
+      gh.mergeStatus = 405;
+      final r = await make().merge(folder, passed);
+      expect(r.outcome, MergeOutcome.blocked);
+      expect(r.message, contains('approving review'));
+    });
+
+    test('CI 가 통과하지 않은 PR 은 GitHub 에 묻지 않는다', () async {
+      const running = PullCi(number: 7, title: 't', head: 'h', base: 'b', url: 'u', state: CiState.running, headSha: 'abc');
+      expect((await make().merge(folder, running)).outcome, MergeOutcome.blocked);
+      expect(gh.mergeBody, isNull);
+    });
+
+    test('401 이면 noAccess 이고 토큰을 지운다', () async {
+      tokens = MemoryTokenStore('gho_old');
+      expect((await make().merge(folder, passed)).outcome, MergeOutcome.noAccess);
+      expect(await tokens.read(), isNull);
+    });
+
+    test('GitHub 저장소가 아니면 noAccess', () async {
+      final other = Directory('${root.path}${Platform.pathSeparator}other')..createSync();
+      git(other.path, ['init', '-q']);
+      File('${other.path}${Platform.pathSeparator}a').writeAsStringSync('1');
+      git(other.path, ['add', '.']);
+      git(other.path, ['commit', '-qm', '1']);
+      git(other.path, ['remote', 'add', 'origin', 'https://gitlab.com/o/r']);
+      expect((await make().merge(other.path, passed)).outcome, MergeOutcome.noAccess);
+    });
+
+    test('연결이 끊기면 합쳐졌는지 모른다(unknown)', () async {
+      final ci = make();
+      await gh.server.close(force: true);
+      expect((await ci.merge(folder, passed)).outcome, MergeOutcome.unknown);
+      await gh.start();
+    });
+
+    test('GitHub 가 5xx 로 답하면 합쳐졌는지 모른다(unknown)', () async {
+      gh.mergeStatus = 502;
+      expect((await make().merge(folder, passed)).outcome, MergeOutcome.unknown);
+    });
+
+    test('403 은 다시 연동하라는 대신 GitHub 의 이유와 함께 blocked', () async {
+      gh.mergeStatus = 403;
+      final r = await make().merge(folder, passed);
+      expect(r.outcome, MergeOutcome.blocked);
+      expect(r.message, isNotNull);
+      expect(await tokens.read(), 'gho_secret123');
+    });
+
+    test('본 커밋(headSha)을 모르면 GitHub 에 묻지 않고 blocked', () async {
+      const noSha = PullCi(number: 7, title: 't', head: 'h', base: 'b', url: 'u', state: CiState.passed);
+      expect((await make().merge(folder, noSha)).outcome, MergeOutcome.blocked);
+      expect(gh.mergeBody, isNull);
+    });
+  });
+
+  test('PR 에 CI 를 돌린 커밋(headSha)을 채운다', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    gh.pulls = [pull(7, 'abc')];
+    final p = (await make().pullRequests(repo(root, 'https://github.com/o/r')) as CiPulls).pulls.single;
+    expect(p.headSha, 'abc');
+  });
+
+  test('단계가 모두 건너뜀이면 통과가 아니라 CI 없음', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    gh.pulls = [pull(7, 'sk')];
+    gh.checks['sk'] = [
+      run('analyze', 'skipped', '2026-11-30T00:00:00Z', '2026-11-30T00:00:01Z'),
+      run('test', 'skipped', '2026-11-30T00:00:00Z', '2026-11-30T00:00:01Z'),
+    ];
+    final p = (await make().pullRequests(repo(root, 'https://github.com/o/r')) as CiPulls).pulls.single;
+    expect(p.state, CiState.none);
   });
 }

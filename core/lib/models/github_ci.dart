@@ -29,6 +29,7 @@ class PullCi {
     required this.state,
     this.duration,
     this.jobs = const [],
+    this.headSha = '',
   });
 
   final int number;
@@ -49,6 +50,36 @@ class PullCi {
   /// 가장 이른 시작부터 가장 늦은 끝까지. 도는 중이거나 단계가 없으면 null.
   final Duration? duration;
   final List<CiJob> jobs;
+
+  /// CI 를 돌린 커밋. 합칠 때 함께 보내, 그 사이 새 커밋이 올라왔으면 GitHub 가 거절하게 한다.
+  final String headSha;
+}
+
+/// PR 합치기 결과.
+enum MergeOutcome {
+  /// GitHub 에서 합쳤다.
+  merged,
+
+  /// 합칠 수 없다(CI 미통과, 필요한 승인·브랜치 규칙, 초안, 충돌 등). [MergeResult.message] 에 이유.
+  blocked,
+
+  /// 화면에서 본 뒤 PR 에 새 커밋이 올라왔다. 다시 확인해야 한다.
+  changed,
+
+  /// 연동하지 않았거나 토큰이 만료됐다. 다시 연동해야 한다.
+  noAccess,
+
+  /// 합쳐졌는지 모른다(요청 뒤 연결이 끊김, GitHub 5xx). 목록을 다시 확인해야 한다.
+  unknown,
+}
+
+class MergeResult {
+  const MergeResult(this.outcome, {this.message});
+
+  final MergeOutcome outcome;
+
+  /// 화면에 그대로 보여 줄 수 있는 이유(GitHub 가 준 글 포함). 비밀값은 들어가지 않는다.
+  final String? message;
 }
 
 /// 단계들의 결과로 PR 전체 결과를 정한다. 실패가 하나라도 있으면 실패, 도는 중이 있으면 도는 중,

@@ -36,6 +36,13 @@ const _states = {
   CiState.none: ('CI 없음', C.idle),
 };
 
+/// CI 가 통과하지 않아 [합치기]를 둘 수 없는 이유(AT-32).
+const _mergeBlocked = {
+  CiState.failed: 'CI가 실패해서 합칠 수 없어요',
+  CiState.running: 'CI가 끝나면 합칠 수 있어요',
+  CiState.none: 'CI 결과가 없어 합칠 수 없어요',
+};
+
 /// `3분 12초`, 1분 미만은 `42초`.
 String ciDuration(Duration d) => d.inMinutes == 0 ? '${d.inSeconds}초' : '${d.inMinutes}분 ${d.inSeconds % 60}초';
 
@@ -43,6 +50,7 @@ class _CiPanelState extends State<CiPanel> {
   String? _user;
   CiReport? _report;
   var _loading = true;
+  var _merging = false;
 
   @override
   void initState() {
@@ -70,6 +78,31 @@ class _CiPanelState extends State<CiPanel> {
 
   Future<void> _login() async {
     if (await connectGitHub(context, widget.ci, openUrl: widget.openUrl, copy: widget.copy)) await _load();
+  }
+
+  /// 확인 창([취소]가 기본)을 거쳐 GitHub 에서 합친다. 내 컴퓨터 저장소는 바꾸지 않는다.
+  Future<void> _merge(PullCi p) async {
+    final ok = await showDialog<bool>(context: context, builder: (_) => Dialog(child: _MergeDialog(pull: p)));
+    if (ok != true || !mounted) return;
+    setState(() => _merging = true);
+    MergeResult r;
+    try {
+      r = await widget.ci.merge(widget.folder, p);
+    } on Object {
+      r = const MergeResult(MergeOutcome.unknown); // 계약을 어긴 예외에도 버튼이 멈추지 않게
+    } finally {
+      if (mounted) setState(() => _merging = false);
+    }
+    if (!mounted) return;
+    final text = switch (r.outcome) {
+      MergeOutcome.merged => '#${p.number}을 ${p.base}에 합쳤어요',
+      MergeOutcome.changed => '그 사이 새 커밋이 올라왔어요. 다시 확인해 주세요',
+      MergeOutcome.blocked => ['GitHub가 합치기를 막았어요', ?r.message].join(' · '),
+      MergeOutcome.noAccess => '이 저장소의 PR을 합칠 수 없어요. GitHub를 다시 연동해 주세요',
+      MergeOutcome.unknown => '합쳐졌는지 확인하지 못했어요. 목록을 확인해 주세요',
+    };
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
+    await _load();
   }
 
   Future<void> _logout() async {
@@ -125,8 +158,11 @@ class _CiPanelState extends State<CiPanel> {
             child: Text('#${p.number} ${p.title}',
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.text)),
           ),
+          // 합치는 중·다시 읽는 중에는 막는다(방금 합친 PR 을 또 누르지 않게). 글자로도 알린다
+          if (p.state == CiState.passed) Btn(_merging ? '합치는 중…' : '합치기', small: true, onPressed: _merging || _loading ? null : () => _merge(p)),
           Btn('GitHub에서 보기', small: true, onPressed: () => widget.openUrl(Uri.parse(p.url))),
         ]),
+        if (_mergeBlocked[p.state] case final why?) Text(why, style: const TextStyle(fontSize: 12.5, color: C.muted)),
         Row(spacing: 8, children: [
           StatusChip(label, tone),
           if (p.duration case final d?) Text(ciDuration(d), style: const TextStyle(fontSize: 13, color: C.text2)),
@@ -142,5 +178,27 @@ class _CiPanelState extends State<CiPanel> {
           ),
       ]),
     );
+  }
+}
+
+/// PR 합치기 확인 창(기획서 §9 확인 창). [취소]가 기본이다.
+class _MergeDialog extends StatelessWidget {
+  const _MergeDialog({required this.pull});
+
+  final PullCi pull;
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, tone) = _states[pull.state]!;
+    return DialogBody('PR 합치기', [
+      Text('#${pull.number} ${pull.title}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: C.text)),
+      Text('${pull.head} → ${pull.base}', style: mono.copyWith(fontSize: 13, color: C.text2)),
+      Row(spacing: 8, children: [const Text('CI 결과', style: TextStyle(fontSize: 13, color: C.muted)), StatusChip(label, tone)]),
+      const Text('GitHub에서 합쳐요. 내 컴퓨터의 저장소는 바꾸지 않아요.', style: TextStyle(fontSize: 13, color: C.text2)),
+      Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [
+        OutlinedButton(autofocus: true, onPressed: () => Navigator.pop(context, false), child: const Text('취소')),
+        Btn('합치기', primary: true, onPressed: () => Navigator.pop(context, true)),
+      ]),
+    ]);
   }
 }

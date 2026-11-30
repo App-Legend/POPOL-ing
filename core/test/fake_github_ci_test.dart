@@ -9,7 +9,21 @@ void main() {
   group('FakeGitHubCi', () {
     gitHubCiContract(() async {
       final ci = FakeGitHubCi();
-      return GitHubCiFixture(ci: ci, folder: '/repo', denyNextLogin: () async => ci.loginFails = LoginFailure.denied);
+      return GitHubCiFixture(
+        ci: ci,
+        folder: '/repo',
+        denyNextLogin: () async => ci.loginFails = LoginFailure.denied,
+        passedPull: const PullCi(number: 3, title: 't', head: 'feat/x', base: 'dev', url: 'u', state: CiState.passed, headSha: 'abc'),
+      );
+    });
+
+    test('합친 PR 을 기억하고, mergeReply 로 결과를 꾸밀 수 있다', () async {
+      final ci = FakeGitHubCi(user: 'u');
+      const pull = PullCi(number: 3, title: 't', head: 'h', base: 'b', url: 'u', state: CiState.passed, headSha: 'abc');
+      expect((await ci.merge('/r', pull)).outcome, MergeOutcome.merged);
+      expect(ci.merged, [3]);
+      ci.mergeReply = const MergeResult(MergeOutcome.changed);
+      expect((await ci.merge('/r', pull)).outcome, MergeOutcome.changed);
     });
 
     test('withSamples 는 로그인 상태이고 실패·도는 중 PR 을 준다', () async {

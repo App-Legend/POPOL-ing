@@ -178,13 +178,16 @@ class RunnerGitHubCi implements GitHubCi {
         if (c.status != 200) return await _denied(c);
         final runs = ((c.body as Map)['check_runs'] as List).cast<Map>();
         final jobs = [for (final run in runs) _job(run)];
-        final state = ciStateOf(jobs);
+        // 모두 건너뛴 CI 는 아무것도 확인하지 않았으니 통과로 보지 않는다(합치기 버튼이 걸려 있어서)
+        final allSkipped = runs.isNotEmpty && runs.every((r) => r['status'] == 'completed' && const {'skipped', 'neutral'}.contains(r['conclusion']));
+        final state = allSkipped ? CiState.none : ciStateOf(jobs);
         pulls.add(PullCi(
           number: (p['number'] as num).toInt(),
           title: p['title'] as String? ?? '',
           head: head['ref'] as String? ?? '',
           base: (p['base'] as Map)['ref'] as String? ?? '',
           url: p['html_url'] as String? ?? '',
+          headSha: head['sha'] as String? ?? '',
           state: state,
           duration: state == CiState.running ? null : _span(runs),
           jobs: jobs,
@@ -197,6 +200,44 @@ class RunnerGitHubCi implements GitHubCi {
       // 응답 형식이 예상과 다르다. 토큰이 섞일 수 있는 원문은 남기지 않는다
       return const CiUnavailable(CiUnavailableReason.offline);
     }
+  }
+
+  @override
+  Future<MergeResult> merge(String folder, PullCi pull) async {
+    if (pull.state != CiState.passed) return const MergeResult(MergeOutcome.blocked, message: 'CI가 통과한 PR만 합칠 수 있어요');
+    // 본 커밋을 모르면 그 사이 올라온 확인 안 된 커밋까지 합칠 수 있어 묻지 않는다
+    if (pull.headSha.isEmpty) return const MergeResult(MergeOutcome.blocked, message: '확인한 커밋을 몰라 합칠 수 없어요. 새로고침해 주세요');
+    final url = await git.remoteUrl(folder);
+    final repo = url == null ? null : parseGitHubRepo(url);
+    final token = await _token();
+    if (repo == null || token == null) return const MergeResult(MergeOutcome.noAccess);
+    try {
+      // sha 를 함께 보내, 화면에서 본 뒤 새 커밋이 올라왔으면 GitHub 가 409 로 거절하게 한다
+      final r = await _put('/repos/${repo.owner}/${repo.repo}/pulls/${pull.number}/merge', token,
+          {'merge_method': 'merge', 'sha': pull.headSha});
+      if (r.status == 200) return const MergeResult(MergeOutcome.merged);
+      if (r.status == 409) return const MergeResult(MergeOutcome.changed);
+      if (r.rateLimited) return const MergeResult(MergeOutcome.blocked, message: 'GitHub 요청 한도를 넘었어요. 잠시 뒤 다시 해 주세요');
+      if (r.status == 401) {
+        await tokens.delete().catchError((_) {});
+        return const MergeResult(MergeOutcome.noAccess);
+      }
+      if (r.status == 404) return const MergeResult(MergeOutcome.noAccess);
+      // 5xx 는 GitHub 가 이미 합쳤을 수도 있다
+      if (r.status >= 500) return const MergeResult(MergeOutcome.unknown);
+      // 403 은 조직의 외부 앱 제한·읽기 권한·추가 요청 한도 등이라 다시 연동해도 안 풀린다. GitHub 의 이유를 보여 준다
+      return MergeResult(MergeOutcome.blocked, message: _githubMessage(r.body) ?? 'HTTP ${r.status}');
+    } on Object {
+      // 요청을 보낸 뒤 끊겼으면 GitHub 가 이미 합쳤을 수 있어 실패라고 하지 않는다
+      return const MergeResult(MergeOutcome.unknown);
+    }
+  }
+
+  /// GitHub 오류 응답의 `message`(예: 필요한 승인 수). 길면 자른다.
+  static String? _githubMessage(Object? body) {
+    final m = body is Map ? body['message'] : null;
+    if (m is! String || m.isEmpty) return null;
+    return m.length > 200 ? '${m.substring(0, 200)}…' : m;
   }
 
   Future<CiReport> _denied(({int status, Object? body, bool rateLimited}) r) async {
@@ -237,7 +278,11 @@ class RunnerGitHubCi implements GitHubCi {
   Future<({int status, Object? body, bool rateLimited})> _post(String path, Map<String, String> form) =>
       _send('POST', _web.resolve(path), {'Accept': 'application/json'}, form);
 
-  Future<({int status, Object? body, bool rateLimited})> _send(String method, Uri uri, Map<String, String> headers, [Map<String, String>? form]) async {
+  Future<({int status, Object? body, bool rateLimited})> _put(String path, String token, Map<String, Object?> json) => _send(
+      'PUT', _api.resolve(path), {'Authorization': 'Bearer $token', 'Accept': 'application/vnd.github+json'}, null, json);
+
+  Future<({int status, Object? body, bool rateLimited})> _send(String method, Uri uri, Map<String, String> headers,
+      [Map<String, String>? form, Map<String, Object?>? json]) async {
     try {
       final q = await _http.openUrl(method, uri).timeout(_timeout);
       q.headers.set('User-Agent', 'popoling');
@@ -245,6 +290,10 @@ class RunnerGitHubCi implements GitHubCi {
       if (form != null) {
         q.headers.contentType = ContentType('application', 'x-www-form-urlencoded', charset: 'utf-8');
         q.write(Uri(queryParameters: form).query);
+      }
+      if (json != null) {
+        q.headers.contentType = ContentType.json;
+        q.write(jsonEncode(json));
       }
       final r = await q.close().timeout(_timeout);
       final text = await r.transform(utf8.decoder).join().timeout(_timeout);

@@ -140,6 +140,78 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.text('인터넷에 연결되지 않아 CI 결과를 읽지 못했어요'), findsOneWidget);
   });
+
+  group('합치기', () {
+    PullCi pr(int n, CiState state) => PullCi(number: n, title: 'PR $n', head: 'feat/$n', base: 'dev', url: 'https://github.com/o/r/pull/$n', state: state, headSha: 's$n');
+    FakeGitHubCi ci0() => FakeGitHubCi(user: 'u', reports: {
+          '/repo': CiPulls([pr(1, CiState.passed), pr(2, CiState.failed), pr(3, CiState.running), pr(4, CiState.none)]),
+        });
+    Finder mergeBtn() => find.widgetWithText(OutlinedButton, '합치기');
+
+    testWidgets('CI 가 통과한 PR 만 [합치기]를 누를 수 있고, 아니면 이유를 보여 준다', (t) async {
+      await show(t, ci0());
+      expect(mergeBtn(), findsOneWidget);
+      expect(find.text('CI가 실패해서 합칠 수 없어요'), findsOneWidget);
+      expect(find.text('CI가 끝나면 합칠 수 있어요'), findsOneWidget);
+      expect(find.text('CI 결과가 없어 합칠 수 없어요'), findsOneWidget);
+    });
+
+    testWidgets('확인 창은 PR·브랜치·CI 결과를 보여 주고, [취소]면 합치지 않는다', (t) async {
+      final ci = ci0();
+      await show(t, ci);
+      await t.tap(mergeBtn());
+      await t.pumpAndSettle();
+      expect(find.text('PR 합치기'), findsOneWidget);
+      expect(find.text('#1 PR 1'), findsWidgets);
+      expect(find.textContaining('feat/1 → dev'), findsWidgets);
+      await t.tap(find.text('취소'));
+      await t.pumpAndSettle();
+      expect(ci.merged, isEmpty);
+    });
+
+    testWidgets('확인 창에서 [합치기]를 누르면 GitHub 에서 합치고 목록을 다시 읽는다', (t) async {
+      final ci = ci0();
+      await show(t, ci);
+      final before = ci.pullCalls;
+      await t.tap(mergeBtn());
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of: find.byType(Dialog), matching: find.text('합치기')));
+      await t.pumpAndSettle();
+      expect(ci.merged, [1]);
+      expect(find.text('#1을 dev에 합쳤어요'), findsOneWidget);
+      expect(ci.pullCalls, before + 1);
+    });
+
+    testWidgets('그 사이 새 커밋이 올라왔으면 다시 확인하라고 알린다', (t) async {
+      final ci = ci0()..mergeReply = const MergeResult(MergeOutcome.changed);
+      await show(t, ci);
+      await t.tap(mergeBtn());
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of: find.byType(Dialog), matching: find.text('합치기')));
+      await t.pumpAndSettle();
+      expect(find.text('그 사이 새 커밋이 올라왔어요. 다시 확인해 주세요'), findsOneWidget);
+    });
+
+    testWidgets('합쳐졌는지 모르면 목록을 확인하라고 알린다', (t) async {
+      final ci = ci0()..mergeReply = const MergeResult(MergeOutcome.unknown);
+      await show(t, ci);
+      await t.tap(mergeBtn());
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of: find.byType(Dialog), matching: find.text('합치기')));
+      await t.pumpAndSettle();
+      expect(find.text('합쳐졌는지 확인하지 못했어요. 목록을 확인해 주세요'), findsOneWidget);
+    });
+
+    testWidgets('GitHub 가 막으면 GitHub 의 이유와 함께 알린다', (t) async {
+      final ci = ci0()..mergeReply = const MergeResult(MergeOutcome.blocked, message: 'At least 1 approving review is required');
+      await show(t, ci);
+      await t.tap(mergeBtn());
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of: find.byType(Dialog), matching: find.text('합치기')));
+      await t.pumpAndSettle();
+      expect(find.text('GitHub가 합치기를 막았어요 · At least 1 approving review is required'), findsOneWidget);
+    });
+  });
 }
 
 class _ThrowingCi extends FakeGitHubCi {
