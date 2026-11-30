@@ -98,6 +98,7 @@ class PopolingApp extends StatelessWidget {
 
   final Registry registry;
   final _navigator = GlobalKey<NavigatorState>();
+  final _shell = ShellObserver();
   late final Widget _status = catalog.statusList(registry);
 
   @override
@@ -106,7 +107,12 @@ class PopolingApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
         navigatorKey: _navigator,
-        builder: (_, child) => ShellScope(status: _status, child: runner.exitGuard(registry, _navigator, child!)),
+        navigatorObservers: [_shell],
+        builder: (_, child) => ShellScope(
+          status: _status,
+          // '/' 카테고리 선택과 '/dialogs' 시안 화면에는 왼쪽 메뉴가 없다.
+          child: AppShell(navigatorKey: _navigator, observer: _shell, showMenu: (r) => r != null && r != '/' && r != '/dialogs', child: runner.exitGuard(registry, _navigator, child!)),
+        ),
         routes: registry.routes,
       );
 }
