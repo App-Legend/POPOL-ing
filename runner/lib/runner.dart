@@ -85,7 +85,8 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
         projects: app.read<ProjectRepository>(),
         git: git,
         pull: () => orchestrator.pullNow(projectId),
-        ci: app.read<GitHubCi>()),
+        ci: app.read<GitHubCi>(),
+        ciFailure: _tryRead<ProjectPanels>(app)?.ciFailure),
   ));
 }
 

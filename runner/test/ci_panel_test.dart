@@ -46,6 +46,24 @@ void main() {
     expect(opened.single.toString(), 'https://github.com/my-team/my-team-project/pull/12');
   });
 
+  testWidgets('CI 가 실패한 PR 에만 원인 분석 자리를 그린다', (t) async {
+    final seen = <int>[];
+    await t.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: CiPanel(ci: FakeGitHubCi.withSamples(), folder: '/repo', analysis: (_, p) {
+            seen.add(p.number);
+            return Text('분석 자리 #${p.number}');
+          }),
+        ),
+      ),
+    ));
+    await t.pumpAndSettle();
+    expect(find.text('분석 자리 #12'), findsOneWidget);
+    expect(find.text('분석 자리 #11'), findsNothing);
+    expect(seen.toSet(), {12});
+  });
+
   testWidgets('볼 수 없는 이유를 한 줄로 보여 준다', (t) async {
     await show(t, FakeGitHubCi(user: 'u', reports: {'/repo': const CiUnavailable(CiUnavailableReason.rateLimited)}));
     expect(find.text('GitHub 요청 한도를 넘었어요. 잠시 뒤 [새로고침]을 눌러 주세요'), findsOneWidget);

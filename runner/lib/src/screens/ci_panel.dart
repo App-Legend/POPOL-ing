@@ -8,10 +8,13 @@ import 'github_connect.dart';
 
 /// Git 탭 'PR과 CI' 패널(FR-20). 탭을 열 때 한 번, [새로고침]으로 다시 읽는다.
 class CiPanel extends StatefulWidget {
-  const CiPanel({super.key, required this.ci, required this.folder, this.openUrl = openInBrowser, this.copy = _copy});
+  const CiPanel({super.key, required this.ci, required this.folder, this.openUrl = openInBrowser, this.copy = _copy, this.analysis});
 
   final GitHubCi ci;
   final String folder;
+
+  /// CI 가 실패한 PR 아래 [원인 분석] 자리(AI-05). `app/` 이 채운다. 없으면 그리지 않는다.
+  final Widget Function(BuildContext context, PullCi pull)? analysis;
   final Future<void> Function(Uri) openUrl;
   final Future<void> Function(String) copy;
 
@@ -176,6 +179,9 @@ class _CiPanelState extends State<CiPanel> {
               style: TextStyle(fontSize: 13, color: j.state == CiState.failed ? C.bad.$2 : C.text2),
             ),
           ),
+        if (p.state == CiState.failed && widget.analysis != null)
+          // PR 마다 자리를 따로 두어, 새로고침 뒤에도 그 PR 의 분석 결과가 다른 PR 로 옮겨 가지 않게 한다
+          Padding(padding: const EdgeInsets.only(top: 6), child: KeyedSubtree(key: ValueKey(p.number), child: widget.analysis!(context, p))),
       ]),
     );
   }
