@@ -15,7 +15,6 @@ import 'package:popoling_runner/runner.dart' as runner;
 
 import 'ai_slots.dart';
 import 'registry.dart';
-import 'screens/category_screen.dart';
 import 'screens/splash_screen.dart';
 
 Future<void> main() async {
@@ -27,7 +26,6 @@ Future<void> main() async {
 /// 기능 패키지의 진짜 구현을 엮는다. 새 기능이 생기면 아래 목록에 `<기능>.register(app);` 한 줄을 더한다.
 Registry buildRegistry({bool demo = _demo}) {
   final app = Registry();
-  registerScreens(app);
   project.register(app);
   runner.register(app, logsDir: demo ? _demoLogs : null);
   checks.register(app);
@@ -41,7 +39,6 @@ Registry buildRegistry({bool demo = _demo}) {
 }
 
 /// 기능 패키지에 속하지 않는 앱 화면. 카테고리 선택은 왼쪽 메뉴 "카테고리 · 개발"과 뒤로 가기로 연다.
-void registerScreens(AppRegistry app) => app.route('/', (_) => const CategoryScreen());
 
 /// `flutter run --dart-define=POPOLING_DEMO=true`: 진짜 화면에 샘플 데이터를 넣어 본다(화면 확인·발표 연습용).
 /// 사용자 앱 데이터(등록 목록·실행 기록·환경 기록·AI 기록·로그)는 쓰지 않는다. 로그 탭은 임시 폴더의 샘플 로그를 읽는다.

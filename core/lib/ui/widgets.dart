@@ -73,6 +73,21 @@ class AppPage extends StatelessWidget {
 class ShellObserver extends NavigatorObserver {
   final current = ValueNotifier<String?>(null);
 
+  /// 떠 있는 확인 창·팝업들의 막 색. 비어 있지 않으면 메뉴를 막는다(창의 막이 Navigator 안만 덮어서).
+  final popups = ValueNotifier<List<Color>>(const []);
+
+  void _popup(Route<dynamic> r, {required bool open}) {
+    if (r is! PopupRoute) return;
+    final color = r.barrierColor ?? const Color(0x00000000);
+    final next = [...popups.value];
+    open ? next.add(color) : next.remove(color);
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => popups.value = next);
+    } else {
+      popups.value = next;
+    }
+  }
+
   void _set(Route<dynamic>? r) {
     if (r is! PageRoute) return; // 대화상자는 화면이 아니다
     // Navigator 가 처음 화면을 그리는 도중에 불리면 메뉴를 다시 그릴 수 없어서 그 프레임 뒤로 미룬다.
@@ -84,9 +99,19 @@ class ShellObserver extends NavigatorObserver {
   }
 
   @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _set(route);
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _popup(route, open: true);
+    _set(route);
+  }
+
   @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _set(previousRoute);
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _popup(route, open: false);
+    _set(previousRoute);
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => _popup(route, open: false);
   @override
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) => _set(newRoute);
 }
@@ -107,7 +132,18 @@ class AppShell extends StatelessWidget {
         builder: (context, route, _) => _MenuOutside(
           navigatorKey: navigatorKey,
           child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (showMenu(route)) _SideMenu(current: route, outside: true),
+            if (showMenu(route))
+              ValueListenableBuilder(
+                valueListenable: observer.popups,
+                builder: (_, popups, menu) => popups.isEmpty
+                    ? menu!
+                    : Stack(children: [
+                        IgnorePointer(child: menu),
+                        // 확인 창의 막과 같은 색으로 덮고, 누르면 아무 일도 하지 않는다
+                        Positioned.fill(child: ColoredBox(key: const ValueKey('menu-blocker'), color: popups.last)),
+                      ]),
+                child: _SideMenu(current: route, outside: true),
+              ),
             Expanded(key: const ValueKey('shell-body'), child: child), // 메뉴가 생기거나 사라져도 Navigator 를 새로 만들지 않게
           ]),
         ),

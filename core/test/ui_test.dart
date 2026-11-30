@@ -280,6 +280,46 @@ void main() {
     expect(theme.colorScheme.primary, C.primary);
   });
 
+  testWidgets('AppShell: 확인 창이 떠 있으면 왼쪽 메뉴를 막고 같은 색으로 덮는다', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final key = GlobalKey<NavigatorState>();
+    final observer = ShellObserver();
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      navigatorKey: key,
+      navigatorObservers: [observer],
+      initialRoute: '/home',
+      builder: (_, child) => ShellScope(
+        status: const SizedBox(),
+        child: AppShell(navigatorKey: key, observer: observer, showMenu: (r) => r != null && r != '/', child: child!),
+      ),
+      routes: {
+        '/': (_) => const Text('카테고리'),
+        '/home': (c) => AppPage(crumbs: const [('홈', null)], children: [
+              TextButton(onPressed: () => showDialog<void>(context: c, builder: (_) => const AlertDialog(content: Text('확인 창'))), child: const Text('창 열기')),
+            ]),
+        '/ai': (_) => const AppPage(crumbs: [('AI 검사', null)], children: [Text('둘째 화면')]),
+      },
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('창 열기'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('menu-blocker')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('menu-/ai')), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text('확인 창'), findsOneWidget, reason: '메뉴를 눌러도 확인 창이 닫히지 않는다');
+    expect(find.text('둘째 화면'), findsNothing);
+
+    Navigator.pop(key.currentContext!);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('menu-blocker')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('menu-/ai')));
+    await tester.pumpAndSettle();
+    expect(find.text('둘째 화면'), findsOneWidget);
+  });
+
   testWidgets('AppShell: 화면이 바뀌어도 왼쪽 메뉴는 하나 그대로 있고, 메뉴 안에서도 화면을 연다', (tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
