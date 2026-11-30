@@ -22,9 +22,9 @@ abstract interface class ConfigFileSync {
 }
 
 /// 명령을 확인받지 않았을 때 [Project.configIssues] 에 담는 문제. 실행기는 설정 문제가 있으면 실행하지 않는다.
-const unconfirmedCommands = ConfigIssue(path: '', message: '실행할 명령을 아직 확인하지 않았어요. [설정] 탭에서 명령을 확인해 주세요.');
+const unconfirmedCommands = ConfigIssue.unconfirmedCommands; // 카탈로그 카드도 알아보게 core 에 둔다
 
-bool isUnconfirmedCommands(ConfigIssue i) => i.path.isEmpty && i.message == unconfirmedCommands.message;
+bool isUnconfirmedCommands(ConfigIssue i) => i.isUnconfirmedCommands;
 
 /// 확인받아야 하는 내용(명령·작업 폴더·환경변수·.env 파일·Compose 파일). 실행할 항목이 없으면 빈 글자.
 String commandsKey(ProjectConfig? config) {
