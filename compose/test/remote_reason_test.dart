@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_compose/src/docker_item_launcher.dart';
+import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
-import 'package:popoling_core/models.dart';
 
 void main() {
   group('remoteFailureReason', () {
@@ -23,14 +23,14 @@ void main() {
     const portRemote = RemoteService(id: 'old-api', ready: PortReady(port: 3306, host: 'db.example.com'));
     const httpRemote = RemoteService(id: 'storage', ready: HttpReady(url: 'https://storage.example.com/health'));
 
-    Future<(DockerItemLauncher, String)> launcherWith({Map<String, int> http = const {}}) async {
+    Future<(DockerItemLauncher, String)> launcherWith({Map<String, int> http = const {}, PortProbe? ports}) async {
       final repo = FakeProjectRepository(existingFolders: ['/projects/shop'])
         ..addFolder('/projects/shop', config: const ProjectConfig(services: [portRemote, httpRemote]));
       final project = await repo.addProject('/projects/shop');
       final launcher = DockerItemLauncher(
         projects: () => repo,
         http: () => FakeHttpProbe(responses: http),
-        ports: () => FakePortProbe(),
+        ports: () => ports ?? FakePortProbe(),
       );
       return (launcher, project.id);
     }
@@ -42,6 +42,14 @@ void main() {
       expect(status.connected, isFalse);
       expect(status.probe.target, 'db.example.com:3306');
       expect(status.probe.failureReason, startsWith('원격 서버가 연결을 받지 않아요(연결 거부).'));
+    });
+
+    test('원격 port 확인은 Windows 거부 재시도(약 2초)보다 길게 기다린다', () async {
+      final ports = _TimeoutRecorder();
+      final (launcher, id) = await launcherWith(ports: ports);
+      await launcher.status(id, portRemote);
+      expect(ports.timeouts, [DockerItemLauncher.remotePortTimeout]);
+      expect(DockerItemLauncher.remotePortTimeout, greaterThan(const Duration(milliseconds: 2500)));
     });
 
     test('응답 코드가 다르면 코드도 그대로 남긴다', () async {
@@ -60,4 +68,15 @@ void main() {
       expect(status.probe.failureReason, isNull);
     });
   });
+}
+
+/// connect 에 넘긴 대기 시간을 기록한다.
+class _TimeoutRecorder extends FakePortProbe {
+  final timeouts = <Duration>[];
+
+  @override
+  Future<ProbeResult> connect(int port, {String? host, Duration timeout = PortProbe.defaultTimeout}) {
+    timeouts.add(timeout);
+    return super.connect(port, host: host, timeout: timeout);
+  }
 }
