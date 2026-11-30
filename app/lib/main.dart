@@ -69,6 +69,10 @@ void _registerDemo(AppRegistry app) {
     ..provide<ItemLauncher>(FakeItemLauncher(projects))
     ..provide<LogExcerpt>(FakeLogExcerpt(projects, logs: _demoLogLines))
     ..provide<FileHistory>(FakeFileHistory(projects))
+    // 등록 분석은 실제 폴더를 훑지 않는다(데모 PC 의 폴더가 화면에 나오지 않게)
+    ..provide<ProjectAnalyzer>(FakeProjectAnalyzer())
+    ..provide<ProjectAnalysisStore>(FakeProjectAnalysisStore())
+    ..provide<ProjectDiscovery>(const FakeProjectDiscovery())
     // AI 기록은 임시 폴더에 둔다. 발표 연습 기록이 실제 기록에 섞이지 않게.
     ..provide<ai.AnalysisHistory>(ai.AnalysisHistory(() async => File('${Directory.systemTemp.path}${Platform.pathSeparator}popoling-demo-ai-history.json')));
 }

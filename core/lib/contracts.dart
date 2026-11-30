@@ -2,6 +2,7 @@
 /// `import 'package:popoling_core/contracts.dart';`
 library;
 
+export 'contracts/ai_project_analyzer.dart';
 export 'contracts/app_registry.dart';
 export 'contracts/config_validator.dart';
 export 'contracts/env_checker.dart';
@@ -13,9 +14,13 @@ export 'contracts/llm_client.dart';
 export 'contracts/log_excerpt.dart';
 export 'contracts/orchestrator.dart';
 export 'contracts/port_probe.dart';
+export 'contracts/project_analysis_store.dart';
+export 'contracts/project_analyzer.dart';
+export 'contracts/project_discovery.dart';
 export 'contracts/project_panels.dart';
 export 'contracts/project_repository.dart';
 export 'contracts/project_scan.dart';
+export 'contracts/project_setup_panels.dart';
 export 'contracts/project_tab.dart';
 export 'contracts/qa_runner.dart';
 export 'contracts/run_control.dart';

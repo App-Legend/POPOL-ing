@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../contracts/port_probe.dart';
+import '../models/probe.dart';
 import 'shell.dart';
 import 'theme.dart';
 
@@ -479,7 +481,7 @@ class AutoGrid extends StatelessWidget {
 
 /// 다른 프로젝트 항목을 멈추기 전 확인(FR-06, 목업 v2 3c). [중지]면 true.
 ///
-/// 포트를 내 다른 프로젝트 항목이 쓸 때만 쓴다. 외부 프로그램은 멈추지 않으므로 이 창도 없다.
+/// 포트를 내 다른 프로젝트 항목이 쓸 때만 쓴다. 외부 프로그램은 [endPortOwner] 를 쓴다.
 Future<bool> confirmStopOther(BuildContext context, {required String project, required String service}) async =>
     await showDialog<bool>(
       context: context,
@@ -494,6 +496,58 @@ Future<bool> confirmStopOther(BuildContext context, {required String project, re
             // 기본(Enter) 포커스는 [취소]. 다른 프로젝트 항목을 실수로 멈추지 않게 한다.
             OutlinedButton(autofocus: true, onPressed: () => closeDialog(c, false), child: const Text('취소')),
             FilledButton(onPressed: () => closeDialog(c, true), child: const Text('중지')),
+          ]),
+        ]),
+      ),
+    ) ??
+    false;
+
+/// 포트 주인 이름. 예: `java (PID 4321)`
+String portOwnerName(PortInUse usage) => '${usage.processName ?? '알 수 없는 프로그램'} (PID ${usage.pid})';
+
+/// 포트를 쓰는 외부 프로그램을 확인 창을 거쳐 끈다(FR-06). 포트가 비면 true.
+///
+/// 정상 종료로 안 꺼지면 강제로 끌지 한 번 더 묻는다. 취소하면 false, 끄지 못했으면 이유를 알리고 false.
+/// [usage] 의 PID 가 있을 때만 부른다(PID 를 모르면 버튼을 두지 않는다).
+Future<bool> endPortOwner(BuildContext context, PortProbe ports, PortInUse usage) async {
+  final name = portOwnerName(usage);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  void tell(String m) => messenger?.showSnackBar(SnackBar(content: Text(m)));
+  if (!await _confirmEnd(context, '$name을 종료할까요?',
+      '포폴링이 띄운 프로그램이 아니에요. 포트 ${usage.port} 를 쓰고 있는 $name을 종료하고 이 항목을 시작해요. 그 프로그램에서 저장하지 않은 내용이 있으면 사라질 수 있어요.',
+      '종료')) {
+    return false;
+  }
+  try {
+    var after = await ports.endProcess(usage);
+    if (after case PortInUse(:final pid) when pid == usage.pid) {
+      if (!context.mounted ||
+          !await _confirmEnd(context, '$name이 종료되지 않았어요', '강제로 끌까요? 프로그램이 정리할 틈 없이 바로 꺼져서 저장하지 않은 내용이나 작업 중인 데이터가 사라질 수 있어요.', '강제 종료')) {
+        return false;
+      }
+      after = await ports.endProcess(usage, force: true);
+    }
+    if (after is PortFree) return true;
+    tell(after is PortInUse && after.pid == usage.pid
+        ? '$name을 끄지 못했어요. 직접 종료해 주세요.'
+        : '그 사이 포트 ${usage.port} 를 다른 프로그램이 쓰게 되어 종료하지 않았어요.');
+    return false;
+  } catch (_) {
+    tell('$name을 끄지 못했어요. 직접 종료해 주세요.');
+    return false;
+  }
+}
+
+Future<bool> _confirmEnd(BuildContext context, String title, String body, String ok) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (c) => Dialog(
+        child: DialogBody(title, [
+          Text(body, style: const TextStyle(fontSize: 14, color: C.text2, height: 1.6)),
+          Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [
+            // 기본(Enter) 포커스는 [취소]. 남의 프로그램을 실수로 끄지 않게 한다.
+            OutlinedButton(autofocus: true, onPressed: () => closeDialog(c, false), child: const Text('취소')),
+            FilledButton(onPressed: () => closeDialog(c, true), child: Text(ok)),
           ]),
         ]),
       ),

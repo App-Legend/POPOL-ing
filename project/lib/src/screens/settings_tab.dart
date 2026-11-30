@@ -12,13 +12,16 @@ import '../file_project_repository.dart';
 ///
 /// `.env` 파일은 이름만 보여 주고 내용은 읽지 않는다.
 class SettingsTab extends StatefulWidget {
-  const SettingsTab({super.key, required this.projectId, required this.projects, this.sync});
+  const SettingsTab({super.key, required this.projectId, required this.projects, this.sync, this.structure});
 
   final String projectId;
   final ProjectRepository projects;
 
   /// 앱 밖에서 바뀐 popoling.yaml 알아채기(FR-13). 가짜 저장소처럼 파일이 없으면 null.
   final ConfigFileSync? sync;
+
+  /// 맨 위에 끼울 "프로젝트 구조" 패널(FR-23). 없으면 숨긴다.
+  final Widget Function(Project project)? structure;
 
   @override
   State<SettingsTab> createState() => _SettingsTabState();
@@ -136,6 +139,7 @@ class _SettingsTabState extends State<SettingsTab> {
     final about = p.about;
     String orNone(String? v) => v == null || v.isEmpty ? '아직 없어요' : v;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
+      ?widget.structure?.call(p),
       if (_changedOutside)
         Notice(
           bg: C.warn.$1,

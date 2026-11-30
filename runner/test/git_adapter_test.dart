@@ -240,4 +240,70 @@ void main() {
     expect((await slow.pull(mine))!.outcome, ItemOutcome.ok);
     expect(read(mine, 'a.txt'), '2');
   });
+
+  group('history', () {
+    test('브랜치 3개와 합친 지점을 읽는다 (AT-30)', () async {
+      git(mine, ['checkout', '-qb', 'dev']);
+      commit(mine, 'b.txt', 'dev1');
+      git(mine, ['checkout', '-qb', 'feat/login']);
+      commit(mine, 'c.txt', 'login1');
+      git(mine, ['checkout', '-q', 'dev']);
+      git(mine, ['merge', '-q', '--no-ff', '-m', 'merge login', 'feat/login']);
+      final h = (await adapter.history(mine))!;
+      expect(h.branches.map((b) => b.name), ['main', 'dev', 'feat/login']);
+      expect(h.current, 'dev');
+      expect(h.commits.last.subject, 'merge login');
+      expect(h.commits.last.parents, hasLength(2));
+      expect(h.commits.first.subject, '1'); // 오래된 것 먼저
+    });
+
+    test('로컬과 원격 끝이 갈라져도 둘 다 읽는다 (올리지 않은 커밋이 사라지지 않게)', () async {
+      teammate('2');
+      commit(mine, 'mine.txt', 'unpushed');
+      expect(await adapter.fetch(mine), isTrue);
+      final h = (await adapter.history(mine))!;
+      expect(h.branches.map((b) => b.name).toSet(), {'main'});
+      expect(h.branches.map((b) => b.tip).toSet(), {git(mine, ['rev-parse', 'origin/main']), git(mine, ['rev-parse', 'main'])});
+      expect(h.commits.map((c) => c.subject), containsAll(['2', 'unpushed']));
+    });
+
+    test('로컬과 원격 끝이 같으면 한 번만', () async {
+      final h = (await adapter.history(mine))!;
+      expect(h.branches.map((b) => b.name), ['main']);
+    });
+
+    test('저장소 설정의 서명 확인 프로그램을 실행하지 않는다', () async {
+      final marker = File(at('ran'));
+      final script = File(at('fake-gpg.sh'))
+        ..writeAsStringSync('#!/bin/sh\ntouch "${marker.path}"\n');
+      Process.runSync('chmod', ['+x', script.path]);
+      final raw = git(mine, ['cat-file', 'commit', 'HEAD']);
+      final cut = raw.indexOf('\n\n');
+      final signed = '${raw.substring(0, cut)}\ngpgsig -----BEGIN PGP SIGNATURE-----\n x\n -----END PGP SIGNATURE-----${raw.substring(cut)}\n';
+      final p = await Process.start('git', ['hash-object', '-t', 'commit', '-w', '--stdin'], workingDirectory: mine);
+      p.stdin.write(signed);
+      await p.stdin.close();
+      final id = (await p.stdout.transform(const SystemEncoding().decoder).join()).trim();
+      await p.exitCode;
+      git(mine, ['update-ref', 'refs/heads/main', id]);
+      git(mine, ['config', 'log.showSignature', 'true']);
+      git(mine, ['config', 'gpg.program', script.path]);
+      expect(await adapter.history(mine), isNotNull);
+      expect(marker.existsSync(), isFalse);
+    }, skip: Platform.isWindows ? '셸 스크립트로 확인' : false);
+
+    test('원격이 없고 detached 면 current 는 null', () async {
+      final solo = Directory(at('solo'))..createSync();
+      git(solo.path, ['init', '-q', '-b', 'main']);
+      commit(solo.path, 'a.txt', 'x');
+      git(solo.path, ['checkout', '-q', '--detach']);
+      final h = (await adapter.history(solo.path))!;
+      expect(h.current, isNull);
+      expect(h.branches.map((b) => b.name), ['main']);
+    });
+
+    test('저장소가 아니면 null', () async {
+      expect(await adapter.history((Directory(at('plain'))..createSync()).path), isNull);
+    });
+  });
 }

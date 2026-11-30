@@ -1,0 +1,147 @@
+/// 등록 분석(구조 파악, FR-23)의 결과. 기획서 v1.5 §5, 설계 `docs/superpowers/specs/2026-11-30-project-discovery-design.md`.
+///
+/// 모든 경로는 프로젝트 폴더 기준 상대 경로이고 `/` 로 잇는다. `.env` 값은 담지 않는다.
+library;
+
+import 'project_config.dart';
+import 'service_config.dart';
+
+/// 프로젝트 안 부분(표지 파일이 있는 폴더 하나)의 역할.
+enum PartRole { frontend, backend, app, other }
+
+/// 분석을 누가 했는가. 규칙과 AI 결과를 합치면 둘 다 들어간다.
+enum AnalysisSource { rules, ai }
+
+/// 분석 진행 단계. 카드에 "분석 중… 구조 파악"처럼 보여 준다.
+enum AnalysisStep { stack, structure, services, done }
+
+/// 어느 파일에서 찾았는지. 화면에 근거로 보여 준다.
+class Evidence {
+  const Evidence({required this.path, this.detail});
+
+  final String path;
+
+  /// 그 파일 안의 단서. 예: `mysql:8`, `aws-sdk`. 값(비밀값)은 넣지 않는다.
+  final String? detail;
+
+  Map<String, Object?> toMap() => {'path': path, if (detail != null) 'detail': detail};
+
+  factory Evidence.fromMap(Map<String, Object?> m) => Evidence(path: m['path'] as String, detail: m['detail'] as String?);
+
+  @override
+  String toString() => detail == null ? path : '$path ($detail)';
+}
+
+/// 프로젝트 안 부분 하나. 예: `frontend/` 의 React 앱.
+class ProjectPart {
+  const ProjectPart({required this.path, required this.role, this.stack = const [], required this.evidence});
+
+  /// 부분 폴더. 프로젝트 루트면 `.`
+  final String path;
+  final PartRole role;
+  final List<String> stack;
+  final Evidence evidence;
+
+  Map<String, Object?> toMap() => {'path': path, 'role': role.name, 'stack': stack, 'evidence': evidence.toMap()};
+
+  factory ProjectPart.fromMap(Map<String, Object?> m) => ProjectPart(
+        path: m['path'] as String,
+        role: PartRole.values.byName(m['role'] as String),
+        stack: [...(m['stack'] as List? ?? const []).cast<String>()],
+        evidence: Evidence.fromMap((m['evidence'] as Map).cast<String, Object?>()),
+      );
+}
+
+/// 찾은 DB·외부 연결 하나와 근거들.
+class FoundThing {
+  const FoundThing({required this.name, this.evidence = const []});
+
+  final String name;
+  final List<Evidence> evidence;
+
+  Map<String, Object?> toMap() => {'name': name, 'evidence': [for (final e in evidence) e.toMap()]};
+
+  factory FoundThing.fromMap(Map<String, Object?> m) => FoundThing(
+        name: m['name'] as String,
+        evidence: [for (final e in m['evidence'] as List? ?? const []) Evidence.fromMap((e as Map).cast<String, Object?>())],
+      );
+}
+
+/// API 하나. 예: `GET /api/users`
+class ApiRoute {
+  const ApiRoute({required this.method, required this.path, required this.evidence});
+
+  /// 대문자. 예: `GET`
+  final String method;
+  final String path;
+  final Evidence evidence;
+
+  Map<String, Object?> toMap() => {'method': method, 'path': path, 'evidence': evidence.toMap()};
+
+  factory ApiRoute.fromMap(Map<String, Object?> m) =>
+      ApiRoute(method: m['method'] as String, path: m['path'] as String, evidence: Evidence.fromMap((m['evidence'] as Map).cast<String, Object?>()));
+}
+
+/// 폴더 하나를 분석한 결과.
+class ProjectAnalysis {
+  const ProjectAnalysis({
+    this.summary,
+    this.stack = const [],
+    this.parts = const [],
+    this.databases = const [],
+    this.externals = const [],
+    this.apis = const [],
+    this.services = const [],
+    this.sources = const {},
+    required this.analyzedAt,
+  });
+
+  /// 한 줄 설명.
+  final String? summary;
+  final List<String> stack;
+  final List<ProjectPart> parts;
+  final List<FoundThing> databases;
+  final List<FoundThing> externals;
+  final List<ApiRoute> apis;
+
+  /// 실행 항목 초안. 확인 전에는 `popoling.yaml` 에 쓰지 않는다. 못 찾으면 빈 목록.
+  final List<ServiceConfig> services;
+  final Set<AnalysisSource> sources;
+  final DateTime analyzedAt;
+
+  /// 프론트엔드와 백엔드가 따로 있는가.
+  bool get hasFrontAndBack =>
+      parts.any((p) => p.role == PartRole.frontend) && parts.any((p) => p.role == PartRole.backend);
+
+  /// 프로젝트 화면 머리 한 줄. 예: `React · MySQL · API 12개`
+  String get headline => [...stack, if (apis.isNotEmpty) 'API ${apis.length}개'].join(' · ');
+
+  Map<String, Object?> toMap() => {
+        if (summary != null) 'summary': summary,
+        'stack': stack,
+        'parts': [for (final p in parts) p.toMap()],
+        'databases': [for (final d in databases) d.toMap()],
+        'externals': [for (final e in externals) e.toMap()],
+        'apis': [for (final a in apis) a.toMap()],
+        'services': [for (final s in services) s.toMap()],
+        'sources': [for (final s in sources) s.name],
+        'analyzedAt': analyzedAt.toIso8601String(),
+      };
+
+  factory ProjectAnalysis.fromMap(Map<String, Object?> m) {
+    List<Map<String, Object?>> maps(String key) => [for (final x in m[key] as List? ?? const []) (x as Map).cast<String, Object?>()];
+    final services = m['services'] as List? ?? const [];
+    return ProjectAnalysis(
+      summary: m['summary'] as String?,
+      stack: [...(m['stack'] as List? ?? const []).cast<String>()],
+      parts: [for (final x in maps('parts')) ProjectPart.fromMap(x)],
+      databases: [for (final x in maps('databases')) FoundThing.fromMap(x)],
+      externals: [for (final x in maps('externals')) FoundThing.fromMap(x)],
+      apis: [for (final x in maps('apis')) ApiRoute.fromMap(x)],
+      // 실행 항목은 popoling.yaml 과 같은 읽기 방법으로 되살린다
+      services: services.isEmpty ? const [] : ProjectConfig.fromMap({'version': ProjectConfig.supportedVersion, 'services': services}).services,
+      sources: {for (final s in m['sources'] as List? ?? const []) AnalysisSource.values.byName(s as String)},
+      analyzedAt: DateTime.parse(m['analyzedAt'] as String),
+    );
+  }
+}

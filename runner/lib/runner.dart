@@ -69,6 +69,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
             launcher: app.read<ItemLauncher>(),
             tabs: app.tabs,
             panels: _tryRead<ProjectPanels>(app) ?? const ProjectPanels(),
+            setupPanels: _tryRead<ProjectSetupPanels>(app) ?? const ProjectSetupPanels(),
             qa: _tryRead<QaRunner>(app),
           ));
   app.tab(ProjectTab(

@@ -1,0 +1,84 @@
+import 'package:flutter/material.dart';
+import 'package:popoling_core/contracts.dart';
+import 'package:popoling_core/ui.dart';
+
+import '../setup_controller.dart';
+import 'confirm_services_dialog.dart';
+
+/// 실행 항목이 없는 프로젝트의 카드·대시보드 빈 자리(`ProjectSetupPanels.setup`). 분석 상태와 다음 버튼을 보여 준다.
+class SetupStatus extends StatefulWidget {
+  const SetupStatus({super.key, required this.project, required this.controller, this.ai, required this.onEdit});
+
+  final Project project;
+  final SetupController controller;
+
+  /// AI-01. 없으면 [AI로 파악하기] 를 숨긴다.
+  final AiProjectAnalyzer? ai;
+
+  /// [직접 적기] — 설정 탭으로.
+  final VoidCallback onEdit;
+
+  @override
+  State<SetupStatus> createState() => _SetupStatusState();
+}
+
+class _SetupStatusState extends State<SetupStatus> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.controller.stateOf(widget.project) == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => widget.controller.ensure(widget.project));
+    }
+  }
+
+  static String _step(AnalysisStep s) => switch (s) {
+        AnalysisStep.stack => '기술 스택 확인',
+        AnalysisStep.structure => '구조 파악',
+        AnalysisStep.services => '실행 방법 찾기',
+        AnalysisStep.done => '마무리',
+      };
+
+  Future<void> _confirm(ProjectAnalysis a) async {
+    if (await showConfirmServicesDialog(context, a)) await widget.controller.confirm(widget.project);
+  }
+
+  Future<void> _ai(ProjectAnalysis base) async {
+    final r = await widget.ai!.analyze(context, widget.project.folderPath, base);
+    if (r != null) await widget.controller.merge(widget.project, r);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: widget.controller,
+        builder: (context, _) {
+          const small = TextStyle(fontSize: 13.5, color: C.text2);
+          Widget column(List<Widget> children) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: 8, children: children);
+          Widget headline(ProjectAnalysis a) => a.headline.isEmpty ? const SizedBox.shrink() : Text(a.headline, style: small);
+          return switch (widget.controller.stateOf(widget.project)) {
+            null => const StatusChip('분석 중…', C.idle),
+            Analyzing(:final step) => Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
+                const StatusChip('분석 중…', C.idle),
+                Text(_step(step), style: small),
+              ]),
+            NeedsConfirm(:final analysis) => column([
+                const StatusChip('실행 방법 확인 필요', C.warn),
+                headline(analysis),
+                Btn('실행 방법 확인', primary: true, small: true, onPressed: () => _confirm(analysis)),
+              ]),
+            NotFound(:final analysis) => column([
+                const StatusChip('실행 방법 못 찾음', C.idle),
+                headline(analysis),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  if (widget.ai != null) Btn('AI로 파악하기', small: true, onPressed: () => _ai(analysis)),
+                  Btn('직접 적기', small: true, onPressed: widget.onEdit),
+                ]),
+              ]),
+            Failed(:final message) => column([
+                Text(message, style: TextStyle(fontSize: 13.5, color: C.bad.$2)),
+                Btn('다시 분석', small: true, onPressed: () => widget.controller.analyze(widget.project)),
+              ]),
+            Configured() => const SizedBox.shrink(),
+          };
+        },
+      );
+}

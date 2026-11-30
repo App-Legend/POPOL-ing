@@ -4,19 +4,36 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
 import '../command_summary.dart';
+import '../discovery/setup_controller.dart';
+import '../discovery/widgets/candidate_list.dart';
 import '../file_project_repository.dart';
 
 /// 프로젝트 추가(FR-01). 개발 홈의 [프로젝트 추가]·[프로젝트 폴더 고르기]가 `/add-project` 로 연다.
 ///
 /// 폴더의 popoling.yaml 에 실행할 명령이 있으면 등록하기 전에 그 목록을 보여 주고 확인받는다. 형식 문제가 있으면 등록하지 않는다.
-/// 남이 만든 설정의 명령이 확인 없이 실행되지 않게 하려고. 등록되면 그 프로젝트 화면으로 간다.
+/// 남이 만든 설정의 명령이 확인 없이 실행되지 않게 하려고. 등록되면 개발 홈으로 가고, 카드에서 등록 분석을 이어 간다(FR-23).
+/// [discovery] 가 있으면 이 PC의 프로젝트 후보도 보여 준다(FR-22).
 class AddProjectScreen extends StatefulWidget {
   const AddProjectScreen({
     super.key,
     required this.projects,
     this.pickFolder = _pick,
     this.readConfig = FileProjectRepository.withFolderConfig,
+    this.discovery,
+    this.roots = const [],
+    this.home,
+    this.setup,
   });
+
+  /// 이 PC의 프로젝트 후보 찾기. 없거나 [roots] 가 비면 후보 목록을 숨긴다.
+  final ProjectDiscovery? discovery;
+  final List<String> roots;
+
+  /// 경로를 `~` 로 줄여 보일 홈 폴더.
+  final String? home;
+
+  /// 등록한 프로젝트의 분석을 시작한다. 없으면 분석 없이 등록만.
+  final SetupController? setup;
 
   final ProjectRepository projects;
 
@@ -40,6 +57,40 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
   /// 이미 등록된 폴더면 그 프로젝트 ID. [그 프로젝트로 이동]에 쓴다.
   String? _existingId;
   var _busy = false;
+
+  /// 후보 여러 개를 등록하다 실패한 것("이름: 이유"). 있으면 화면에 남아 보여 준다.
+  List<String> _failures = const [];
+
+  late final Stream<DiscoveredProject>? _found =
+      widget.discovery != null && widget.roots.isNotEmpty ? widget.discovery!.discover(widget.roots) : null;
+
+  void _goHome() => Navigator.pushReplacementNamed(context, '/home');
+
+  void _started(Project p) => widget.setup?.analyze(p); // 기다리지 않는다. 카드에서 진행을 보여 준다
+
+  Future<void> _registerMany(List<DiscoveredProject> picked) async {
+    setState(() {
+      _busy = true;
+      _failures = const [];
+    });
+    final failures = <String>[];
+    try {
+      for (final d in picked) {
+        try {
+          _started(await widget.projects.addProject(d.folderPath, name: d.name));
+        } on PopolingException catch (e) {
+          failures.add('${d.name}: ${e.message}');
+        } on Object catch (e) {
+          failures.add('${d.name}: 등록하지 못했어요 ($e)'); // 약속에 없는 오류도 나머지 등록을 막지 않는다
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted) return;
+    if (failures.isEmpty) return _goHome();
+    setState(() => _failures = failures);
+  }
 
   @override
   void dispose() {
@@ -75,8 +126,8 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
       }
       final services = preview.config?.services ?? const <ServiceConfig>[];
       if (services.isNotEmpty && !await _confirm(services)) return;
-      final project = await widget.projects.addProject(folder, name: _name.text);
-      if (mounted) await Navigator.pushReplacementNamed(context, '/dashboard', arguments: project.id);
+      _started(await widget.projects.addProject(folder, name: _name.text));
+      if (mounted) _goHome();
     } on ProjectAlreadyRegisteredException catch (e) {
       if (mounted) {
         setState(() {
@@ -153,6 +204,16 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
           ]),
         ]),
       ),
+      if (_failures.isNotEmpty)
+        Notice(
+          bg: C.bad.$1,
+          border: C.bad.$2.withValues(alpha: 0.3),
+          icon: Icons.error_outline,
+          iconColor: C.bad.$2,
+          trailing: [Btn('개발 홈으로', small: true, onPressed: _goHome)],
+          child: Text('나머지는 등록했어요. 등록하지 못한 폴더:\n${_failures.join('\n')}', style: TextStyle(fontSize: 14, color: C.bad.$2)),
+        ),
+      if (_found case final found?) CandidateList(found: found, home: widget.home, onRegister: _registerMany, busy: _busy),
     ]);
   }
 }

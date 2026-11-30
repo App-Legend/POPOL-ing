@@ -20,12 +20,21 @@ class _PortBusyOrchestrator extends FakeOrchestrator {
   final stopped = <ItemRef>[];
   var _busy = false;
 
+  /// false 면 다음 web 시작은 포트가 비어 성공한다.
+  var busyAfterEnd = true;
+  var starts = 0;
+
   @override
   ItemState stateOf(ItemRef item) => item == _web && _busy ? ItemState.portBusy : super.stateOf(item);
 
   @override
   Future<ItemResult> start(ItemRef item) async {
     if (item != _web) return super.start(item);
+    starts++;
+    if (!busyAfterEnd) {
+      _busy = false;
+      return super.start(item);
+    }
     _busy = true;
     return const ItemResult(item: _web, outcome: ItemOutcome.failed, reason: '포트 5173 를 shop-clone / web 항목이 쓰고 있어요.');
   }
@@ -120,7 +129,7 @@ void main() {
     setUp(() => projects = FakeProjectRepository.withSamples());
 
     DashboardScreen dashboard(Orchestrator runner,
-            {PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), String id = 'my-team-project', QaRunner? qa}) =>
+            {PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
         DashboardScreen(
           projectId: id,
           projects: projects,
@@ -132,6 +141,7 @@ void main() {
           launcher: FakeItemLauncher(projects),
           tabs: tabs,
           panels: panels,
+          setupPanels: setupPanels,
           qa: qa,
         );
 
@@ -244,6 +254,17 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('실행 항목이 없고 setup 자리가 있으면 "실행 방법을 아직 못 찾았어요." 와 그 위젯', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), id: 'algo-study', setupPanels: ProjectSetupPanels(setup: (_, p) => Text('setup 위젯 ${p.id}'))));
+      expect(find.text('실행 방법을 아직 못 찾았어요.'), findsOneWidget);
+      expect(find.text('setup 위젯 algo-study'), findsOneWidget);
+    });
+
+    testWidgets('머리에 headline 위젯이 보인다', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), setupPanels: ProjectSetupPanels(headline: (_, p) => Text('요약 ${p.id}'))));
+      expect(find.text('요약 my-team-project'), findsOneWidget);
+    });
+
     testWidgets('narrow window', (tester) async {
       tester.view.physicalSize = const Size(1024, 900);
       tester.view.devicePixelRatio = 1;
@@ -321,12 +342,32 @@ void main() {
       expect(find.text('shop-clone / web 중지'), findsNothing);
     });
 
-    testWidgets('외부 프로그램이 포트를 쓰면 중지 버튼 없이 이유만 보여 준다 (AT-03)', (tester) async {
+    testWidgets('외부 프로그램이 포트를 쓰면 확인 창을 거쳐 종료하고 시작한다 (AT-03)', (tester) async {
       final runner = _PortBusyOrchestrator(projects);
-      await pumpScreen(tester, dashboard(runner, ports: FakePortProbe(inUse: [const PortInUse(5173, pid: 99, processName: 'java')])));
+      final ports = FakePortProbe(inUse: [const PortInUse(5173, pid: 99, processName: 'java')]);
+      await pumpScreen(tester, dashboard(runner, ports: ports));
       await tester.tap(find.descendant(of: find.byKey(const ValueKey('flow-web')), matching: find.byTooltip('시작')));
       await tester.pumpAndSettle();
       expect(find.textContaining('/ web 중지'), findsNothing);
+      expect(find.text('포트 5173 를 다른 프로그램 java (PID 99)이 쓰고 있어요.'), findsOneWidget);
+
+      await tester.tap(find.text('java (PID 99) 종료하고 web 시작'));
+      await tester.pumpAndSettle();
+      expect(ports.ended, isEmpty, reason: '확인하기 전에는 끄지 않는다');
+      runner.busyAfterEnd = false;
+      await tester.tap(find.widgetWithText(FilledButton, '종료'));
+      await tester.pumpAndSettle();
+      expect(ports.ended, [(99, false)]);
+      expect(runner.starts, 2, reason: '포트가 비면 바로 시작한다');
+      expect(find.text('java (PID 99) 종료하고 web 시작'), findsNothing);
+    });
+
+    testWidgets('외부 프로그램의 PID 를 모르면 버튼 없이 이유만 보여 준다', (tester) async {
+      final runner = _PortBusyOrchestrator(projects);
+      await pumpScreen(tester, dashboard(runner, ports: FakePortProbe(inUse: [const PortInUse(5173)])));
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('flow-web')), matching: find.byTooltip('시작')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('종료하고'), findsNothing);
       expect(find.text('포트 5173 를 shop-clone / web 항목이 쓰고 있어요.'), findsOneWidget);
     });
 

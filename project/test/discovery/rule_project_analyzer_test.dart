@@ -1,0 +1,102 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:popoling_core/models.dart';
+import 'package:popoling_project/src/discovery/rule_project_analyzer.dart';
+import 'package:popoling_project/src/schema_config_validator.dart';
+
+import 'helpers.dart';
+
+void main() {
+  late Directory dir;
+  setUp(() async => dir = await Directory.systemTemp.createTemp('popoling_analyzer'));
+  tearDown(() => dir.delete(recursive: true));
+
+  Future<ProjectAnalysis> analyze({void Function(AnalysisStep)? onStep}) =>
+      RuleProjectAnalyzer(const SchemaConfigValidator(), clock: () => DateTime(2026, 11, 30)).analyze(dir.path, onStep: onStep);
+
+  ProcessService proc(ProjectAnalysis a, String id) => a.services.whereType<ProcessService>().firstWhere((s) => s.id == id);
+
+  test('AT-38 샘플: db(compose) → backend(./gradlew bootRun, 8080) · frontend(npm run dev, 5173)', () async {
+    await writeFiles(dir, at38Files);
+    final a = await analyze();
+    expect(a.services.map((s) => s.id), ['db', 'backend', 'frontend']);
+    final db = a.services.first as ComposeService;
+    expect(db.file, './docker-compose.yml');
+    expect(db.ready, isA<ComposeHealthyReady>());
+    final fe = proc(a, 'frontend');
+    expect(fe.command, ['npm', 'run', 'dev']);
+    expect(fe.cwd, 'frontend');
+    expect(fe.ports, [5173]);
+    expect(fe.dependsOn, ['db']);
+    expect(fe.ready, isA<PortReady>());
+    final be = proc(a, 'backend');
+    expect(be.command, ['./gradlew', 'bootRun']);
+    expect(be.ports, [8080]);
+    expect(a.stack, ['Java', 'Spring Boot', 'Node.js', 'React', 'Vite', 'MySQL', 'AWS']);
+    expect(a.apis.length, 3);
+    expect(a.hasFrontAndBack, isTrue);
+    expect(a.sources, {AnalysisSource.rules});
+  });
+
+  test('pnpm-lock.yaml 이 있으면 pnpm, scripts 에 dev 가 없고 start 만 있으면 [pm, start]', () async {
+    await writeFiles(dir, {'package.json': '{"scripts":{"start":"node a.js"},"dependencies":{"express":"4"}}', 'pnpm-lock.yaml': ''});
+    final s = (await analyze()).services.single as ProcessService;
+    expect(s.command, ['pnpm', 'start']);
+    expect(s.id, 'api');
+    expect(s.cwd, '.');
+  });
+
+  test('scripts 의 --port 3001 을 포트로', () async {
+    await writeFiles(dir, {'package.json': '{"scripts":{"dev":"next dev --port 3001"},"dependencies":{"next":"14"}}'});
+    expect(((await analyze()).services.single as ProcessService).ports, [3001]);
+  });
+
+  test('manage.py 면 python manage.py runserver, 포트 8000', () async {
+    await writeFiles(dir, {'requirements.txt': 'django\n', 'manage.py': ''});
+    final s = (await analyze()).services.single as ProcessService;
+    expect(s.command, ['python', 'manage.py', 'runserver']);
+    expect(s.ports, [8000]);
+  });
+
+  test('Flutter 앱은 flutter run, 포트 없음', () async {
+    await writeFiles(dir, {'pubspec.yaml': 'name: a\ndependencies:\n  flutter:\n    sdk: flutter\n'});
+    final s = (await analyze()).services.single as ProcessService;
+    expect(s.command, ['flutter', 'run']);
+    expect(s.ports, isEmpty);
+    expect(s.id, 'app');
+  });
+
+  test('.git 만 있는 폴더는 services 0개(실행 방법 못 찾음)', () async {
+    await Directory('${dir.path}/.git').create();
+    expect((await analyze()).services, isEmpty);
+  });
+
+  test('onStep 은 stack, structure, services, done 순서', () async {
+    await writeFiles(dir, {'package.json': '{}'});
+    final steps = <AnalysisStep>[];
+    await analyze(onStep: steps.add);
+    expect(steps, AnalysisStep.values);
+  });
+
+  test('id 가 겹치면 -2 를 붙인다', () async {
+    // 루트 express(api) 와 하위 폴더 api(express) — 둘 다 id 후보가 api
+    await writeFiles(dir, {
+      'package.json': '{"scripts":{"start":"node a"},"dependencies":{"express":"4"}}',
+      'api/package.json': '{"scripts":{"start":"node b"},"dependencies":{"express":"4"}}',
+    });
+    expect((await analyze()).services.map((s) => s.id), ['api', 'api-2']);
+  });
+
+  test('한 줄 설명을 채운다', () async {
+    await writeFiles(dir, {'package.json': '{"description":"작은 쇼핑몰"}'});
+    expect((await analyze()).summary, '작은 쇼핑몰');
+  });
+
+  test('종류를 모르는 DB 는 스택 태그에 넣지 않는다', () async {
+    await writeFiles(dir, {'package.json': '{"dependencies":{"prisma":"5"}}'});
+    final a = await analyze();
+    expect(a.databases.single.name, 'DB 사용(종류 모름)');
+    expect(a.stack, ['Node.js']);
+  });
+}

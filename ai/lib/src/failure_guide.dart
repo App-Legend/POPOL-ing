@@ -12,6 +12,9 @@ enum GuideAction {
   /// 포트를 쓰는 내 다른 항목을 멈추고 이 항목을 시작한다. 확인 창을 거친다.
   stopOwnerAndStart,
 
+  /// 포트를 쓰는 외부 프로그램을 끄고 이 항목을 시작한다. 확인 창을 거친다(PID 를 알 때만).
+  endOwnerAndStart,
+
   /// 포트를 쓰는 내 다른 항목의 프로젝트 화면으로 간다.
   openOwner,
 
@@ -76,9 +79,14 @@ FailureGuide failureGuide(ItemResult result) {
           '포트 주인: ${[usage.processName ?? '알 수 없는 프로그램', if (usage.pid != null) '(PID ${usage.pid})'].join(' ')}, 포폴링이 띄우지 않은 프로그램',
           ...logs,
         ],
-        // 포폴링이 띄우지 않은 프로그램은 멈추지 않는다(CLAUDE.md "꼭 지킬 것").
-        tryThis: '포폴링이 띄운 프로그램이 아니라 멈추지 않아요. 그 프로그램을 직접 끄거나 popoling.yaml 에서 포트를 바꾼 뒤 [다시 시도]를 눌러 주세요.',
-        actions: const [(GuideAction.start, '다시 시도')],
+        // 포폴링이 띄우지 않은 프로그램은 사용자가 확인 창에서 동의할 때만 끈다(FR-06). PID 를 모르면 끌 수 없다.
+        tryThis: usage.pid == null
+            ? '포폴링이 띄운 프로그램이 아니고 누군지 알 수 없어 끌 수 없어요. 그 프로그램을 직접 끄거나 popoling.yaml 에서 포트를 바꾼 뒤 [다시 시도]를 눌러 주세요.'
+            : '포폴링이 띄운 프로그램이 아니에요. 확인 창을 거쳐 그 프로그램을 끄고 시작하거나, 직접 끄거나 popoling.yaml 에서 포트를 바꾼 뒤 [다시 시도]를 눌러 주세요.',
+        actions: [
+          if (usage.pid != null) (GuideAction.endOwnerAndStart, '${portOwnerName(usage)} 종료하고 $id 시작'),
+          (GuideAction.start, '다시 시도'),
+        ],
       ),
     ReadyTimeout(:final timeout) => FailureGuide(
         what: '$id이 ${timeout.inSeconds}초 안에 준비되지 않았어요. 프로그램은 아직 켜져 있어요.',
@@ -97,11 +105,14 @@ FailureGuide failureGuide(ItemResult result) {
 
 /// 실패 안내 카드(#89, 기획서 §8). 로그 탭의 "○○이 실패한 이유" 칸에서 AI 원인 분석보다 먼저 보인다.
 class FailureGuideCard extends StatefulWidget {
-  const FailureGuideCard({super.key, required this.item, required this.runner});
+  const FailureGuideCard({super.key, required this.item, required this.runner, this.ports});
 
   /// 실패한 항목. [ItemResult.cause] 가 없으면 [ItemResult.reason] 한 줄만 보인다.
   final ItemResult item;
   final Orchestrator runner;
+
+  /// 외부 프로그램을 끄는 곳. 없으면 [종료하고 시작] 버튼을 숨긴다.
+  final PortProbe? ports;
 
   @override
   State<FailureGuideCard> createState() => _FailureGuideCardState();
@@ -122,6 +133,11 @@ class _FailureGuideCardState extends State<FailureGuideCard> {
     }
     // 다른 프로젝트 항목은 확인 창(기본 [취소])을 거친다. 포트 번호만으로 멈추지 않고 실행기가 알려 준 내 항목만 멈춘다.
     if (action == GuideAction.stopOwnerAndStart && !await confirmStopOther(context, project: owner!.projectId, service: owner.serviceId)) return;
+    // 외부 프로그램은 확인 창(기본 [취소])을 거쳐 끄고, 포트가 비었을 때만 시작한다.
+    if (action == GuideAction.endOwnerAndStart) {
+      final usage = (widget.item.cause! as PortBusy).usage;
+      if (!mounted || !await endPortOwner(context, widget.ports!, usage)) return;
+    }
     if (!mounted) return;
     setState(() => _busy = action);
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -129,7 +145,7 @@ class _FailureGuideCardState extends State<FailureGuideCard> {
     try {
       final result = switch (action) {
         GuideAction.stopOwnerAndStart => await widget.runner.stop(owner!).then((r) => r.outcome == ItemOutcome.ok ? widget.runner.start(item) : Future.value(r)),
-        GuideAction.start => await widget.runner.start(item),
+        GuideAction.start || GuideAction.endOwnerAndStart => await widget.runner.start(item),
         GuideAction.stop => await widget.runner.stop(item),
         GuideAction.openOwner => throw StateError('위에서 처리'),
       };
@@ -154,6 +170,7 @@ class _FailureGuideCardState extends State<FailureGuideCard> {
       return reason == null ? const SizedBox.shrink() : Text(reason, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: C.text));
     }
     final guide = failureGuide(widget.item);
+    final actions = [for (final a in guide.actions) if (a.$1 != GuideAction.endOwnerAndStart || widget.ports != null) a];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
       Text(guide.what, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: C.text)),
       if (guide.evidence.isNotEmpty) ...[
@@ -162,9 +179,9 @@ class _FailureGuideCardState extends State<FailureGuideCard> {
       ],
       const Text('이렇게 해 보세요', style: label),
       Text(guide.tryThis, style: body),
-      if (guide.actions.isNotEmpty)
+      if (actions.isNotEmpty)
         Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final (i, (action, text)) in guide.actions.indexed)
+          for (final (i, (action, text)) in actions.indexed)
             Btn(
               _busy == action ? '처리하는 중…' : text,
               primary: i == 0,

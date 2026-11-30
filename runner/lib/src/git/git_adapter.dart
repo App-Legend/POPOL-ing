@@ -22,6 +22,32 @@ class GitStatus {
   final int behind;
 }
 
+/// 브랜치 흐름 그래프의 커밋 하나(FR-20).
+class GraphCommit {
+  const GraphCommit({required this.id, required this.parents, required this.time, required this.subject});
+
+  final String id;
+
+  /// 첫 부모가 맨 앞.
+  final List<String> parents;
+  final DateTime time;
+  final String subject;
+}
+
+/// 브랜치 흐름 그래프에 그릴 브랜치와 커밋.
+class BranchHistory {
+  const BranchHistory({required this.branches, required this.commits, this.current});
+
+  /// `main`·`dev` 먼저, 나머지는 최근 커밋 순으로 이름 최대 10개. 로컬과 `origin/` 의 끝이 다르면 같은 이름으로 둘 다 든다.
+  final List<({String name, String tip})> branches;
+
+  /// 오래된 것 먼저. 부모가 자식보다 앞에 온다.
+  final List<GraphCommit> commits;
+
+  /// 지금 브랜치. detached HEAD 면 null.
+  final String? current;
+}
+
 /// git 명령을 불러 상태를 읽고, 안전할 때만 최신 코드를 받는다(FR-19). 예외를 던지지 않는다.
 ///
 /// - 커밋하지 않은 변경이나 로컬 커밋을 덮어쓰지 않는다. stash·reset·병합 커밋은 만들지 않는다.
@@ -61,6 +87,56 @@ class GitAdapter {
         '--ignore-submodules=dirty', // 하위 저장소 안에서 status 를 돌리면 그쪽 설정의 명령이 돈다
       ]);
       return out == null ? null : _parseStatus(out);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// 최근 30일, 브랜치 최대 10개, 커밋 최대 300개. 저장소가 아니거나 읽지 못하면 null.
+  Future<BranchHistory?> history(String folder) async {
+    try {
+      if (!await _isProjectRepository(folder) || await _hasLocalConfig(folder, _readCommands)) return null;
+      final refs = await _git(folder, [
+        'for-each-ref', '--format=%(refname)%00%(objectname)%00%(committerdate:unix)', 'refs/heads', 'refs/remotes/origin',
+      ]);
+      if (refs == null) return null;
+      // 같은 이름의 로컬·origin/ 끝이 다르면 둘 다 둔다. 올리지 않은 커밋과 받지 않은 커밋이 모두 보이게.
+      final tips = <String, Set<String>>{}, times = <String, int>{};
+      for (final line in const LineSplitter().convert(refs)) {
+        final f = line.split('\x00');
+        if (f.length != 3) continue;
+        final name = f[0].startsWith('refs/heads/') ? f[0].substring('refs/heads/'.length) : f[0].substring('refs/remotes/origin/'.length);
+        if (name == 'HEAD') continue;
+        (tips[name] ??= {}).add(f[1]);
+        final time = int.tryParse(f[2]) ?? 0;
+        if (time > (times[name] ?? -1)) times[name] = time;
+      }
+      int rank(String n) => n == 'main' ? 0 : n == 'dev' ? 1 : 2;
+      final names = tips.keys.toList()
+        ..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : times[b]! - times[a]!);
+      final branches = [
+        for (final n in names.take(10))
+          for (final tip in tips[n]!) (name: n, tip: tip),
+      ];
+      final current = (await _git(folder, ['symbolic-ref', '-q', '--short', 'HEAD']))?.trim();
+      if (branches.isEmpty) return BranchHistory(branches: const [], commits: const [], current: current);
+      final log = await _git(folder, [
+        'log', '--date-order', '--reverse', '--since=30.days.ago', '--max-count=300', '-z',
+        '--format=%H%x1f%P%x1f%ct%x1f%s', for (final b in branches) b.tip, '--',
+      ]);
+      if (log == null) return null;
+      final commits = <GraphCommit>[];
+      for (final entry in log.split('\x00')) {
+        final f = entry.trim().split('\x1f');
+        if (f.length != 4) continue;
+        commits.add(GraphCommit(
+          id: f[0],
+          parents: f[1].isEmpty ? const [] : f[1].split(' '),
+          time: DateTime.fromMillisecondsSinceEpoch((int.tryParse(f[2]) ?? 0) * 1000),
+          subject: f[3],
+        ));
+      }
+      return BranchHistory(branches: branches, commits: commits, current: current?.isEmpty ?? true ? null : current);
     } on Object {
       return null;
     }
@@ -239,6 +315,7 @@ class GitAdapter {
   static const _safe = [
     'core.hooksPath=/dev/null',
     'core.fsmonitor=false',
+    'log.showSignature=false', // 켜져 있으면 log 가 저장소 설정의 gpg.program 을 실행한다
     'safe.bareRepository=explicit',
     'protocol.ext.allow=never',
     'submodule.recurse=false',
