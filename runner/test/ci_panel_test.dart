@@ -47,8 +47,22 @@ void main() {
   });
 
   testWidgets('볼 수 없는 이유를 한 줄로 보여 준다', (t) async {
+    await show(t, FakeGitHubCi(user: 'u', reports: {'/repo': const CiUnavailable(CiUnavailableReason.rateLimited)}));
+    expect(find.text('GitHub 요청 한도를 넘었어요. 잠시 뒤 [새로고침]을 눌러 주세요'), findsOneWidget);
+  });
+
+  testWidgets('GitHub 저장소가 아니면 패널을 숨긴다', (t) async {
     await show(t, FakeGitHubCi(user: 'u', reports: {'/repo': const CiUnavailable(CiUnavailableReason.notGitHub)}));
-    expect(find.text('GitHub 저장소가 아니라 CI 결과를 볼 수 없어요'), findsOneWidget);
+    expect(find.text('PR과 CI'), findsNothing);
+  });
+
+  testWidgets('GitHub 가 연동 요청을 거절하면 오류 이름과 함께 알려 준다', (t) async {
+    await show(t, FakeGitHubCi(loginFails: LoginFailure.rejected));
+    await t.tap(find.text('GitHub로 로그인'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('코드 복사하고 브라우저 열기'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('GitHub가 로그인 요청을 받지 않았어요'), findsOneWidget);
   });
 
   testWidgets('로그인 창에서 코드를 보여 주고 허용되면 PR 이 보인다', (t) async {

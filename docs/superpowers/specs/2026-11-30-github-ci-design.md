@@ -15,6 +15,7 @@ PR의 테스트가 통과했는지 보려면 지금은 브라우저로 GitHub에
 
 - PR이 없는 브랜치의 CI(내 판단: FR-20 "브랜치·PR마다" 중 PR만).
 - job 안의 세부 step 펼치기. '단계' = GitHub check run(job).
+- commit status API. check run 만 읽어서, status 로 결과를 올리는 외부 CI(예: 일부 Jenkins·CircleCI 설정)는 `CI 없음`으로 보인다(리뷰 반영, 한계).
 - 자동 새로고침. 탭을 열 때 한 번, [새로고침]으로만 읽는다(사용자 결정).
 - [원인 분석](#97), [합치기](③), 실패 로그 내려받기.
 

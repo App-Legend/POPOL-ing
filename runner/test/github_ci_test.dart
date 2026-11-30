@@ -13,6 +13,8 @@ class FakeGitHub {
   late HttpServer server;
   String token = 'gho_secret123';
   String loginReply = 'ok'; // ok | access_denied | expired_token | pending
+  String? deviceError; // 정하면 /login/device/code 가 400 과 이 error 로 답한다
+  bool rateLimited = false; // API 가 403 + x-ratelimit-remaining: 0 으로 답한다
   bool userIsList = false; // /user 가 예상과 다른 형식으로 답한다
   int? status; // 정하면 API 요청이 모두 이 코드로 답한다
   List<Map<String, Object?>> pulls = [];
@@ -29,6 +31,22 @@ class FakeGitHub {
     final path = q.uri.path;
     Object? body;
     var code = 200;
+    if (path == '/login/device/code' && deviceError != null) {
+      q.response
+        ..statusCode = 400
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode({'error': deviceError}));
+      await q.response.close();
+      return;
+    }
+    if (rateLimited && !path.startsWith('/login/')) {
+      q.response
+        ..statusCode = 403
+        ..headers.set('x-ratelimit-remaining', '0')
+        ..write('{"message":"API rate limit exceeded"}');
+      await q.response.close();
+      return;
+    }
     if (path == '/login/oauth/access_token' && loginReply == '503') {
       q.response
         ..statusCode = 503
@@ -271,5 +289,26 @@ void main() {
     tokens = MemoryTokenStore('gho_secret123');
     gh.userIsList = true;
     expect(await make().account(), isNull);
+  });
+
+  test('Device Flow 가 꺼져 있으면 rejected 와 GitHub 오류 이름', () async {
+    gh.deviceError = 'device_flow_disabled';
+    await expectLater(make().startLogin(),
+        throwsA(isA<GitHubLoginFailed>().having((e) => (e.reason, e.code), 'reason', (LoginFailure.rejected, 'device_flow_disabled'))));
+  });
+
+  test('확인 중 모르는 오류는 rejected 와 오류 이름', () async {
+    gh.loginReply = 'incorrect_client_credentials';
+    final ci = make();
+    await expectLater(ci.finishLogin(await ci.startLogin()),
+        throwsA(isA<GitHubLoginFailed>().having((e) => (e.reason, e.code), 'reason', (LoginFailure.rejected, 'incorrect_client_credentials'))));
+  });
+
+  test('요청 한도를 넘으면 rateLimited 이고 토큰은 그대로', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    gh.rateLimited = true;
+    final r = await make().pullRequests(repo(root, 'https://github.com/o/r'));
+    expect(r, isA<CiUnavailable>().having((r) => r.reason, 'reason', CiUnavailableReason.rateLimited));
+    expect(await tokens.read(), 'gho_secret123');
   });
 }

@@ -25,6 +25,7 @@ const _reasons = {
   CiUnavailableReason.loggedOut: 'PR의 CI 결과를 보려면 GitHub에 로그인해 주세요',
   CiUnavailableReason.noAccess: '이 저장소의 PR을 볼 수 없어요. 다시 로그인해 주세요',
   CiUnavailableReason.offline: '인터넷에 연결되지 않아 CI 결과를 읽지 못했어요',
+  CiUnavailableReason.rateLimited: 'GitHub 요청 한도를 넘었어요. 잠시 뒤 [새로고침]을 눌러 주세요',
 };
 
 const _states = {
@@ -33,6 +34,15 @@ const _states = {
   CiState.running: ('도는 중', C.warn),
   CiState.none: ('CI 없음', C.idle),
 };
+
+/// 로그인 실패 이유를 화면 문구로.
+String loginFailureText(GitHubLoginFailed e) => switch (e.reason) {
+      LoginFailure.denied => '로그인을 허용하지 않았어요',
+      LoginFailure.expired => '코드 시간이 지났어요. 창을 닫고 다시 눌러 주세요',
+      LoginFailure.rejected => 'GitHub가 로그인 요청을 받지 않았어요 (${e.code ?? '알 수 없음'}). 팀의 OAuth 앱 설정을 확인해 주세요',
+      LoginFailure.cancelled => '로그인을 취소했어요',
+      LoginFailure.offline => '인터넷에 연결되지 않아 GitHub에 연결하지 못했어요',
+    };
 
 /// `3분 12초`, 1분 미만은 `42초`.
 String ciDuration(Duration d) => d.inMinutes == 0 ? '${d.inSeconds}초' : '${d.inMinutes}분 ${d.inSeconds % 60}초';
@@ -70,8 +80,8 @@ class _CiPanelState extends State<CiPanel> {
     final DeviceLogin login;
     try {
       login = await widget.ci.startLogin();
-    } on GitHubLoginFailed {
-      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(_reasons[CiUnavailableReason.offline]!)));
+    } on GitHubLoginFailed catch (e) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(loginFailureText(e))));
       return;
     }
     if (!mounted) return;
@@ -91,6 +101,8 @@ class _CiPanelState extends State<CiPanel> {
   @override
   Widget build(BuildContext context) {
     final r = _report;
+    // GitHub 저장소가 아니면 볼 것이 없으니 패널을 숨긴다(리뷰 반영)
+    if (r case CiUnavailable(reason: CiUnavailableReason.notGitHub)) return const SizedBox.shrink();
     return Panel(
       title: 'PR과 CI',
       subtitle: _user == null ? null : 'GitHub: $_user',
@@ -186,11 +198,7 @@ class _GitHubLoginDialogState extends State<GitHubLoginDialog> {
       if (!mounted || e.reason == LoginFailure.cancelled) return;
       setState(() {
         _waiting = false;
-        _error = switch (e.reason) {
-          LoginFailure.denied => '로그인을 허용하지 않았어요',
-          LoginFailure.expired => '코드 시간이 지났어요. 창을 닫고 다시 눌러 주세요',
-          _ => _reasons[CiUnavailableReason.offline]!,
-        };
+        _error = loginFailureText(e);
       });
     }
   }
