@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
+import '../env/env_file.dart';
 import 'env_change_view.dart';
+import 'env_file_panel.dart';
 import 'port_actions.dart';
 
 /// 프로젝트 화면 환경 점검 탭(FR-06·07·16, 목업 v2 4번): 포트, 도구 버전, 마지막 성공 때와 달라진 것.
@@ -21,6 +23,7 @@ class EnvTab extends StatefulWidget {
     required this.runtime,
     required this.runner,
     this.diff,
+    this.envFiles = const EnvFileOps(),
     this.onProblems,
   });
 
@@ -33,6 +36,9 @@ class EnvTab extends StatefulWidget {
 
   /// 아직 앱에 없으면 null. 그때는 비교 칸에 기록이 없다고 보인다.
   final EnvDiff? diff;
+
+  /// `.env` 파일 확인·복사.
+  final EnvFileOps envFiles;
 
   /// 다시 점검할 때마다 문제 수를 알린다. 탭 배지가 처음 숫자에 멈춰 있지 않게.
   final void Function(int problems)? onProblems;
@@ -50,6 +56,8 @@ class _EnvTabState extends State<EnvTab> {
   List<_PortRow> _ports = const [];
   List<EnvChange>? _changes;
   List<Requirement> _requires = const [];
+  String? _folder;
+  List<EnvFileStatus> _envFiles = const [];
   final _diffKey = GlobalKey();
   var _diffError = false;
   String? _loadError;
@@ -66,8 +74,11 @@ class _EnvTabState extends State<EnvTab> {
   Future<void> _load() async {
     setState(() => _loading = true);
     final ProjectConfig? config;
+    final String folder;
     try {
-      config = (await widget.projects.getProject(widget.projectId)).config;
+      final project = await widget.projects.getProject(widget.projectId);
+      config = project.config;
+      folder = project.folderPath;
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -85,6 +96,7 @@ class _EnvTabState extends State<EnvTab> {
       toolsError = '도구를 확인하지 못했어요';
     }
     final ports = await _portRows(widget.ports, widget.runtime, config);
+    final envFiles = await _envFileRows(widget.envFiles, folder, config);
     List<EnvChange>? changes;
     var diffError = false;
     try {
@@ -99,12 +111,17 @@ class _EnvTabState extends State<EnvTab> {
       _ports = ports;
       _changes = changes;
       _requires = config?.requires ?? const [];
+      _folder = folder;
+      _envFiles = envFiles;
       _diffError = diffError;
       _loadError = null;
       _loading = false;
     });
-    // 배지(envProblemCount)와 같은 기준: 맞지 않는 도구 + 다른 곳이 쓰는 포트 + 달라진 것.
-    widget.onProblems?.call((tools?.where((t) => t.status != EnvStatus.passed).length ?? 0) + ports.where(_foreign).length + (changes?.length ?? 0));
+    // 배지(envProblemCount)와 같은 기준: 맞지 않는 도구 + 다른 곳이 쓰는 포트 + 없는 .env + 달라진 것.
+    widget.onProblems?.call((tools?.where((t) => t.status != EnvStatus.passed).length ?? 0) +
+        ports.where(_foreign).length +
+        envFiles.where((f) => !f.exists).length +
+        (changes?.length ?? 0));
   }
 
   /// 항목 하나를 멈추거나 시작한다. 끝나면 다시 점검해 표를 새로 그린다.
@@ -195,6 +212,7 @@ class _EnvTabState extends State<EnvTab> {
       ]),
       _portPanel(),
       _toolPanel(),
+      if (_envFiles.isNotEmpty && _folder != null) EnvFilePanel(folder: _folder!, files: _envFiles, ops: widget.envFiles, onChanged: _load),
       _diffPanel(),
     ]);
   }
@@ -333,7 +351,7 @@ Future<List<_PortRow>> _portRows(PortProbe ports, RuntimeQuery runtime, ProjectC
   return rows;
 }
 
-/// 탭 배지: 맞지 않는 도구 + 다른 곳이 쓰는 포트 + 달라진 것 수. 확인하지 못한 칸은 세지 않는다.
+/// 탭 배지: 맞지 않는 도구 + 다른 곳이 쓰는 포트 + 없는 .env + 달라진 것 수. 확인하지 못한 칸은 세지 않는다.
 Stream<int> envProblemCount({
   required String projectId,
   required ProjectRepository projects,
@@ -341,10 +359,13 @@ Stream<int> envProblemCount({
   required PortProbe ports,
   required RuntimeQuery runtime,
   EnvDiff? diff,
+  EnvFileOps envFiles = const EnvFileOps(),
   Stream<int> updates = const Stream.empty(),
 }) async* {
-  final config = (await projects.getProject(projectId)).config;
+  final project = await projects.getProject(projectId);
+  final config = project.config;
   var n = 0;
+  n += (await _envFileRows(envFiles, project.folderPath, config)).where((f) => !f.exists).length;
   try {
     n += (await env.check(config?.requires ?? const [])).where((t) => t.status != EnvStatus.passed).length;
   } catch (_) {}
@@ -354,4 +375,13 @@ Stream<int> envProblemCount({
   } catch (_) {}
   yield n;
   yield* updates; // 환경 점검 탭이 다시 점검한 숫자
+}
+
+/// 항목들의 `envFile` 상태. 읽다가 문제가 생기면 칸을 비운다(다른 칸은 그대로).
+Future<List<EnvFileStatus>> _envFileRows(EnvFileOps ops, String folder, ProjectConfig? config) async {
+  try {
+    return await ops.statuses(folder, config?.services ?? const []);
+  } catch (_) {
+    return const [];
+  }
 }
