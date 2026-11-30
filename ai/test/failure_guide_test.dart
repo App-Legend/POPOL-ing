@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_ai/src/failure_guide.dart';
 import 'package:popoling_core/contracts.dart';
+import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/ui.dart';
 
 const web = ItemRef(projectId: 'my-team-project', serviceId: 'web');
@@ -75,11 +76,15 @@ void main() {
       expect(labels(g), ['shop-clone / web 중지하고 web 시작', 'shop-clone으로 이동']);
     });
 
-    test('포트를 외부 프로그램이 쓰면 멈추는 버튼은 없고 이름·PID 만', () {
+    test('포트를 외부 프로그램이 쓰면 이름·PID 와 [종료하고 시작]', () {
       final g = failureGuide(failed(const PortBusy(PortInUse(5173, pid: 4242, processName: 'node'))));
       expect(g.evidence, contains('포트 주인: node (PID 4242), 포폴링이 띄우지 않은 프로그램'));
+      expect(labels(g), ['node (PID 4242) 종료하고 web 시작', '다시 시도']);
+    });
+
+    test('외부 프로그램의 PID 를 모르면 끄는 버튼이 없다', () {
+      final g = failureGuide(failed(const PortBusy(PortInUse(5173))));
       expect(labels(g), ['다시 시도']);
-      expect(g.actions.any((a) => a.$1 == GuideAction.stopOwnerAndStart), isFalse);
     });
 
     test('도구 없음은 필요한 도구를 근거로', () {
@@ -119,6 +124,37 @@ void main() {
       expect(find.text('java 명령을 찾지 못해 web을 시작하지 못했어요.'), findsOneWidget);
       expect(find.text('근거'), findsOneWidget);
       expect(find.text('이렇게 해 보세요'), findsOneWidget);
+    });
+
+    testWidgets('[종료하고 시작]은 확인 창을 거쳐 외부 프로그램을 끄고 시작한다', (tester) async {
+      final runner = RecordingRunner();
+      final ports = FakePortProbe(inUse: [const PortInUse(5173, pid: 4242, processName: 'node')]);
+      const cause = PortBusy(PortInUse(5173, pid: 4242, processName: 'node'));
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        theme: buildTheme(),
+        home: Scaffold(body: SingleChildScrollView(child: FailureGuideCard(item: failed(cause), runner: runner, ports: ports))),
+      ));
+      await tester.tap(btn('node (PID 4242) 종료하고 web 시작'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('취소'));
+      await tester.pumpAndSettle();
+      expect(ports.ended, isEmpty);
+      expect(runner.calls, isEmpty);
+      await tester.tap(btn('node (PID 4242) 종료하고 web 시작'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '종료'));
+      await tester.pumpAndSettle();
+      expect(ports.ended, [(4242, false)]);
+      expect(runner.calls, ['start my-team-project/web']);
+    });
+
+    testWidgets('끄는 곳(ports)이 없으면 [종료하고 시작]을 숨긴다', (tester) async {
+      await show(tester, const PortBusy(PortInUse(5173, pid: 4242, processName: 'node')), RecordingRunner());
+      expect(find.textContaining('종료하고'), findsNothing);
+      expect(btn('다시 시도'), findsOneWidget);
     });
 
     testWidgets('[중지하고 시작]은 확인 창(기본 취소)을 거쳐 내 항목만 멈추고 시작한다', (tester) async {

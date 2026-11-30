@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:popoling_core/fakes.dart';
+import 'package:popoling_core/models.dart';
 import 'package:popoling_core/ui.dart';
 
 Widget _host(Widget child, {Map<String, WidgetBuilder> routes = const {}}) => MaterialApp(
@@ -110,6 +112,64 @@ void main() {
   testWidgets('long crumb ellipsis', (tester) async {
     await pumpShell(tester, crumb: '2025-2학기-캡스톤-동아리-행사-예약-웹서비스-최종-진짜최종' * 4);
     expect(tester.takeException(), isNull);
+  });
+
+  group('endPortOwner', () {
+    const java = PortInUse(8080, pid: 99, processName: 'java');
+    late FakePortProbe ports;
+    bool? result;
+    Future<void> open(WidgetTester tester) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: buildTheme(),
+        home: Scaffold(body: Builder(builder: (c) => Btn('열기', onPressed: () async => result = await endPortOwner(c, ports, java)))),
+      ));
+      await tester.tap(find.text('열기'));
+      await tester.pumpAndSettle();
+    }
+
+    setUp(() {
+      ports = FakePortProbe(inUse: [java]);
+      result = null;
+    });
+
+    testWidgets('Enter(기본 취소)면 끄지 않는다', (tester) async {
+      await open(tester);
+      expect(find.text('java (PID 99)을 종료할까요?'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(result, isFalse);
+      expect(ports.ended, isEmpty);
+    });
+
+    testWidgets('[종료]면 정상 종료하고 포트가 비면 true', (tester) async {
+      await open(tester);
+      await tester.tap(find.widgetWithText(FilledButton, '종료'));
+      await tester.pumpAndSettle();
+      expect(result, isTrue);
+      expect(ports.ended, [(99, false)]);
+    });
+
+    testWidgets('안 꺼지면 강제 종료를 한 번 더 묻는다', (tester) async {
+      ports.stubborn.add(99);
+      await open(tester);
+      await tester.tap(find.widgetWithText(FilledButton, '종료'));
+      await tester.pumpAndSettle();
+      expect(find.text('java (PID 99)이 종료되지 않았어요'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, '강제 종료'));
+      await tester.pumpAndSettle();
+      expect(result, isTrue);
+      expect(ports.ended, [(99, false), (99, true)]);
+    });
+
+    testWidgets('그 사이 주인이 바뀌었으면 끄지 않고 알린다', (tester) async {
+      await open(tester);
+      ports.inUse[8080] = const PortInUse(8080, pid: 123, processName: 'node');
+      await tester.tap(find.widgetWithText(FilledButton, '종료'));
+      await tester.pumpAndSettle();
+      expect(result, isFalse);
+      expect(ports.ended, isEmpty);
+      expect(find.textContaining('다른 프로그램이 쓰게 되어 종료하지 않았어요'), findsOneWidget);
+    });
   });
 
   testWidgets('confirmStopOther: 취소면 false, 중지면 true', (tester) async {

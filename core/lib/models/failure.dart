@@ -57,7 +57,7 @@ final class PortBusy extends FailureCause {
   /// 누가 포트를 쓰는가. 포트 번호는 `usage.port`.
   final PortInUse usage;
 
-  /// 포폴링이 띄운 내 항목이 쓰고 있으면 그 항목. 외부 프로그램이면 null(이름·PID 만 보여준다).
+  /// 포폴링이 띄운 내 항목이 쓰고 있으면 그 항목. 외부 프로그램이면 null(이름·PID 를 보여주고, 확인 후 끌 수 있다).
   final ItemRef? owner;
 
   @override

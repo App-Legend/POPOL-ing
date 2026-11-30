@@ -13,7 +13,8 @@ import 'project_summary.dart';
 
 /// 3. 프로젝트 화면(목업 v2): 머리·알림 줄·실행 흐름·탭. 카탈로그의 [열기]가 `arguments` 로 프로젝트 ID 를 넘긴다.
 ///
-/// 전체 실행·종료(FR-04·05), 항목 시작·중지(FR-03), 포트 주인이 내 다른 항목이면 [그 항목 중지](AT-17).
+/// 전체 실행·종료(FR-04·05), 항목 시작·중지(FR-03), 포트 주인이 내 다른 항목이면 [그 항목 중지](AT-17),
+/// 외부 프로그램이면 확인 창을 거쳐 [그 프로그램 종료하고 시작](FR-06, AT-03).
 /// 로그 탭은 내장이고, 다른 탭은 기능들이 [ProjectTab] 으로 등록한 것을 이어 붙인다.
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
@@ -66,6 +67,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// 포트 사용 중인 항목 → 그 포트를 쓰는 내 다른 항목.
   final _owners = <ItemRef, (int, ItemRef)>{};
+
+  /// 포트 사용 중인 항목 → 그 포트를 쓰는 외부 프로그램(PID 를 알 때만).
+  final _outsiders = <ItemRef, PortInUse>{};
 
   /// 처리 중인 버튼('all' 또는 항목 ID). 두 번 누르지 않게 막는다.
   final _busy = <String>{};
@@ -120,7 +124,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (state.isFailure) _picked = item.serviceId;
         });
         if (state == ItemState.portBusy) unawaited(_findOwner(item));
-        if (state != ItemState.portBusy) _owners.remove(item);
+        if (state != ItemState.portBusy) {
+          _owners.remove(item);
+          _outsiders.remove(item);
+        }
       } else if (e case RunSucceeded(:final summary) when summary.projectId == _id) {
         setState(() => _summary = summary);
       }
@@ -220,7 +227,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (mounted) toast(context, '$owner 항목을 멈췄어요. 이제 ${item.serviceId} 항목을 시작할 수 있어요.');
       });
 
-  /// [item] 의 포트를 쓰는 게 포폴링이 띄운 내 항목인지 찾는다. 외부 프로그램이면 이유 문장만 보여 준다.
+  /// 포트를 쓰는 외부 프로그램을 확인 창을 거쳐 끄고, 포트가 비면 이 항목을 시작한다(FR-06).
+  Future<void> _endOutsider(ServiceConfig s, PortInUse usage) => _run(s.id, () async {
+        if (!await endPortOwner(context, widget.ports, usage)) return;
+        final item = _ref(s);
+        setState(() {
+          _outsiders.remove(item);
+          _reasons.remove(item);
+        });
+        final r = await widget.runner.start(item);
+        setState(() => _reasons[r.item] = r.reason);
+        if (widget.runner.stateOf(r.item) == ItemState.portBusy) await _findOwner(r.item);
+      });
+
+  /// [item] 의 포트를 쓰는 게 포폴링이 띄운 내 항목인지 외부 프로그램인지 찾는다. 누군지 모르면 이유 문장만 보여 준다.
   Future<void> _findOwner(ItemRef item) async {
     final s = _services.where((s) => s.id == item.serviceId).firstOrNull;
     if (s is! ProcessService) return;
@@ -230,6 +250,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (await widget.runtime.ownerOf(usage) case final owner?) {
             // 찾는 사이 다시 시작했으면 옛 알림을 남기지 않는다
             if (mounted && widget.runner.stateOf(item) == ItemState.portBusy) setState(() => _owners[item] = (port, owner));
+            return;
+          }
+          if (usage.pid != null) {
+            if (mounted && widget.runner.stateOf(item) == ItemState.portBusy) setState(() => _outsiders[item] = usage);
             return;
           }
         }
@@ -415,7 +439,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         for (final s in _services) ?_itemNotice(s),
       ];
 
-  /// 항목 하나의 알림: 포트 주인이 내 다른 항목이면 [그 항목 중지], 아니면 실패 이유.
+  /// 항목 하나의 알림: 포트 주인이 내 다른 항목이면 [그 항목 중지], 외부 프로그램이면 [종료하고 시작], 아니면 실패 이유.
   Widget? _itemNotice(ServiceConfig s) {
     final item = _ref(s);
     final state = widget.runner.stateOf(item);
@@ -426,6 +450,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (owner.$2.projectId != _id)
           Btn('${owner.$2.projectId} 로 이동', small: true, onPressed: () => Navigator.pushNamed(context, '/dashboard', arguments: owner.$2.projectId)),
         Btn('${owner.$2} 중지', small: true, onPressed: busy ? null : () => _stopOwner(item, owner.$2)),
+      ]);
+    }
+    if (_outsiders[item] case final usage?) {
+      return _notice(C.port, '포트 ${usage.port} 를 다른 프로그램 ${portOwnerName(usage)}이 쓰고 있어요.', [
+        Btn('${portOwnerName(usage)} 종료하고 ${s.id} 시작', small: true, onPressed: busy ? null : () => _endOutsider(s, usage)),
       ]);
     }
     if (state == ItemState.readyTimeout) {

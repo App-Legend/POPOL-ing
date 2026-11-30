@@ -22,6 +22,12 @@ class FakePortProbe implements PortProbe {
   /// 연결되는 원격 주소. 예: `db.example.com:3306`
   final Set<String> reachableRemotes;
 
+  /// 정상 종료로는 안 꺼지는 PID. [endProcess] 에 `force: true` 를 줘야 꺼진다.
+  final stubborn = <int>{};
+
+  /// [endProcess] 로 보낸 신호(PID, 강제 여부).
+  final ended = <(int, bool)>[];
+
   @override
   Future<PortUsage> whoUses(int port) async {
     _checkPort(port);
@@ -38,6 +44,16 @@ class FakePortProbe implements PortProbe {
     return ok
         ? ProbeResult(target: target, ok: true, elapsed: const Duration(milliseconds: 3))
         : ProbeResult(target: target, ok: false, failureReason: '연결 거부');
+  }
+
+  @override
+  Future<PortUsage> endProcess(PortInUse usage, {bool force = false}) async {
+    if (usage.pid == null) throw ArgumentError.value(usage.pid, 'usage.pid', 'PID 를 모르면 끌 수 없어요');
+    final now = await whoUses(usage.port);
+    if (now is! PortInUse || now.pid != usage.pid || now.processName != usage.processName) return now;
+    ended.add((usage.pid!, force));
+    if (force || !stubborn.contains(usage.pid)) inUse.remove(usage.port);
+    return whoUses(usage.port);
   }
 
   static void _checkPort(int port) {
