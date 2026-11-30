@@ -3,6 +3,7 @@ import '../models/errors.dart';
 import '../models/failure.dart';
 import '../models/item_ref.dart';
 import '../models/run.dart';
+import 'run_control.dart';
 
 /// 항목 시작·중지(FR-03), 전체 실행(FR-04), 전체 종료(FR-05). 정책은 기획서 §6.
 ///
@@ -21,6 +22,8 @@ import '../models/run.dart';
 /// 5. 상태가 바뀔 때마다 [ItemStateChanged] 를 보낸다. 전체 실행이 모두 성공하면 끝에 [RunSucceeded] 를 한 번 보낸다.
 /// 6. 등록되지 않은 프로젝트면 [ProjectNotFoundException], 프로젝트에 없는 항목이면 [ArgumentError].
 ///    항목의 실패는 예외가 아니라 결과([ItemResult]·실패 상태·[FailureCause])로 알린다.
+///
+/// [시작 취소]·[더 기다리기]는 따로 둔 [RunControl] 이 맡는다.
 abstract interface class Orchestrator {
   /// 모든 프로젝트의 상태 변화와 전체 실행 성공. 여러 곳에서 동시에 구독할 수 있다.
   Stream<RunEvent> get events;

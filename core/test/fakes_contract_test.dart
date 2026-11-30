@@ -130,6 +130,24 @@ void main() {
       expect(runner.causeOf(api), isNull, reason: '멈추면 원인을 지운다');
     });
 
+    test('준비 시간 초과 항목을 더 기다리면 준비 완료가 되고 건너뛴 항목을 이어서 시작한다', () async {
+      final api = ItemRef(projectId: project.id, serviceId: 'api');
+      final web = ItemRef(projectId: project.id, serviceId: 'web');
+      final runner = FakeOrchestrator(FakeProjectRepository.withSamples(),
+          failing: {api}, causes: {api: const ReadyTimeout(Duration(seconds: 60))});
+      await runner.runAll(project.id);
+      expect(runner.stateOf(web), ItemState.skipped);
+
+      expect((await runner.waitLonger(api)).cause, isA<ReadyTimeout>(), reason: '아직 실패하게 두면 다시 준비 시간 초과');
+      expect(runner.stateOf(api), ItemState.readyTimeout);
+      expect(runner.stateOf(web), ItemState.skipped);
+
+      runner.failing.remove(api);
+      expect((await runner.waitLonger(api)).outcome, ItemOutcome.ok);
+      expect(runner.stateOf(api), ItemState.ready);
+      expect(runner.stateOf(web), ItemState.ready);
+    });
+
     test('원인을 안 넣으면 시작 실패(명령 오류, 종료 코드 1)', () async {
       final api = ItemRef(projectId: project.id, serviceId: 'api');
       final r = await FakeOrchestrator(FakeProjectRepository.withSamples(), failing: {api}).start(api);

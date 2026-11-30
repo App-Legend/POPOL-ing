@@ -23,7 +23,7 @@ typedef LiveProcess = ({ItemRef item, ProcessService service, RunningProcess pro
 /// - 다른 기능의 구현은 함수로 받아 처음 쓸 때 꺼낸다(`AppRegistry` 약속: 등록이 다 끝난 뒤 꺼낸다).
 /// - 항목마다 시작은 한 번에 하나만 돈다. 시작하는 중에 멈추면 그 시작은 상태를 바꾸지 않고 끝난다.
 /// - 마지막 전체 실행 결과와 띄운 프로세스는 [store] 에 남긴다. 앱을 다시 켰을 때 되살리는 건 복구(FR-11)가 한다.
-class RunnerOrchestrator implements Orchestrator {
+class RunnerOrchestrator implements Orchestrator, RunControl {
   RunnerOrchestrator({
     required this.projects,
     required this.launcher,
@@ -67,6 +67,16 @@ class RunnerOrchestrator implements Orchestrator {
   /// 띄울 때 쓴 설정. 설정 파일이 깨지거나 항목이 빠져도 띄운 것은 멈출 수 있어야 한다.
   final _launched = <ItemRef, ServiceConfig>{};
   final _runAlls = <String, Future<RunSummary>>{};
+
+  /// 진행 중인 전체 실행의 [시작 취소]. 누르면 완료한다.
+  final _cancelRuns = <String, Completer<void>>{};
+
+  /// 프로세스 항목의 출력과 끝남. [더 기다리기]가 준비 확인을 다시 걸 때 쓴다.
+  final _lines = <ItemRef, Stream<String>>{};
+  final _exits = <ItemRef, Future<int>>{};
+
+  /// 준비 시간을 넘긴 뒤에 준비 로그가 나왔다. [더 기다리기]를 누르면 바로 준비 완료다.
+  final _lateReady = <ItemRef>{};
 
   Future<void>? _recovery;
 
@@ -171,18 +181,25 @@ class RunnerOrchestrator implements Orchestrator {
   Future<RunSummary> runAll(String projectId) {
     if (_runAlls[projectId] case final running?) return running;
     late final Future<RunSummary> run;
-    run = _runAll(projectId).whenComplete(() {
+    final cancel = _cancelRuns[projectId] = Completer<void>();
+    run = _runAll(projectId, cancel).whenComplete(() {
       // 전체 종료 뒤 새로 누른 실행이 자리를 차지했으면 그건 지우지 않는다
       if (identical(_runAlls[projectId], run)) _runAlls.remove(projectId);
+      if (identical(_cancelRuns[projectId], cancel)) _cancelRuns.remove(projectId);
     });
     return _runAlls[projectId] = run;
   }
 
-  Future<RunSummary> _runAll(String projectId) async {
+  Future<RunSummary> _runAll(String projectId, Completer<void> cancel) async {
     final stopAlls = _stopAlls[projectId] ?? 0; // 첫 await 전에 읽어야 그 사이 누른 전체 종료를 놓치지 않는다
     final project = await _project(projectId);
     final startedAt = DateTime.now();
-    final pull = project.config?.git.pullBeforeRun ?? false ? await git?.pull(project.folderPath, veto: () => _noPull(projectId, stopAlls)) : null;
+    const cancelled = PullResult(outcome: ItemOutcome.skipped, message: '시작 취소를 눌러서 최신 코드를 받지 않았어요.');
+    final pulling = project.config?.git.pullBeforeRun ?? false
+        ? git?.pull(project.folderPath, veto: () => cancel.isCompleted ? cancelled.message : _noPull(projectId, stopAlls))
+        : null;
+    // 받기가 느려도 시작 취소하면 바로 끝낸다. 뒤에서 마저 도는 받기는 veto 가 반영을 막는다.
+    final pull = pulling == null ? null : await Future.any<PullResult?>([pulling, cancel.future.then((_) => cancelled)]);
     final results = <String, ItemResult>{};
     final order = inStartOrder(_services(project));
     for (final s in order) {
@@ -195,15 +212,18 @@ class RunnerOrchestrator implements Orchestrator {
     for (final s in order) {
       final item = _ref(project, s);
       final failedDep = s.dependsOn.where((d) => results[d] != null && results[d]!.outcome != ItemOutcome.ok);
-      if ((_stopAlls[projectId] ?? 0) != stopAlls) {
+      if ((_stopAlls[projectId] ?? 0) != stopAlls || cancel.isCompleted) {
         if (stateOf(item) == ItemState.waiting) _set(item, ItemState.stopped);
-        results[s.id] = ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '전체 종료를 눌러서 시작하지 않았어요.');
+        final why = cancel.isCompleted ? '시작 취소' : '전체 종료';
+        results[s.id] = ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '$why를 눌러서 시작하지 않았어요.');
       } else if (failedDep.isNotEmpty) {
         final reason = '${failedDep.first} 항목이 실패해서 시작하지 않았어요.';
         if (stateOf(item) == ItemState.waiting) _set(item, ItemState.skipped, reason: reason);
         results[s.id] = ItemResult(item: item, outcome: ItemOutcome.skipped, reason: reason);
       } else {
-        results[s.id] = await _up(project, s);
+        // 시작 취소는 기다림만 끊는다. 시작한 항목의 준비 확인은 혼자 계속 돈다.
+        results[s.id] = await Future.any<ItemResult?>([_up(project, s), cancel.future.then((_) => null)]) ??
+            ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '시작 취소를 눌러서 준비를 끝까지 기다리지 않았어요.');
       }
     }
     final summary = RunSummary(
@@ -258,6 +278,96 @@ class RunnerOrchestrator implements Orchestrator {
     ];
     final items = [for (final s in [...removed.reversed, ...current]) await _down(projectId, s)];
     return RunSummary(projectId: projectId, startedAt: startedAt, finishedAt: DateTime.now(), items: items);
+  }
+
+  @override
+  Future<void> cancelRun(String projectId) async {
+    final cancel = _cancelRuns.remove(projectId);
+    if (cancel == null || cancel.isCompleted) return;
+    _runAlls.remove(projectId); // 다음 [전체 실행]은 새로 시작한다
+    cancel.complete();
+  }
+
+  @override
+  Future<ItemResult> waitLonger(ItemRef item) async {
+    final service = _launched[item];
+    if (stateOf(item) != ItemState.readyTimeout || service == null) {
+      return ItemResult(item: item, outcome: ItemOutcome.failed, reason: '준비 시간을 넘긴 항목만 더 기다릴 수 있어요.');
+    }
+    if (_ups[item] case final up?) return up;
+    late final Future<ItemResult> up;
+    up = _waitOnce(item, service).whenComplete(() {
+      if (identical(_ups[item], up)) _ups.remove(item);
+    });
+    _inFlight.add(up);
+    unawaited(up.whenComplete(() => _inFlight.remove(up)));
+    final r = await (_ups[item] = up);
+    if (r.outcome == ItemOutcome.ok) await _resumeSkipped(item.projectId);
+    return r;
+  }
+
+  /// 준비 시간을 넘긴 항목의 준비 확인을 같은 제한 시간으로 한 번 더 건다. 프로세스는 끄지 않는다.
+  Future<ItemResult> _waitOnce(ItemRef item, ServiceConfig service) async {
+    final cancel = Completer<void>();
+    _starting[item] = cancel; // 멈추면 기다림을 끊는다
+    try {
+      _set(item, ItemState.running);
+      if (_lateReady.remove(item)) {
+        _set(item, ItemState.ready);
+        return ItemResult(item: item, outcome: ItemOutcome.ok);
+      }
+      final exited = _exits[item];
+      final r = switch (service) {
+        ProcessService(:final ready) => _running.containsKey(item) && exited != null
+            ? await _readiness.wait(ready, lines: _lines[item], exited: exited, cancelled: cancel.future)
+            : const ReadyResult.failed('이미 종료돼서 더 기다릴 수 없어요.'),
+        ComposeService(:final ready) => await _readiness.wait(
+            ready,
+            lines: ready is LogReady ? launcher().logs(item.projectId, service) : null,
+            composeHealthy: () async {
+              final status = await launcher().status(item.projectId, service);
+              return status is ComposeStatus && status.healthy;
+            },
+            cancelled: cancel.future,
+          ),
+        RemoteService() => const ReadyResult.failed('원격 항목은 연결만 확인해요.'),
+      };
+      if (cancel.isCompleted) return _cancelled(item);
+      if (r.ok || _lateReady.contains(item)) {
+        _lateReady.remove(item);
+        _set(item, ItemState.ready);
+        return ItemResult(item: item, outcome: ItemOutcome.ok);
+      }
+      final evidence = await _evidence(item);
+      if (cancel.isCompleted) return _cancelled(item);
+      if (r.timedOut) return _fail(item, r.reason!, cause: ReadyTimeout(service.ready.timeout, evidence: evidence));
+      final code = _exitCodes[item];
+      if (code == 0) {
+        _set(item, ItemState.stopped, reason: r.reason);
+        return ItemResult(item: item, outcome: ItemOutcome.failed, reason: r.reason, exitCode: 0);
+      }
+      // 준비 시간 초과였다가 스스로 끝났으니 멈춤이다(§6 상태 전이)
+      return _fail(item, r.reason!, exitCode: code, cause: Crashed(exitCode: code, evidence: evidence));
+    } catch (e) {
+      if (cancel.isCompleted) return _cancelled(item);
+      return _fail(item, e is PopolingException ? e.message : '준비를 확인하지 못했어요: $e');
+    } finally {
+      if (identical(_starting[item], cancel)) _starting.remove(item);
+    }
+  }
+
+  /// [더 기다리기]로 준비된 뒤, 앞 항목이 모두 준비된 `건너뜀` 항목을 시작 순서대로 이어서 시작한다.
+  Future<void> _resumeSkipped(String projectId) async {
+    final Project project;
+    try {
+      project = await _project(projectId);
+    } on Exception {
+      return; // 설정이 깨졌거나 목록에서 빠졌으면 이어서 시작하지 않는다
+    }
+    bool up(String id) => const {ItemState.ready, ItemState.connected}.contains(stateOf(ItemRef(projectId: projectId, serviceId: id)));
+    for (final s in inStartOrder(_services(project))) {
+      if (stateOf(_ref(project, s)) == ItemState.skipped && s.dependsOn.every(up)) await _up(project, s);
+    }
   }
 
   @override
@@ -432,6 +542,9 @@ class RunnerOrchestrator implements Orchestrator {
     // 준비 확인이 첫 줄부터 보도록, 출력을 받기 시작하는 지금 바로 구독한다(사이에 await 를 두지 않는다).
     final lines = StreamController<String>.broadcast();
     process.output.listen((l) => lines.add(l.text), onDone: lines.close);
+    _lines[item] = lines.stream;
+    _exits[item] = exited;
+    _lateReady.remove(item);
     final Future<ReadyResult> ready;
     try {
       ready = readiness.wait(service.ready, lines: lines.stream, exited: exited, cancelled: cancel.future);
@@ -447,6 +560,7 @@ class RunnerOrchestrator implements Orchestrator {
     final r = await ready;
     if (cancel.isCompleted) return _cancelled(item);
     if (!r.ok) {
+      if (r.timedOut) _watchLateReady(item, service.ready, lines.stream, exited); // 근거를 읽는 사이 나온 줄도 잡게 먼저 건다
       final code = _exitCodes[item];
       final evidence = await _evidence(item);
       if (cancel.isCompleted) return _cancelled(item);
@@ -459,6 +573,19 @@ class RunnerOrchestrator implements Orchestrator {
     }
     _set(item, ItemState.ready);
     return ItemResult(item: item, outcome: ItemOutcome.ok);
+  }
+
+  /// 준비 시간을 넘긴 뒤에도 준비 로그를 지켜본다. 지난 출력은 다시 볼 수 없어서 [더 기다리기] 전에 나온 줄을 놓치지 않으려고.
+  void _watchLateReady(ItemRef item, ReadyCondition ready, Stream<String> lines, Future<int> exited) {
+    if (ready is! LogReady) return; // 포트·HTTP 는 다시 확인하면 된다
+    final regex = RegExp(ready.pattern);
+    late final StreamSubscription<String> sub;
+    sub = lines.listen((l) {
+      if (!regex.hasMatch(l)) return;
+      if (stateOf(item) != ItemState.ready) _lateReady.add(item); // 다시 시작·종료·멈춤 때 지운다
+      sub.cancel();
+    });
+    unawaited(exited.whenComplete(sub.cancel));
   }
 
   /// 띄운 명령과 그 자식이 모두 끝났다. 값은 띄운 명령의 종료 코드.
@@ -477,6 +604,9 @@ class RunnerOrchestrator implements Orchestrator {
     if (!identical(_running[item], process)) return;
     _exitCodes[item] = code;
     _running.remove(item);
+    _lines.remove(item);
+    _exits.remove(item);
+    _lateReady.remove(item);
     unawaited(store.removeProcess(item));
     final recovered = _recovered.remove(item);
     final state = stateOf(item);
@@ -539,6 +669,9 @@ class RunnerOrchestrator implements Orchestrator {
     _set(item, ItemState.stopping);
     final process = _running.remove(item);
     _recovered.remove(item);
+    _lines.remove(item);
+    _exits.remove(item);
+    _lateReady.remove(item);
     try {
       var forced = false;
       if (service is ComposeService) {

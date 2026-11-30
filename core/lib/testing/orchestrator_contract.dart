@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import '../contracts/orchestrator.dart';
+import '../contracts/run_control.dart';
 import '../events/run_events.dart';
 import '../models/errors.dart';
 import '../models/item_ref.dart';
@@ -179,6 +180,28 @@ void orchestratorContract(Future<OrchestratorFixture> Function() setUp) {
     final last = await o.lastRun(f.projectId);
     expect(last?.finishedAt, summary.finishedAt);
     expect(last?.succeeded, isTrue);
+  });
+
+  test('준비 시간을 넘긴 항목이 아니면 더 기다리지 않고 실패로 알린다', () async {
+    final f = await setUp();
+    final o = f.orchestrator;
+    if (o is! RunControl) return; // RunControl 은 골라서 구현한다
+    final item = f.ref(f.services.firstWhere((s) => s.dependsOn.isEmpty && s is! RemoteService).id);
+    final r = await (o as RunControl).waitLonger(item);
+    expect(r.outcome, ItemOutcome.failed);
+    expect(o.stateOf(item), ItemState.stopped);
+  });
+
+  test('진행 중인 전체 실행이 없으면 시작 취소는 아무것도 하지 않는다', () async {
+    final f = await setUp();
+    final o = f.orchestrator;
+    if (o is! RunControl) return; // RunControl 은 골라서 구현한다
+    final events = <RunEvent>[];
+    final sub = o.events.listen(events.add);
+    await (o as RunControl).cancelRun(f.projectId);
+    await Future<void>.delayed(Duration.zero);
+    await sub.cancel();
+    expect(events, isEmpty);
   });
 
   test('없는 프로젝트면 ProjectNotFoundException, 없는 항목이면 ArgumentError', () async {

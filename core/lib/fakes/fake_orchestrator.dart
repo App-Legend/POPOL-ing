@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../contracts/orchestrator.dart';
 import '../contracts/project_repository.dart';
+import '../contracts/run_control.dart';
 import '../events/run_events.dart';
 import '../models/failure.dart';
 import '../models/item_ref.dart';
@@ -19,7 +20,7 @@ import '../models/service_config.dart';
 ///     failing: {api}, causes: {api: ReadyTimeout(Duration(seconds: 60))});
 /// final summary = await runner.runAll('my-team-project');   // api 준비 시간 초과, web 건너뜀
 /// ```
-class FakeOrchestrator implements Orchestrator {
+class FakeOrchestrator implements Orchestrator, RunControl {
   FakeOrchestrator(this._projects, {Set<ItemRef> failing = const {}, Map<ItemRef, FailureCause> causes = const {}})
       : failing = {...failing},
         causes = {...causes};
@@ -79,6 +80,27 @@ class FakeOrchestrator implements Orchestrator {
     final service = await _service(item);
     if (service is RemoteService) return ItemResult(item: item, outcome: ItemOutcome.ok);
     return _down(item);
+  }
+
+  /// 가짜 [runAll] 은 기다리는 일 없이 바로 끝나므로 끊을 실행이 없다.
+  @override
+  Future<void> cancelRun(String projectId) async {}
+
+  /// [failing] 에 아직 있으면 같은 원인으로 다시 실패하고, 빠졌으면 준비 완료 후 건너뛴 항목을 이어서 시작한다.
+  @override
+  Future<ItemResult> waitLonger(ItemRef item) async {
+    if (stateOf(item) != ItemState.readyTimeout) {
+      return ItemResult(item: item, outcome: ItemOutcome.failed, reason: '준비 시간을 넘긴 항목만 더 기다릴 수 있어요.');
+    }
+    final services = _inOrder(await _services(item.projectId));
+    final r = await _up(item, services.firstWhere((s) => s.id == item.serviceId));
+    if (r.outcome != ItemOutcome.ok) return r;
+    bool up(String id) => {ItemState.ready, ItemState.connected}.contains(stateOf(ItemRef(projectId: item.projectId, serviceId: id)));
+    for (final s in services) {
+      final ref = ItemRef(projectId: item.projectId, serviceId: s.id);
+      if (stateOf(ref) == ItemState.skipped && s.dependsOn.every(up)) await _up(ref, s);
+    }
+    return r;
   }
 
   @override

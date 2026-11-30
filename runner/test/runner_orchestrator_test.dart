@@ -27,6 +27,18 @@ Future<int> count(String command) async {
   return (r.stdout as String).split('\n').where((l) => l.trim() == command).length;
 }
 
+/// [logs] 에 [text] 가 든 줄이 남을 때까지 기다린다(최대 10초).
+Future<void> logged(LogStore logs, ItemRef item, String text) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 10));
+  while (!(await logs.tail(item)).any((l) => l.contains(text))) {
+    if (DateTime.now().isAfter(deadline)) fail('로그에 "$text" 가 나오지 않았어요');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+}
+
+/// [go] 파일이 생길 때까지 기다렸다가 [then] 을 하는 셸 명령. 시간 대신 테스트가 순서를 정한다.
+List<String> afterFile(File go, String then) => ['sh', '-c', 'while [ ! -f ${go.path} ]; do sleep 0.05; done; $then'];
+
 /// whoUses 가 불릴 때의 항목 상태를 적어 둔다.
 class _RecordingPortProbe extends FakePortProbe {
   _RecordingPortProbe(this.state);
@@ -287,6 +299,131 @@ void main() {
     await repo.updateProject(project.copyWith(config: const ProjectConfig(services: [])));
     expect((await o.stop(x)).outcome, ItemOutcome.ok);
     expect(await count('sleep 42'), 0);
+  });
+
+  group('시작 취소·더 기다리기', () {
+    /// a → b. b 는 a 가 준비돼야 시작한다.
+    RunnerOrchestrator twoItems(ProcessService a, {String b = 'sleep 42', LogStore? logs}) {
+      final o = orchestrator(logs: logs, Project(
+        id: 'demo',
+        name: 'demo',
+        folderPath: tempProject(),
+        registeredAt: DateTime(2026, 11, 28),
+        config: ProjectConfig(services: [
+          a,
+          ProcessService(id: 'b', command: b.split(' '), dependsOn: const ['a']),
+        ]),
+      ));
+      addTearDown(() => o.stopAll('demo'));
+      return o;
+    }
+
+    const a = ItemRef(projectId: 'demo', serviceId: 'a');
+    const b = ItemRef(projectId: 'demo', serviceId: 'b');
+    const short = Duration(milliseconds: 300);
+    const long = Duration(seconds: 2);
+
+    test('전체 실행 중 시작 취소하면 남은 항목은 시작하지 않고 시작한 항목은 그대로 둔다 (AT-27)', () async {
+      final o = twoItems(const ProcessService(id: 'a', command: ['sleep', '41'], ready: LogReady(pattern: 'never', timeout: _s5)));
+      final running = o.runAll('demo');
+      await Future<void>.delayed(_ms300);
+      await o.cancelRun('demo');
+      final summary = await running.timeout(const Duration(seconds: 1));
+
+      expect(summary.items.firstWhere((r) => r.item == b).outcome, ItemOutcome.skipped);
+      expect(summary.items.firstWhere((r) => r.item == b).reason, contains('시작 취소'));
+      expect(o.stateOf(b), ItemState.stopped, reason: '대기 중으로 남지 않는다');
+      expect(o.stateOf(a), ItemState.running, reason: '준비를 혼자 계속 기다린다');
+      expect(await count('sleep 41'), 1);
+      expect(await count('sleep 42'), 0);
+    });
+
+    test('시작 취소 직후 다시 전체 실행하면 새로 실행한다', () async {
+      final o = twoItems(const ProcessService(id: 'a', command: ['sleep', '43'], ready: LogReady(pattern: 'never', timeout: _s5)));
+      final first = o.runAll('demo');
+      await Future<void>.delayed(_ms300);
+      await o.cancelRun('demo');
+      final second = o.runAll('demo');
+      expect(second, isNot(same(first)));
+      await first;
+      await o.stopAll('demo');
+      await second;
+    });
+
+    test('준비 시간 초과 뒤 더 기다리면 그사이 준비되고 건너뛴 항목을 이어서 시작한다 (AT-05)', () async {
+      // 시간 대신 신호 파일로 순서를 정한다. 느린 CI 에서는 띄우는 데만 수백 ms 가 걸려 sleep 으로는 창을 놓친다.
+      final go = File('${tempProject()}/go');
+      final o = twoItems(ProcessService(id: 'a', command: afterFile(go, 'echo up; exec sleep 30'), ready: const LogReady(pattern: 'up', timeout: long)));
+      await o.runAll('demo');
+      expect(o.stateOf(a), ItemState.readyTimeout);
+      expect(o.stateOf(b), ItemState.skipped);
+
+      go.createSync();
+      final r = await o.waitLonger(a);
+      expect(r.outcome, ItemOutcome.ok, reason: r.reason);
+      expect(o.stateOf(a), ItemState.ready);
+      expect(o.stateOf(b), ItemState.ready);
+    });
+
+    test('준비 시간을 넘긴 뒤 누르기 전에 준비 로그가 나왔으면 바로 준비 완료', () async {
+      final go = File('${tempProject()}/go');
+      final logs = tempLogs();
+      final o = twoItems(logs: logs, ProcessService(id: 'a', command: afterFile(go, 'echo up; exec sleep 30'), ready: const LogReady(pattern: 'up', timeout: short)));
+      await o.runAll('demo');
+      go.createSync();
+      await logged(logs, a, 'up');
+      expect(o.stateOf(a), ItemState.readyTimeout, reason: '사용자가 누르기 전에는 그대로');
+      final r = await o.waitLonger(a).timeout(const Duration(milliseconds: 200));
+      expect(r.outcome, ItemOutcome.ok);
+      expect(o.stateOf(b), ItemState.ready);
+    });
+
+    test('근거 로그를 읽는 사이에 준비 로그가 나와도 놓치지 않는다', () async {
+      final dir = Directory.systemTemp.createTempSync('popoling_logs_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final go = File('${tempProject()}/go');
+      final o = twoItems(
+          logs: _SlowTailLogs(() async => dir, go: go, item: a),
+          ProcessService(id: 'a', command: afterFile(go, 'echo up; exec sleep 30'), ready: const LogReady(pattern: 'up', timeout: short)));
+      await o.runAll('demo'); // 시간을 넘긴 뒤 근거를 읽는 동안 'up' 이 나온다
+      expect(o.stateOf(a), ItemState.readyTimeout);
+      final r = await o.waitLonger(a).timeout(const Duration(milliseconds: 200));
+      expect(r.outcome, ItemOutcome.ok);
+    });
+
+    test('더 기다려도 준비되지 않으면 다시 준비 시간 초과이고 프로세스는 남는다', () async {
+      final o = twoItems(const ProcessService(id: 'a', command: ['sleep', '44'], ready: LogReady(pattern: 'never', timeout: short)));
+      await o.runAll('demo');
+      final r = await o.waitLonger(a);
+      expect(r.cause, isA<ReadyTimeout>());
+      expect(o.stateOf(a), ItemState.readyTimeout);
+      expect(o.stateOf(b), ItemState.skipped);
+      expect(await count('sleep 44'), 1);
+    });
+
+    test('더 기다리는 중에 멈추면 중지로 끝나고 실패로 덮어쓰지 않는다', () async {
+      final o = twoItems(const ProcessService(id: 'a', command: ['sleep', '45'], ready: LogReady(pattern: 'never', timeout: short)));
+      await o.runAll('demo');
+      final waiting = o.waitLonger(a);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(o.stateOf(a), ItemState.running);
+      expect((await o.stop(a)).outcome, ItemOutcome.ok);
+      await waiting;
+      await Future<void>.delayed(_ms300);
+      expect(o.stateOf(a), ItemState.stopped);
+      expect(await count('sleep 45'), 0);
+    });
+
+    test('더 기다리는 중에 비정상 종료하면 멈춤', () async {
+      final go = File('${tempProject()}/go');
+      final o = twoItems(ProcessService(id: 'a', command: afterFile(go, 'exit 3'), ready: const LogReady(pattern: 'never', timeout: long)));
+      await o.runAll('demo');
+      final waiting = o.waitLonger(a);
+      go.createSync(); // 더 기다리기를 누른 뒤에 끝나게
+      final r = await waiting;
+      expect(r.cause, isA<Crashed>().having((c) => c.exitCode, 'exitCode', 3));
+      expect(o.stateOf(a), ItemState.crashed);
+    });
   });
 
   group('프로세스 항목', () {
@@ -826,6 +963,29 @@ void main() {
       expect(o.liveProcesses, isEmpty);
     });
 
+    test('받는 사이 시작 취소를 누르면 아무것도 띄우지 않는다', () async {
+      late RunnerOrchestrator o;
+      o = orchestrator(project(), git: _FakeGit(ok, () => unawaited(o.cancelRun('demo'))));
+      final s = await o.runAll('demo');
+      expect(s.items.single.outcome, ItemOutcome.skipped);
+      expect(s.pull!.message, contains('시작 취소'));
+      expect(o.liveProcesses, isEmpty);
+    });
+
+    test('받기가 느려도 시작 취소하면 전체 실행은 바로 끝나고 받은 코드를 반영하지 않는다', () async {
+      final git = _SlowGit();
+      final o = orchestrator(project(), git: git);
+      final running = o.runAll('demo');
+      await Future<void>.delayed(_ms300);
+      await o.cancelRun('demo');
+      final s = await running.timeout(const Duration(seconds: 1));
+      expect(s.items.single.outcome, ItemOutcome.skipped);
+      expect(s.pull!.message, contains('시작 취소'));
+      git.gate.complete();
+      await Future<void>.delayed(_ms300);
+      expect(o.liveProcesses, isEmpty);
+    });
+
     test('실행 중인 항목이 있으면 코드를 바꾸지 않는다', () async {
       final o = orchestrator(project(), git: _FakeGit(ok));
       addTearDown(() => o.stopAll('demo'));
@@ -853,6 +1013,41 @@ class _FakeGit extends GitAdapter {
       final reason? => PullResult(outcome: ItemOutcome.skipped, message: reason),
       null => result,
     };
+  }
+}
+
+/// [gate] 를 열 때까지 받기가 끝나지 않는다(느린 fetch).
+class _SlowGit extends GitAdapter {
+  final gate = Completer<void>();
+
+  @override
+  Future<PullResult?> pull(String folder, {String? Function()? veto}) async {
+    await gate.future;
+    return switch (veto?.call()) {
+      final reason? => PullResult(outcome: ItemOutcome.skipped, message: reason),
+      null => const PullResult(outcome: ItemOutcome.ok, message: '받았어요.'),
+    };
+  }
+}
+
+/// 근거 로그를 늦게 읽는다.
+/// 근거 로그를 읽는 도중에 [go] 를 만들고, [item] 의 출력에 'up' 이 남을 때까지 읽기를 끝내지 않는다.
+class _SlowTailLogs extends LogStore {
+  _SlowTailLogs(super.root, {required this.go, required this.item});
+
+  final File go;
+  final ItemRef item;
+
+  @override
+  Future<List<String>> tail(ItemRef item, {int lines = 5000, int maxRead = 1024 * 1024}) async {
+    if (item == this.item && !go.existsSync()) {
+      go.createSync();
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (!(await super.tail(item)).any((l) => l.contains('up')) && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+    return super.tail(item, lines: lines, maxRead: maxRead);
   }
 }
 
