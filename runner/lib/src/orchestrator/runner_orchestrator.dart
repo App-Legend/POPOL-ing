@@ -23,7 +23,7 @@ typedef LiveProcess = ({ItemRef item, ProcessService service, RunningProcess pro
 /// - 다른 기능의 구현은 함수로 받아 처음 쓸 때 꺼낸다(`AppRegistry` 약속: 등록이 다 끝난 뒤 꺼낸다).
 /// - 항목마다 시작은 한 번에 하나만 돈다. 시작하는 중에 멈추면 그 시작은 상태를 바꾸지 않고 끝난다.
 /// - 마지막 전체 실행 결과와 띄운 프로세스는 [store] 에 남긴다. 앱을 다시 켰을 때 되살리는 건 복구(FR-11)가 한다.
-class RunnerOrchestrator implements Orchestrator {
+class RunnerOrchestrator implements Orchestrator, RunControl {
   RunnerOrchestrator({
     required this.projects,
     required this.launcher,

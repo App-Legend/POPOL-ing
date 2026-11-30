@@ -3,6 +3,7 @@ import '../models/errors.dart';
 import '../models/failure.dart';
 import '../models/item_ref.dart';
 import '../models/run.dart';
+import 'run_control.dart';
 
 /// 항목 시작·중지(FR-03), 전체 실행(FR-04), 전체 종료(FR-05). 정책은 기획서 §6.
 ///
@@ -21,7 +22,8 @@ import '../models/run.dart';
 /// 5. 상태가 바뀔 때마다 [ItemStateChanged] 를 보낸다. 전체 실행이 모두 성공하면 끝에 [RunSucceeded] 를 한 번 보낸다.
 /// 6. 등록되지 않은 프로젝트면 [ProjectNotFoundException], 프로젝트에 없는 항목이면 [ArgumentError].
 ///    항목의 실패는 예외가 아니라 결과([ItemResult]·실패 상태·[FailureCause])로 알린다.
-/// 7. [cancelRun] 은 이미 시작한 항목을 멈추지 않는다. [waitLonger] 는 프로세스를 끄지 않는다.
+///
+/// [시작 취소]·[더 기다리기]는 따로 둔 [RunControl] 이 맡는다.
 abstract interface class Orchestrator {
   /// 모든 프로젝트의 상태 변화와 전체 실행 성공. 여러 곳에서 동시에 구독할 수 있다.
   Stream<RunEvent> get events;
@@ -45,17 +47,6 @@ abstract interface class Orchestrator {
 
   /// 항목 하나를 멈춘다(전체 종료와 같은 종료 절차). 이미 멈췄으면 아무것도 하지 않고 성공이다.
   Future<ItemResult> stop(ItemRef item);
-
-  /// 진행 중인 전체 실행을 끊는다([시작 취소], AT-27). [runAll] 은 기다리지 않고 바로 끝난다.
-  /// 아직 시작하지 않은 항목은 시작하지 않고(결과 [ItemOutcome.skipped], `대기 중`이던 항목은 [ItemState.stopped]),
-  /// 이미 시작한 항목은 그대로 둔다. 준비를 기다리던 항목은 혼자 계속 기다린다.
-  /// 진행 중인 전체 실행이 없으면 아무것도 하지 않는다.
-  Future<void> cancelRun(String projectId);
-
-  /// `준비 시간 초과` 항목을 켜 둔 채 같은 제한 시간만큼 한 번 더 기다린다([더 기다리기], AT-05). 그동안 상태는 `실행 중`.
-  /// 준비되면 `준비 완료`가 되고, 이 항목 때문에 `건너뜀`이던 항목을 의존 순서대로 이어서 시작한다.
-  /// 또 넘기면 다시 `준비 시간 초과`. [ItemState.readyTimeout] 이 아니면 아무것도 하지 않고 실패 결과를 돌려준다.
-  Future<ItemResult> waitLonger(ItemRef item);
 
   /// 이 프로젝트의 마지막 전체 실행 결과. 한 번도 없으면 null. 카탈로그 카드의 마지막 실행일·결과에 쓴다.
   Future<RunSummary?> lastRun(String projectId);

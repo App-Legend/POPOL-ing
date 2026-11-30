@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../contracts/orchestrator.dart';
 import '../contracts/project_repository.dart';
+import '../contracts/run_control.dart';
 import '../events/run_events.dart';
 import '../models/failure.dart';
 import '../models/item_ref.dart';
@@ -19,7 +20,7 @@ import '../models/service_config.dart';
 ///     failing: {api}, causes: {api: ReadyTimeout(Duration(seconds: 60))});
 /// final summary = await runner.runAll('my-team-project');   // api 준비 시간 초과, web 건너뜀
 /// ```
-class FakeOrchestrator implements Orchestrator {
+class FakeOrchestrator implements Orchestrator, RunControl {
   FakeOrchestrator(this._projects, {Set<ItemRef> failing = const {}, Map<ItemRef, FailureCause> causes = const {}})
       : failing = {...failing},
         causes = {...causes};

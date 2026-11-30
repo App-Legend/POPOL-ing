@@ -178,12 +178,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (mounted && failed.isNotEmpty) toast(context, '${failed.first.item.serviceId}: ${failed.first.reason}');
       });
 
+  /// [시작 취소]·[더 기다리기]를 할 수 있는 실행기. 없으면 두 버튼을 숨긴다.
+  RunControl? get _control => switch (widget.runner) {
+        final RunControl c => c,
+        _ => null,
+      };
+
   /// 아직 시작하지 않은 항목만 시작하지 않는다. 이미 켠 항목은 그대로 둔다(AT-27).
-  Future<void> _cancelRun() => _run('cancel', () => widget.runner.cancelRun(_id));
+  Future<void> _cancelRun(RunControl control) => _run('cancel', () => control.cancelRun(_id));
 
   /// 준비 시간을 넘긴 항목을 켜 둔 채 한 번 더 기다린다(AT-05).
-  Future<void> _waitLonger(ServiceConfig s) => _run(s.id, () async {
-        final r = await widget.runner.waitLonger(_ref(s));
+  Future<void> _waitLonger(RunControl control, ServiceConfig s) => _run(s.id, () async {
+        final r = await control.waitLonger(_ref(s));
         setState(() => _reasons[r.item] = r.reason);
       });
 
@@ -333,8 +339,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ]),
             ]),
           ),
-          if (_busy.contains('all'))
-            _bigButton('시작 취소', Icons.close, _busy.contains('cancel') ? null : _cancelRun, quiet: true)
+          if (_busy.contains('all') && _control != null)
+            _bigButton('시작 취소', Icons.close, _busy.contains('cancel') ? null : () => _cancelRun(_control!), quiet: true)
           else if (!anyUp || allBusy)
             _bigButton('전체 실행', Icons.play_arrow, allBusy || _services.isEmpty ? null : _runAll),
           // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 [전체 종료]는 테두리형으로(목업 v2 3b).
@@ -426,7 +432,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       // 전체 실행에서 넘긴 것도 보이게 마지막 요약의 이유를 쓴다
       final why = reason ?? _summary?.items.where((r) => r.item == item).firstOrNull?.reason ?? '준비 시간을 넘겼어요.';
       return _notice(C.bad, '${s.id} · $why', [
-        Btn('더 기다리기', small: true, onPressed: busy ? null : () => _waitLonger(s)),
+        if (_control case final control?) Btn('더 기다리기', small: true, onPressed: busy ? null : () => _waitLonger(control, s)),
         Btn('끄기', small: true, onPressed: busy ? null : () => _stop(s)),
       ]);
     }
