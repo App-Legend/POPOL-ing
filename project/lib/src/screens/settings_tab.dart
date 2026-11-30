@@ -169,21 +169,23 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ]),
         )
-      else if (p.configIssues.isNotEmpty)
-        Notice(
-          bg: C.bad.$1,
-          border: C.bad.$1,
-          icon: Icons.error_outline,
-          iconColor: C.bad.$2,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
-            Text('설정 파일에 고칠 곳이 ${p.configIssues.length}개 있어요', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.bad.$2)),
-            for (final i in p.configIssues.where((i) => !isUnconfirmedCommands(i)))
-              Text(
-                i.line != null ? '${i.line}번째 줄: ${i.message}' : (i.path.isEmpty ? i.message : '${i.path}: ${i.message}'),
-                style: TextStyle(fontSize: 13, color: C.bad.$2),
-              ),
-          ]),
-        ),
+      else if (p.configIssues.isNotEmpty) () {
+          final realIssues = p.configIssues.where((i) => !isUnconfirmedCommands(i)).toList();
+          return Notice(
+            bg: C.bad.$1,
+            border: C.bad.$1,
+            icon: Icons.error_outline,
+            iconColor: C.bad.$2,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
+              Text('설정 파일에 고칠 곳이 ${realIssues.length}개 있어요', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.bad.$2)),
+              for (final i in realIssues)
+                Text(
+                  i.line != null ? '${i.line}번째 줄: ${i.message}' : (i.path.isEmpty ? i.message : '${i.path}: ${i.message}'),
+                  style: TextStyle(fontSize: 13, color: C.bad.$2),
+                ),
+            ]),
+          );
+        }(),
       Panel(
         title: '소개·메모',
         child: KeyValues([
