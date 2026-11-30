@@ -25,7 +25,10 @@ enum FieldPose {
 }
 
 class FieldRunner {
-  const FieldRunner({required this.name, required this.status, required this.pose, this.crowd = false});
+  const FieldRunner({required this.name, required this.status, required this.pose, this.crowd = false, this.projectId});
+
+  /// 누르면 열 프로젝트. "외 n개" 묶음은 여러 프로젝트라 null.
+  final String? projectId;
 
   final String name;
 
@@ -41,7 +44,20 @@ class FieldRunner {
 ///
 /// 그림만으로 구분하지 않게 이름표에 상태 글자를 함께 쓴다.
 class FieldPanel extends StatefulWidget {
-  const FieldPanel({super.key, required this.lineup, this.narrow = false});
+  const FieldPanel({super.key, required this.lineup, this.narrow = false, this.onOpen, this.width = defaultWidth, this.onWidthChanged});
+
+  static const defaultWidth = 300.0;
+  static const minWidth = 240.0;
+  static const maxWidth = 420.0;
+
+  /// 레인·벤치의 캐릭터를 누르면 그 프로젝트 ID 로 부른다. null 이면 누를 수 없다.
+  final void Function(String projectId)? onOpen;
+
+  /// 펼쳤을 때 폭. 왼쪽 경계를 끌어 [minWidth]~[maxWidth] 사이로 바꾼다.
+  final double width;
+
+  /// 끌기를 마치면 정한 폭으로 부른다(저장용).
+  final void Function(double width)? onWidthChanged;
 
   /// 레인(앞의 4개만 그린다)·벤치·전광판 숫자.
   final FieldLineup lineup;
@@ -58,6 +74,9 @@ class _FieldPanelState extends State<FieldPanel> {
   /// 사용자가 직접 고른 접힘. null 이면 [FieldPanel.narrow] 를 따른다.
   bool? _userHidden;
   bool get _hidden => _userHidden ?? widget.narrow;
+
+  /// 끄는 동안의 폭. 부모가 새 폭을 주면 그걸 따른다.
+  late double _width = widget.width.clamp(FieldPanel.minWidth, FieldPanel.maxWidth);
 
   /// 지금 장면 번호. 그림만 다시 그리게 [CustomPaint] 에 바로 넘긴다(화면 전체는 다시 만들지 않는다).
   final _frame = ValueNotifier<int>(0);
@@ -84,6 +103,7 @@ class _FieldPanelState extends State<FieldPanel> {
   @override
   void didUpdateWidget(FieldPanel old) {
     super.didUpdateWidget(old);
+    if (old.width != widget.width) _width = widget.width.clamp(FieldPanel.minWidth, FieldPanel.maxWidth);
     if (old.narrow != widget.narrow) {
       _userHidden = null;
       _syncTimer();
@@ -122,9 +142,10 @@ class _FieldPanelState extends State<FieldPanel> {
     final waiting = widget.lineup.waiting;
     final score = widget.lineup.score;
     return Container(
-      width: 300,
+      width: _width,
       color: const Color(0xFF1C1E24),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      child: Stack(children: [
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Container(
           height: 44,
           padding: const EdgeInsets.only(left: 16, right: 6),
@@ -151,13 +172,61 @@ class _FieldPanelState extends State<FieldPanel> {
               label: '운동장 $score: ${[for (final l in lanes) '${l.name} ${l.status}', if (waiting case (final n, final s)?) '$n $s', if (bench case (final n, final s)?) '$n $s'].join(', ')}',
               child: AspectRatio(
                 aspectRatio: 90 / 200,
-                child: CustomPaint(key: const ValueKey('field-paint'), painter: FieldPainter(lanes, bench, score, _frame, waiting: waiting)),
+                child: LayoutBuilder(
+                  builder: (context, box) => Stack(children: [
+                    Positioned.fill(child: CustomPaint(key: const ValueKey('field-paint'), painter: FieldPainter(lanes, bench, score, _frame, waiting: waiting))),
+                    ..._tapTargets(lanes, box.maxWidth / 90),
+                  ]),
+                ),
               ),
+            ),
+          ),
+        ),
+        ]),
+        // 왼쪽 경계를 끌어 폭을 바꾼다.
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: 6,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.resizeLeftRight,
+            child: GestureDetector(
+              key: const ValueKey('field-resize'),
+              behavior: HitTestBehavior.opaque,
+              onHorizontalDragUpdate: (d) => setState(() => _width = (_width - d.delta.dx).clamp(FieldPanel.minWidth, FieldPanel.maxWidth)),
+              onHorizontalDragEnd: (_) => widget.onWidthChanged?.call(_width),
             ),
           ),
         ),
       ]),
     );
+  }
+
+  /// 레인마다·벤치에 투명 버튼을 얹는다(그림 위 같은 자리). 키보드·화면 읽기 프로그램에서도 버튼으로 잡힌다.
+  List<Widget> _tapTargets(List<FieldRunner> lanes, double scale) {
+    final open = widget.onOpen;
+    if (open == null) return const [];
+    Widget target(Rect grid, String name, String id) => Positioned.fromRect(
+          rect: Rect.fromLTWH(grid.left * scale, grid.top * scale, grid.width * scale, grid.height * scale),
+          child: Tooltip(
+            message: '$name 열기',
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                key: ValueKey('field-open-$id'),
+                onTap: () => open(id),
+                hoverColor: const Color(0x14FFFFFF),
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+        );
+    return [
+      for (final (i, lane) in lanes.indexed)
+        if (lane.projectId case final id?) target(FieldPainter.laneRect(i), lane.name, id),
+      if ((widget.lineup.bench, widget.lineup.benchProjectId) case ((final name, _), final id?)) target(FieldPainter.benchRect, name, id),
+    ];
   }
 }
 
@@ -177,6 +246,12 @@ class FieldPainter extends CustomPainter {
   static const _trackTop = 52.0; // 트랙(파란 칸) 위·아래 y
   static const _trackBottom = 148.0;
   static const _laneGap = (_trackBottom - _trackTop) / fieldLaneCount;
+
+  /// 레인 [i] 의 자리(격자 단위). 번호 칸(왼쪽 12)은 빼고 누르는 자리로 쓴다.
+  static Rect laneRect(int i) => Rect.fromLTWH(13, _trackTop + i * _laneGap + 1, 77, _laneGap - 1);
+
+  /// 벤치(조는 캐릭터와 이름표) 자리.
+  static const benchRect = Rect.fromLTWH(10, 152, 75, 30);
 
   /// 그림마다 원래 그려진 맨 위 y 와 높이. 레인 한가운데로 옮길 때 쓴다.
   static final _spriteBox = {

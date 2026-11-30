@@ -133,6 +133,17 @@ void main() {
     expect(find.byTooltip('운동장 숨기기'), findsOneWidget);
   });
 
+  testWidgets('운동장 캐릭터를 누르면 그 프로젝트 화면이 열린다', (tester) async {
+    final runs = FakeRunInfoSource.samples(clock: () => now);
+    final opened = await open(tester, runs: runs);
+    final target = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('field-open-')).first;
+    final id = (tester.widget(target).key! as ValueKey<String>).value.substring('field-open-'.length);
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    expect(opened.route, '/dashboard');
+    expect(opened.arguments, id);
+  });
+
   group('#99 묶음·고정(FR-14)', () {
     testWidgets('AT-35: 핀으로 고정하고 회사 묶음으로 옮기면 고정과 회사에 보인다', (tester) async {
       final layout = HomeLayoutStore.memory();

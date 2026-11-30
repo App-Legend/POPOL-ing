@@ -3,7 +3,7 @@ import 'field_panel.dart';
 
 /// 운동장에 누구를 어디에 세울지. 화면과 떼어 두어 따로 시험한다.
 class FieldLineup {
-  const FieldLineup({required this.lanes, required this.running, required this.fallen, this.bench, this.waiting});
+  const FieldLineup({required this.lanes, required this.running, required this.fallen, this.bench, this.benchProjectId, this.waiting});
 
   /// 레인에 선 프로젝트: 넘어짐(실패)이 먼저, 그다음 실행 중. 많아야 [fieldLaneCount] 개이고,
   /// 넘치면 마지막 레인이 "외 n개" 묶음([FieldRunner.crowd])이다.
@@ -14,6 +14,9 @@ class FieldLineup {
 
   /// 벤치에서 조는 프로젝트(오래됨): 이름과 상태 글자.
   final (String, String)? bench;
+
+  /// 벤치에 앉힌 프로젝트의 ID. 누르면 그 프로젝트를 연다.
+  final String? benchProjectId;
 
   /// 전광판 숫자. "외 n개"로 묶인 프로젝트까지 센다.
   final int running;
@@ -57,6 +60,7 @@ FieldLineup fieldLineup(List<CatalogEntry> entries, DateTime now) {
   return FieldLineup(
     lanes: lanes,
     bench: bench,
+    benchProjectId: stale.firstOrNull?.project.id,
     waiting: idleCount == 0 ? null : ('출발 대기 $idleCount', idle.join(' · ')),
     running: active.where((l) => l.pose == FieldPose.run).length,
     fallen: active.where((l) => l.pose == FieldPose.fallen).length,
@@ -81,10 +85,10 @@ FieldRunner _runner(CatalogEntry e) {
   // 명령을 아직 확인하지 않았으면 실행기가 실행하지 않는다(#34). 이미 떠 있는 것은 그대로 달린다.
   if (p.configIssues.isNotEmpty && !e.isRunning) return FieldRunner(name: p.name, status: '명령 확인 필요', pose: FieldPose.empty);
   if (e.serviceCount == 0 && (p.config?.services.isEmpty ?? true)) {
-    return FieldRunner(name: p.name, status: '실행 방법 없음', pose: FieldPose.empty);
+    return FieldRunner(projectId: p.id, name: p.name, status: '실행 방법 없음', pose: FieldPose.empty);
   }
   // 시작 중·종료 중인 항목도 세므로 "준비 완료"라고 하지 않는다.
-  if (e.isRunning) return FieldRunner(name: p.name, status: '실행 중 · ${e.run.running}/${e.serviceCount}', pose: FieldPose.run);
-  if (e.run.lastSucceeded == false) return FieldRunner(name: p.name, status: '실패 · 원인 보기', pose: FieldPose.fallen);
-  return FieldRunner(name: p.name, status: '중지 · 출발선 대기', pose: FieldPose.wait);
+  if (e.isRunning) return FieldRunner(projectId: p.id, name: p.name, status: '실행 중 · ${e.run.running}/${e.serviceCount}', pose: FieldPose.run);
+  if (e.run.lastSucceeded == false) return FieldRunner(projectId: p.id, name: p.name, status: '실패 · 원인 보기', pose: FieldPose.fallen);
+  return FieldRunner(projectId: p.id, name: p.name, status: '중지 · 출발선 대기', pose: FieldPose.wait);
 }

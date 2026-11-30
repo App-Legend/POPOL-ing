@@ -171,6 +171,54 @@ void main() {
     expect(find.byTooltip('운동장 보기'), findsOneWidget, reason: '다시 좁아지면 다시 접힌다');
   });
 
+  Future<void> pumpTappable(WidgetTester tester, FieldLineup lineup, {void Function(String)? onOpen, void Function(double)? onWidth, double width = 300}) async {
+    tester.view.physicalSize = const Size(1280, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(disableAnimations: true), child: child!),
+      home: Scaffold(body: Row(children: [const Spacer(), FieldPanel(lineup: lineup, onOpen: onOpen, width: width, onWidthChanged: onWidth)])),
+    ));
+  }
+
+  testWidgets('레인의 캐릭터를 누르면 그 프로젝트를 연다', (tester) async {
+    String? opened;
+    await pumpTappable(tester, fieldLineup([entry('up', running(1)), entry('bad', failed())], now), onOpen: (id) => opened = id);
+    await tester.tap(find.byTooltip('bad 열기'));
+    expect(opened, 'bad');
+    await tester.tap(find.byTooltip('up 열기'));
+    expect(opened, 'up');
+  });
+
+  testWidgets('벤치의 오래된 프로젝트도 누르면 열고, 외 N개 묶음은 누를 수 없다', (tester) async {
+    String? opened;
+    await pumpTappable(
+      tester,
+      fieldLineup([for (var i = 0; i < 7; i++) entry('run$i', running(1)), entry('old', stopped(daysAgo: 200))], now),
+      onOpen: (id) => opened = id,
+    );
+    await tester.tap(find.byTooltip('old 열기'));
+    expect(opened, 'old');
+    expect(find.byTooltip('외 2개 열기'), findsNothing);
+  });
+
+  testWidgets('왼쪽 경계를 끌면 운동장 폭이 바뀌고, 240~420 을 넘지 않는다', (tester) async {
+    double? saved;
+    await pumpTappable(tester, fieldLineup([entry('up', running(1))], now), onWidth: (w) => saved = w);
+    final handle = find.byKey(const ValueKey('field-resize'));
+    await tester.drag(handle, const Offset(-60, 0));
+    await tester.pump();
+    expect(tester.getSize(find.byType(FieldPanel)).width, 360);
+    expect(saved, 360);
+    await tester.drag(handle, const Offset(-200, 0));
+    await tester.pump();
+    expect(saved, 420);
+    await tester.drag(handle, const Offset(400, 0));
+    await tester.pump();
+    expect(saved, 240);
+  });
+
   testWidgets('field fits a 1280x720 window without overflow', (tester) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;

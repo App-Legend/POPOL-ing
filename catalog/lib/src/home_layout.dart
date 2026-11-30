@@ -35,11 +35,28 @@ class HomeLayoutStore {
 
   final Future<File> Function()? _file;
   Map<String, HomePlacement>? _cache;
+  double? _fieldWidth;
+
+  /// 운동장 폭을 두는 키. 값이 숫자라 묶음·고정(값이 객체)을 읽을 때 저절로 빠진다.
+  static const _fieldWidthKey = r'$fieldWidth';
 
   /// 앞선 쓰기가 끝난 뒤 다음 쓰기를 한다(서로 덮지 않게).
   Future<void> _writing = Future.value();
 
   Future<Map<String, HomePlacement>> load() async => Map.unmodifiable(_cache ??= await _read());
+
+  /// 사용자가 끌어서 정한 운동장 폭. 정한 적이 없으면 null.
+  Future<double?> fieldWidth() async {
+    await load();
+    return _fieldWidth;
+  }
+
+  Future<void> setFieldWidth(double width) async {
+    final placements = await load();
+    _fieldWidth = width;
+    _writing = _writing.then((_) => _save(placements));
+    await _writing;
+  }
 
   Future<void> setGroup(String projectId, HomeGroup? group) =>
       _change(projectId, (p) => HomePlacement(group: group, pinned: p.pinned));
@@ -68,6 +85,7 @@ class HomeLayoutStore {
       if (!await file.exists()) return {};
       final json = jsonDecode(await file.readAsString());
       if (json is! Map) return {};
+      if (json[_fieldWidthKey] case final num w) _fieldWidth = w.toDouble();
       return {
         for (final MapEntry(:key, :value) in json.entries)
           if (key is String && value is Map)
@@ -92,6 +110,7 @@ class HomeLayoutStore {
         jsonEncode({
           for (final MapEntry(:key, :value) in placements.entries)
             key: {if (value.group != null) 'group': value.group!.name, if (value.pinned) 'pinned': true},
+          _fieldWidthKey: ?_fieldWidth,
         }),
         flush: true,
       );
