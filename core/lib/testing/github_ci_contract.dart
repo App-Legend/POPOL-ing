@@ -67,4 +67,10 @@ void gitHubCiContract(Future<GitHubCiFixture> Function() setUp) {
     await f.ci.finishLogin(await f.ci.startLogin());
     expect((await f.ci.merge(f.folder, f.passedPull)).outcome, MergeOutcome.merged);
   });
+
+  test('CI 가 통과한 PR 은 failedJobLogs 가 비어 있다', () async {
+    final f = await setUp();
+    await f.ci.finishLogin(await f.ci.startLogin());
+    expect(await f.ci.failedJobLogs(f.folder, f.passedPull), isEmpty);
+  });
 }

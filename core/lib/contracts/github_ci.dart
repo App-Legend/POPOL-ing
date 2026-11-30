@@ -33,6 +33,10 @@ abstract interface class GitHubCi {
   /// [folder] 저장소의 열린 PR(최근순 최대 10개)과 CI 결과.
   Future<CiReport> pullRequests(String folder);
 
+  /// [pull] 의 실패한 단계(최대 5개)마다 오류 표시와 로그 끝부분(AI-05, #97). 통과·도는 중 단계는 읽지 않는다.
+  /// 예외 대신 읽지 못한 칸을 비워(`lines: null`) 돌려준다. 토큰은 넣지 않는다.
+  Future<List<CiJobLog>> failedJobLogs(String folder, PullCi pull);
+
   /// [pull] 을 GitHub 에서 합친다(FR-20, AT-32). 확인 창은 부르는 쪽이 띄운다.
   /// CI 가 통과하지 않았거나 [PullCi.headSha] 를 모르는 PR 은 GitHub 에 묻지 않고 [MergeOutcome.blocked]. [PullCi.headSha] 를 함께 보내
   /// 그 사이 새 커밋이 올라왔으면 [MergeOutcome.changed]. 내 컴퓨터 저장소는 바꾸지 않는다. 예외 대신 결과로 돌려준다.
