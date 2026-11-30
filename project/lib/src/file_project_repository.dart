@@ -8,13 +8,37 @@ import 'package:yaml_edit/yaml_edit.dart';
 
 import 'schema_config_validator.dart';
 
-/// 앱 밖에서 바뀐 popoling.yaml 을 알아채고 다시 불러온다(FR-13). 설정 탭이 쓴다.
+/// popoling.yaml 동기화(FR-13)와 실행할 명령 확인(§8). 설정 탭이 쓴다.
 abstract interface class ConfigFileSync {
   /// 앱 밖에서 popoling.yaml 이 바뀌어 지금 불러온 설정과 달라지면, 새로 읽은 프로젝트를 알린다.
   Stream<Project> watchOutsideChanges(String id);
 
   /// popoling.yaml 을 다시 읽어 목록에 반영한다. 실행 중인 항목은 다음 시작 때부터 새 설정을 쓴다.
   Future<Project> reloadConfig(String id);
+
+  /// 사용자가 [seen] 의 명령을 보고 확인했다고 기록한다. 명령이 바뀌기 전까지 다시 묻지 않는다.
+  /// 그사이 명령이 바뀌었으면 기록하지 않고 [PopolingException].
+  Future<Project> confirmCommands(Project seen);
+}
+
+/// 명령을 확인받지 않았을 때 [Project.configIssues] 에 담는 문제. 실행기는 설정 문제가 있으면 실행하지 않는다.
+const unconfirmedCommands = ConfigIssue(path: '', message: '실행할 명령을 아직 확인하지 않았어요. [설정] 탭에서 명령을 확인해 주세요.');
+
+bool isUnconfirmedCommands(ConfigIssue i) => i.path.isEmpty && i.message == unconfirmedCommands.message;
+
+/// 확인받아야 하는 내용(명령·작업 폴더·환경변수·.env 파일·Compose 파일). 실행할 항목이 없으면 빈 글자.
+String commandsKey(ProjectConfig? config) {
+  final services = config?.services ?? const <ServiceConfig>[];
+  if (services.isEmpty) return '';
+  return jsonEncode([
+    for (final s in services)
+      switch (s) {
+        ProcessService(:final id, :final command, :final cwd, :final env, :final envFile) =>
+          {'id': id, 'command': command, 'cwd': cwd, 'env': env, 'envFile': envFile},
+        ComposeService(:final id, :final file, :final services) => {'id': id, 'file': file, 'services': services},
+        RemoteService(:final id) => {'id': id},
+      },
+  ]);
 }
 
 /// [ProjectRepository] 의 진짜 구현.
@@ -34,6 +58,9 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
 
   /// 앱이 popoling.yaml 을 저장하는 중인 프로젝트 ID. 이때 생긴 파일 변경은 앱 밖의 변경이 아니다.
   final Set<String> _savingConfig = {};
+
+  /// 프로젝트 ID → 사용자가 확인한 [commandsKey]. 목록 파일에 함께 저장한다.
+  final Map<String, String> _confirmed = {};
 
   @override
   Future<List<Project>> listProjects() async => List.unmodifiable(await _projects());
@@ -76,6 +103,8 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
       folderPath: folderPath,
       registeredAt: _clock(),
     ));
+    // 프로젝트 추가 화면이 등록 전에 명령을 확인받는다.
+    _confirmed[project.id] = commandsKey(project.config);
     await _save([...projects, project]);
     projects.add(project);
     _notify(projects);
@@ -87,11 +116,24 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
     final projects = await _projects();
     final i = _indexOf(projects, project.id);
     final before = projects[i];
-    if (project.config != null && before.configIssues.isNotEmpty) {
+    final config = project.config;
+    if (config != null && before.config == null && before.configIssues.isNotEmpty) {
       // 읽지 못한 설정 위에 새 설정을 쓰면 services 등 원래 내용이 지워진다. 파일을 먼저 고치게 한다.
       throw PopolingException('popoling.yaml 에 문제가 있어 저장하지 않았어요. 파일을 먼저 고쳐 주세요.');
     }
-    final updated = before.copyWith(name: project.name, config: project.config);
+    var updated = before.copyWith(name: project.name);
+    if (config != null) {
+      final issues = const SchemaConfigValidator().validate(config);
+      if (issues.isNotEmpty) throw ConfigFormatException(issues);
+      updated = Project(
+          id: before.id, name: updated.name, folderPath: before.folderPath, registeredAt: before.registeredAt, category: before.category, config: config);
+    }
+    // 확인받은 명령이었으면 앱에서 고친 명령은 사용자가 직접 적은 것이라 확인된 것으로 둔다.
+    // 확인받지 않은 채였으면 메모만 저장해도 확인한 것이 되지 않게 그대로 둔다.
+    final wasConfirmed = !before.configIssues.any(isUnconfirmedCommands);
+    final confirmedBefore = _confirmed[before.id];
+    if (wasConfirmed) _confirmed[before.id] = commandsKey(updated.config);
+    updated = _checked(updated);
 
     // 설정 파일을 먼저 저장하고, 성공하면 목록 파일을 바꾼다. 설정 저장이 실패하면 목록은 바꾸지 않는다.
     _savingConfig.add(project.id);
@@ -100,11 +142,47 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
       final next = [...projects]..[i] = updated;
       await _save(next);
       projects[i] = updated;
+    } catch (_) {
+      _restoreConfirmed(before.id, confirmedBefore);
+      rethrow;
     } finally {
       _savingConfig.remove(project.id);
     }
     _notify(projects);
     return updated;
+  }
+
+  @override
+  Future<Project> confirmCommands(Project seen) async {
+    final projects = await _projects();
+    final i = _indexOf(projects, seen.id);
+    final current = projects[i];
+    final key = commandsKey(current.config);
+    if (key != commandsKey(seen.config)) {
+      throw PopolingException('그사이 popoling.yaml 의 명령이 바뀌었어요. 다시 불러온 뒤 확인해 주세요.');
+    }
+    final confirmedBefore = _confirmed[seen.id];
+    _confirmed[seen.id] = key;
+    final updated = current.copyWith(configIssues: [...current.configIssues.where((i) => !isUnconfirmedCommands(i))]);
+    try {
+      await _save([...projects]..[i] = updated);
+    } catch (_) {
+      _restoreConfirmed(seen.id, confirmedBefore);
+      rethrow;
+    }
+    projects[i] = updated;
+    _notify(projects);
+    return updated;
+  }
+
+  void _restoreConfirmed(String id, String? value) => value == null ? _confirmed.remove(id) : _confirmed[id] = value;
+
+  /// 확인받은 명령과 다르면 [unconfirmedCommands] 를 붙인다.
+  Project _checked(Project p) {
+    final issues = [...p.configIssues.where((i) => !isUnconfirmedCommands(i))];
+    final key = commandsKey(p.config);
+    if (key.isNotEmpty && key != _confirmed[p.id]) issues.add(unconfirmedCommands);
+    return p.copyWith(configIssues: issues);
   }
 
   @override
@@ -163,8 +241,8 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
   }
 
   /// 이름·폴더는 그대로 두고 popoling.yaml 만 새로 읽는다.
-  static Future<Project> _reread(Project p) => withFolderConfig(
-      Project(id: p.id, name: p.name, folderPath: p.folderPath, registeredAt: p.registeredAt, category: p.category));
+  Future<Project> _reread(Project p) async => _checked(await withFolderConfig(
+      Project(id: p.id, name: p.name, folderPath: p.folderPath, registeredAt: p.registeredAt, category: p.category)));
 
   static bool _touchesConfig(FileSystemEvent e) =>
       _isConfigPath(e.path) || (e is FileSystemMoveEvent && e.destination != null && _isConfigPath(e.destination!));
@@ -239,6 +317,7 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
     final i = _indexOf(projects, id);
     await _save([...projects]..removeAt(i)); // 목록 파일에서만 뺀다. 폴더는 건드리지 않는다.
     projects.removeAt(i);
+    _confirmed.remove(id);
     _notify(projects);
   }
 
@@ -258,15 +337,19 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
     } on TypeError {
       throw PopolingException('등록한 프로젝트 목록 파일을 읽지 못했어요: ${file.path}');
     }
-    return [
-      for (final item in raw.cast<Map<String, Object?>>())
-        await withFolderConfig(Project(
-          id: item['id']! as String,
-          name: item['name']! as String,
-          folderPath: item['folderPath']! as String,
-          registeredAt: DateTime.parse(item['registeredAt']! as String),
-        )),
-    ];
+    final projects = <Project>[];
+    for (final item in raw.cast<Map<String, Object?>>()) {
+      final id = item['id']! as String;
+      // 이 칸이 없는 목록(명령 확인 전 버전)은 처음 실행 전에 한 번 확인받는다.
+      if (item['confirmedCommands'] case final String key) _confirmed[id] = key;
+      projects.add(_checked(await withFolderConfig(Project(
+        id: id,
+        name: item['name']! as String,
+        folderPath: item['folderPath']! as String,
+        registeredAt: DateTime.parse(item['registeredAt']! as String),
+      ))));
+    }
+    return projects;
   }
 
   /// 임시 파일에 다 쓴 뒤 바꿔 끼워, 쓰다가 멈춰도 기존 목록이 깨지지 않게 한다.
@@ -276,7 +359,13 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
     final temp = File('${file.path}.tmp');
     await temp.writeAsString(jsonEncode([
       for (final p in projects)
-        {'id': p.id, 'name': p.name, 'folderPath': p.folderPath, 'registeredAt': p.registeredAt.toIso8601String()},
+        {
+          'id': p.id,
+          'name': p.name,
+          'folderPath': p.folderPath,
+          'registeredAt': p.registeredAt.toIso8601String(),
+          if (_confirmed[p.id] case final String key) 'confirmedCommands': key
+        },
     ]), flush: true);
     await temp.rename(file.path);
   }

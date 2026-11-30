@@ -110,4 +110,7 @@ class _FakeSync implements ConfigFileSync {
 
   @override
   Future<Project> reloadConfig(String id) => repo.updateProject(next!);
+
+  @override
+  Future<Project> confirmCommands(Project seen) async => seen;
 }
