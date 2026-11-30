@@ -76,10 +76,6 @@ class _CatalogScreenState extends State<CatalogScreen> {
       (projects) => setState(() {
         _projects = projects;
         _error = null;
-        // 고른 태그가 목록에서 사라졌으면 빈 화면에 갇히지 않게 전체로 돌아간다.
-        if (_filter.isTag && !stackTags(projects).map(CatalogFilter.tag).contains(_filter)) {
-          _filter = CatalogFilter.all;
-        }
       }),
       onError: (Object e) => setState(() => _error = e),
     );
@@ -158,14 +154,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): _searchFocus.requestFocus,
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _searchFocus.requestFocus,
       },
-      child: Focus(autofocus: true, child: _page(projects, now)),
+      // 화면(왼쪽 메뉴 포함) 폭이 이보다 좁으면 운동장을 접는다. 펼친 채면 목록 칸이 카드 한 장보다 좁아진다.
+      child: Focus(autofocus: true, child: LayoutBuilder(builder: (context, box) => _page(projects, now, narrow: box.maxWidth < _fieldNarrowBelow))),
     );
   }
 
-  Widget _page(List<Project>? projects, DateTime now) {
+  static const _fieldNarrowBelow = 1100.0;
+
+  Widget _page(List<Project>? projects, DateTime now, {required bool narrow}) {
     return AppPage(
       crumbs: const [('내 프로젝트', null)],
-      side: projects == null || projects.isEmpty ? null : _field(projects, now),
+      side: projects == null || projects.isEmpty ? null : _field(projects, now, narrow),
       children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
@@ -189,13 +188,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
   }
 
   /// 오른쪽 운동장: 레인 4개(실행 중·실패·중지·실행 방법 없음 순)와 벤치(오래된 프로젝트).
-  Widget _field(List<Project> projects, DateTime now) =>
-      FieldPanel(lineup: fieldLineup([for (final p in projects) CatalogEntry(p, _runs[p.id] ?? RunInfo.none)], now));
+  Widget _field(List<Project> projects, DateTime now, bool narrow) =>
+      FieldPanel(lineup: fieldLineup([for (final p in projects) CatalogEntry(p, _runs[p.id] ?? RunInfo.none)], now), narrow: narrow);
 
   List<Widget> _catalog(List<Project> projects, DateTime now) {
     final entries = [for (final p in projects) CatalogEntry(p, _runs[p.id] ?? RunInfo.none)];
     final visible = visibleEntries(entries, query: _query, filter: _filter, sort: _sort, now: now);
-    final filters = [CatalogFilter.all, CatalogFilter.running, CatalogFilter.stale, ...stackTags(projects).map(CatalogFilter.tag)];
+    // 기술 스택 칩은 두지 않는다. 기술 이름은 검색 칸으로 찾는다(홈을 팀·개인·회사 섹션으로 보는 게 먼저라서).
+    final filters = [CatalogFilter.all, CatalogFilter.running, CatalogFilter.stale];
     final search = Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             SizedBox(
               width: 230,
@@ -258,11 +258,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
     ];
   }
 
-  /// 정리한 게 없으면 한 목록. 있으면 고정 → 팀 → 개인 → 회사 → 묶음 없음 순으로 나눈다(FR-14).
+  /// 고정 → 팀 → 개인 → 회사 → 묶음 없음 순으로 나눈다(FR-14). 빈 섹션은 숨긴다.
   /// 고정한 카드는 자기 묶음에도 보인다(AT-35). 묶음이 없으면 고정에만.
   List<Widget> _sections(List<CatalogEntry> visible, DateTime now) {
     HomePlacement placed(CatalogEntry e) => _placements[e.project.id] ?? HomePlacement.none;
-    if (visible.every((e) => placed(e).isEmpty)) return [AutoGrid(minItemWidth: 240, gap: 12, children: [for (final e in visible) _card(e, now)])];
+    // 묶음·고정 저장소가 없으면(정리할 수 없으면) 한 목록. 있으면 정하지 않은 프로젝트도 '묶음 없음' 섹션으로 나눠 보인다.
+    if (widget.layout == null) return [AutoGrid(minItemWidth: 240, gap: 12, children: [for (final e in visible) _card(e, now)])];
     // 카드가 적은 묶음도 다른 묶음과 카드 폭이 같게, 한 줄에 들어갈 칸 수만큼 빈 칸을 채운다
     // (AutoGrid 는 칸 수를 카드 수로 줄여서, 고정 카드 하나가 한 줄을 다 차지했다).
     Widget grid(List<CatalogEntry> entries) => LayoutBuilder(builder: (context, box) {

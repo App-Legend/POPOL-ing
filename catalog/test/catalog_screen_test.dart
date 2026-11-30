@@ -88,11 +88,24 @@ void main() {
     }
   });
 
+  // 앱 창 최소 크기(960, 테두리를 빼면 944). 운동장이 펼쳐져 있으면 목록 칸이 너무 좁다.
+  testWidgets('창이 좁으면 운동장이 접히고 화면이 넘치지 않는다', (tester) async {
+    await open(tester, width: 944);
+    expect(tester.takeException(), isNull);
+    expect(find.byTooltip('운동장 보기'), findsOneWidget);
+  });
+
+  testWidgets('기본 창(1280)에서는 운동장이 펼쳐져 있다', (tester) async {
+    await open(tester, width: 1280);
+    expect(find.byTooltip('운동장 숨기기'), findsOneWidget);
+  });
+
   group('#99 묶음·고정(FR-14)', () {
     testWidgets('AT-35: 핀으로 고정하고 회사 묶음으로 옮기면 고정과 회사에 보인다', (tester) async {
       final layout = HomeLayoutStore.memory();
       await open(tester, layout: layout);
-      expect(find.text('고정'), findsNothing); // 정리한 게 없으면 묶음 제목 없이 한 목록
+      expect(find.text('고정'), findsNothing); // 고정한 게 없으면 고정 섹션은 숨긴다
+      expect(find.text('묶음 없음'), findsOneWidget, reason: '묶음을 정하지 않은 프로젝트도 섹션으로 나눠 보인다');
 
       await tester.tap(inCard('shop-clone', find.byTooltip('고정하기')));
       await tester.pumpAndSettle();
@@ -183,9 +196,12 @@ void main() {
     expect(inCard('algo-study', find.text('실행 방법 없음')), findsOneWidget);
   });
 
-  testWidgets('AT-13: 태그 필터', (tester) async {
+  testWidgets('기술 스택 칩은 없고, 기술 이름은 검색으로 찾는다', (tester) async {
     await open(tester);
-    await tapChip(tester, 'React');
+    expect(find.widgetWithText(ChoiceChip, 'React'), findsNothing);
+    expect(find.widgetWithText(ChoiceChip, 'Python'), findsNothing);
+    await tester.enterText(find.byKey(const Key('catalog-search')), 'React');
+    await tester.pumpAndSettle();
     expect(shownCards(tester), ['my-team-project']);
   });
 
@@ -270,18 +286,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(opened.route, '/dashboard');
     expect(opened.arguments, 'popoling');
-  });
-
-  testWidgets('고른 태그가 사라지면 전체로 돌아간다', (tester) async {
-    final repo = FakeProjectRepository.withSamples();
-    await open(tester, projects: repo);
-    await tapChip(tester, 'Python');
-    expect(shownCards(tester), ['algo-study']);
-    await repo.removeProject('algo-study');
-    await tester.pumpAndSettle();
-    expect(shownCards(tester), hasLength(4));
-    expect(find.widgetWithText(ChoiceChip, 'Python'), findsNothing);
-    expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '전체')).selected, isTrue);
   });
 
   testWidgets('실행 정보가 바뀌면 카드가 바로 바뀐다', (tester) async {

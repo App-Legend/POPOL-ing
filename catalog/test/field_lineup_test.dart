@@ -59,7 +59,8 @@ void main() {
     ], now);
     expect(lineup.bench!.$1, 'oldest');
     expect(lineup.bench!.$2, endsWith('외 2개'));
-    expect([for (final l in lineup.lanes) l.name], ['fresh']);
+    expect(lineup.lanes, isEmpty, reason: '중지된 fresh 는 레인이 아니라 출발 대기에 선다');
+    expect(lineup.waiting!.$1, '출발 대기 1');
   });
 
   test('a project whose config is broken says so on its lane', () {
@@ -67,7 +68,35 @@ void main() {
       Project(id: 'broken', name: 'broken', folderPath: '/p', registeredAt: DateTime(2026), configIssues: const [ConfigIssue(path: '', message: 'x')]),
       RunInfo.none,
     );
-    expect(fieldLineup([broken], now).lanes.single.status, '설정 오류');
+    final lineup = fieldLineup([broken], now);
+    expect(lineup.lanes, isEmpty);
+    expect(lineup.waiting!.$2, '설정 오류 1');
+  });
+
+  test('레인에는 실패·실행 중만 서고, 실패가 맨 앞이다. 나머지는 출발 대기로 묶는다', () {
+    final noCommand = CatalogEntry(Project(id: 'bare', name: 'bare', folderPath: '/p', registeredAt: DateTime(2026)), RunInfo.none);
+    final lineup = fieldLineup([entry('up', running(1)), entry('idle', stopped()), noCommand, entry('bad', failed())], now);
+    expect([for (final l in lineup.lanes) l.name], ['bad', 'up']);
+    expect(lineup.waiting, ('출발 대기 2', '중지 1 · 방법 없음 1'));
+  });
+
+  test('레인 6개를 넘으면 6번째 레인을 "외 N개"로 묶는다', () {
+    final lineup = fieldLineup([
+      for (var i = 0; i < 6; i++) entry('run$i', running(1)),
+      for (var i = 0; i < 2; i++) entry('bad$i', failed()),
+    ], now);
+    expect(lineup.lanes.length, fieldLaneCount);
+    expect([for (final l in lineup.lanes.take(2)) l.pose], [FieldPose.fallen, FieldPose.fallen]);
+    final crowd = lineup.lanes.last;
+    expect(crowd.crowd, isTrue);
+    expect(crowd.name, '외 3개');
+    expect(crowd.status, '실행 중 3');
+    expect(lineup.running, 6, reason: '전광판은 묶인 것까지 센다');
+  });
+
+  test('딱 6개면 묶지 않는다', () {
+    final lineup = fieldLineup([for (var i = 0; i < 6; i++) entry('run$i', running(1))], now);
+    expect(lineup.lanes.any((l) => l.crowd), isFalse);
   });
 
   Future<void> pumpField(WidgetTester tester, {bool reduceMotion = false}) async {
@@ -110,6 +139,30 @@ void main() {
     expect(frameOf(tester), 1);
   });
 
+  testWidgets('좁은 창이면 접힌 채로 시작하고, 넓어지면 펼쳐진다', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final lineup = fieldLineup([entry('a', running(1))], now);
+    Widget app(bool narrow) => MaterialApp(
+          theme: buildTheme(),
+          builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(disableAnimations: true), child: child!),
+          home: Scaffold(body: Row(children: [const Spacer(), FieldPanel(lineup: lineup, narrow: narrow)])),
+        );
+    await tester.pumpWidget(app(true));
+    expect(find.byTooltip('운동장 보기'), findsOneWidget);
+
+    // 좁아도 직접 펼칠 수 있다.
+    await tester.tap(find.byTooltip('운동장 보기'));
+    await tester.pump();
+    expect(find.byTooltip('운동장 숨기기'), findsOneWidget);
+
+    await tester.pumpWidget(app(false));
+    expect(find.byTooltip('운동장 숨기기'), findsOneWidget);
+    await tester.pumpWidget(app(true));
+    expect(find.byTooltip('운동장 보기'), findsOneWidget, reason: '다시 좁아지면 다시 접힌다');
+  });
+
   testWidgets('field fits a 1280x720 window without overflow', (tester) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
@@ -123,5 +176,6 @@ void main() {
     ));
     expect(tester.takeException(), isNull);
     expect(find.bySemanticsLabel(RegExp('달리는 중 1 · 넘어짐 0')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('출발 대기')), findsNothing, reason: '200일 지난 b 는 벤치에 있다');
   });
 }
