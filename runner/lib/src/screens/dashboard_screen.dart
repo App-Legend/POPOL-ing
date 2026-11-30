@@ -75,6 +75,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   GitStatus? _git;
   final _reasons = <ItemRef, String?>{};
 
+  /// 실패한 항목 → 로그 파일 위치.
+  final _logFiles = <ItemRef, String>{};
+
   /// 포트 사용 중인 항목 → 그 포트를 쓰는 내 다른 항목.
   final _owners = <ItemRef, (int, ItemRef)>{};
 
@@ -137,6 +140,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (state.isFailure) _picked = item.serviceId;
         });
         if (state == ItemState.portBusy) unawaited(_findOwner(item));
+        if (state.isFailure) unawaited(_findLogFile(item));
         if (state != ItemState.portBusy) {
           _owners.remove(item);
           _outsiders.remove(item);
@@ -223,6 +227,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final r = await widget.runner.stop(_ref(s));
         setState(() => _reasons[r.item] = r.reason);
       });
+
+  /// 준비 시간을 넘겨 켜져 있는 항목을 끄고 다시 켠다.
+  Future<void> _restart(ServiceConfig s) => _run(s.id, () async {
+        final stopped = await widget.runner.stop(_ref(s));
+        if (stopped.outcome != ItemOutcome.ok) throw StateError(stopped.reason ?? '끄지 못했어요.');
+        final r = await widget.runner.start(_ref(s));
+        setState(() => _reasons[r.item] = r.reason);
+      });
+
+  /// 실패한 프로세스 항목의 로그 파일 위치를 알림에 보여 주려고 찾아 둔다.
+  Future<void> _findLogFile(ItemRef item) async {
+    if (_services.where((s) => s.id == item.serviceId).firstOrNull is! ProcessService) return; // Compose 로그는 파일이 아니다
+    final file = await widget.logs?.fileOf(item);
+    if (file != null && mounted) setState(() => _logFiles[item] = file.path);
+  }
 
   /// 포트를 쓰는 내 다른 항목을 멈춘다(AT-17). 멈추면 바로 이 항목을 시작할 수 있다.
   Future<void> _stopOwner(ItemRef item, ItemRef owner) async {
@@ -480,9 +499,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (state == ItemState.readyTimeout) {
       // 전체 실행에서 넘긴 것도 보이게 마지막 요약의 이유를 쓴다
       final why = reason ?? _summary?.items.where((r) => r.item == item).firstOrNull?.reason ?? '준비 시간을 넘겼어요.';
+      final settings = widget.tabs.indexWhere((t) => t.id == 'settings');
       return _notice(C.bad, '${s.id} · $why', [
         if (_control case final control?) Btn('더 기다리기', small: true, onPressed: busy ? null : () => _waitLonger(control, s)),
+        if (settings >= 0) Btn('준비 조건 바꾸기', small: true, onPressed: () => setState(() => _tab = settings + 1)),
+        Btn('다시 시작', small: true, onPressed: busy ? null : () => _restart(s)),
         Btn('끄기', small: true, onPressed: busy ? null : () => _stop(s)),
+      ]);
+    }
+    if (state == ItemState.crashed || state == ItemState.startFailed) {
+      final cause = widget.runner.causeOf(item);
+      final code = switch (cause) {
+        Crashed(:final exitCode) || CommandFailed(:final exitCode) => exitCode,
+        _ => null,
+      };
+      final lines = [
+        '${s.id} · ${stateChip(state).label} · ${code != null ? '종료 코드 $code' : reason ?? '이유를 알 수 없어요.'}',
+        if (cause?.evidence.lastOrNull case final last?) '마지막 로그: $last', // 실행기가 비밀값을 가린 줄이다
+        if (_logFiles[item] case final path?) '로그 파일: $path',
+      ];
+      return _notice(C.bad, lines.join('\n'), [
+        Btn('다시 켜기', small: true, onPressed: busy ? null : () => _start(s)),
       ]);
     }
     if (reason != null && !isUp(state)) return _notice(state == ItemState.portBusy ? C.port : C.bad, reason, const []);
