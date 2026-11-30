@@ -67,6 +67,7 @@ class ScanReport {
     this.testFileCount = 0,
     this.hasCi = false,
     this.filesToSend = const [],
+    this.truncated = false,
   });
 
   /// [largeFiles] 기준(10MB 넘음).
@@ -115,4 +116,7 @@ class ScanReport {
 
   /// AI-04 로 보낼 파일. [maxFilesToSend] 개 이하, [ScanFileReason] 순서.
   final List<ScanFile> filesToSend;
+
+  /// 파일이 너무 많아 다 훑지 못하고 멈췄는가. true 면 위 숫자·목록은 멈추기 전까지 센 것이다.
+  final bool truncated;
 }

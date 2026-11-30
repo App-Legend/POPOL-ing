@@ -69,6 +69,7 @@ class FolderScan {
         testFileCount: testFileCount,
         hasCi: hasCi,
         filesToSend: List.unmodifiable(_filesToSend),
+        truncated: truncated,
       );
 }
 
