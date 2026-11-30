@@ -22,6 +22,9 @@ class FakeGitHub {
   int? status; // 정하면 API 요청이 모두 이 코드로 답한다
   List<Map<String, Object?>> pulls = [];
   Map<String, List<Map<String, Object?>>> checks = {};
+  Map<int, List<Map<String, Object?>>> annotations = {};
+  Map<int, String> logs = {}; // job 번호 → 로그 원문. 없으면 404
+  String? blobAuth; // 로그 파일(리다이렉트 뒤) 요청에 붙어 온 Authorization
 
   Uri get base => Uri.parse('http://${server.address.host}:${server.port}');
 
@@ -43,6 +46,20 @@ class FakeGitHub {
         ..write(jsonEncode(code == 200
             ? {'merged': true, 'sha': 'm1', 'message': 'Pull Request successfully merged'}
             : {'message': code == 405 ? 'At least 1 approving review is required by reviewers with write access.' : 'Head branch was modified. Review and try the merge again.'}));
+      await q.response.close();
+      return;
+    }
+    if (path.startsWith('/blob/')) {
+      blobAuth = q.headers.value('authorization');
+      q.response.write(logs[int.parse(path.split('/')[2])]);
+      await q.response.close();
+      return;
+    }
+    final jobLog = RegExp(r'^/repos/o/r/actions/jobs/(\d+)/logs$').firstMatch(path);
+    if (jobLog != null && q.headers.value('authorization') == 'Bearer $token' && logs.containsKey(int.parse(jobLog[1]!))) {
+      q.response
+        ..statusCode = 302
+        ..headers.set('location', base.resolve('/blob/${jobLog[1]}').toString());
       await q.response.close();
       return;
     }
@@ -87,6 +104,8 @@ class FakeGitHub {
       body = {'login': 'octo'};
     } else if (path == '/repos/o/r/pulls') {
       body = pulls;
+    } else if (RegExp(r'^/repos/o/r/check-runs/\d+/annotations$').hasMatch(path)) {
+      body = annotations[int.parse(path.split('/')[5])] ?? [];
     } else if (path.startsWith('/repos/o/r/commits/') && path.endsWith('/check-runs')) {
       body = {'check_runs': checks[path.split('/')[5]] ?? []};
     } else {
@@ -127,7 +146,8 @@ Map<String, Object?> pull(int n, String sha) => {
       'base': {'ref': 'dev'},
     };
 
-Map<String, Object?> run(String name, String? conclusion, String start, String? end) => {
+Map<String, Object?> run(String name, String? conclusion, String start, String? end, {int id = 1}) => {
+      'id': id,
       'name': name,
       'status': end == null ? 'in_progress' : 'completed',
       'conclusion': conclusion,
@@ -423,5 +443,82 @@ void main() {
     ];
     final p = (await make().pullRequests(repo(root, 'https://github.com/o/r')) as CiPulls).pulls.single;
     expect(p.state, CiState.none);
+  });
+
+  group('failedJobLogs', () {
+    const failedJob = CiJob(id: 11, name: 'test', state: CiState.failed, url: 'u');
+    const failedPull = PullCi(number: 7, title: 'PR 7', head: 'feat/x', base: 'dev', url: 'u', state: CiState.failed, jobs: [
+      CiJob(id: 10, name: 'analyze', state: CiState.passed, url: 'u'),
+      failedJob,
+    ]);
+    late String folder;
+    setUp(() {
+      tokens = MemoryTokenStore('gho_secret123');
+      folder = repo(root, 'https://github.com/o/r.git');
+    });
+
+    test('PR 단계에 check run 번호를 채운다', () async {
+      gh.pulls = [pull(7, 'abc')];
+      gh.checks['abc'] = [run('test', 'failure', '2026-11-30T00:00:00Z', '2026-11-30T00:01:00Z', id: 11)];
+      final r = await make().pullRequests(folder) as CiPulls;
+      expect(r.pulls.single.jobs.single.id, 11);
+    });
+
+    test('실패한 단계의 오류 표시와 로그를 읽고, 통과한 단계는 읽지 않는다', () async {
+      gh.annotations[11] = [
+        {'path': 'lib/a.dart', 'start_line': 42, 'annotation_level': 'failure', 'message': 'Expected 1'},
+        {'path': 'lib/b.dart', 'start_line': 3, 'annotation_level': 'warning', 'message': 'unused'},
+      ];
+      gh.logs[11] = '2026-11-30T00:00:01.1234567Z FAIL a\n2026-11-30T00:00:02.0000000Z ##[error]Process completed with exit code 1.\n';
+      gh.logs[10] = 'should not be read';
+      final logs = await make().failedJobLogs(folder, failedPull);
+      expect(logs.map((l) => l.job.name), ['test']);
+      expect(logs.single.annotations.map((a) => '${a.path}:${a.line} ${a.message}'), ['lib/a.dart:42 Expected 1']);
+      expect(logs.single.lines, ['FAIL a', '##[error]Process completed with exit code 1.']);
+    });
+
+    test('리다이렉트 뒤 로그 파일 요청에는 토큰을 보내지 않는다', () async {
+      gh.logs[11] = 'x';
+      await make().failedJobLogs(folder, failedPull);
+      expect(gh.blobAuth, isNull);
+    });
+
+    test('마지막 ##[error] 에서 끝나는 50줄만, 한 줄은 300자에서 자른다', () async {
+      gh.logs[11] = [
+        for (var i = 1; i <= 80; i++) 'line $i',
+        '##[error]boom',
+        'Post job cleanup.',
+        'x' * 400,
+      ].join('\n');
+      final lines = (await make().failedJobLogs(folder, failedPull)).single.lines!;
+      expect(lines, hasLength(50));
+      expect(lines.first, 'line 32');
+      expect(lines.last, '##[error]boom');
+      gh.logs[11] = 'y' * 400;
+      final one = (await make().failedJobLogs(folder, failedPull)).single.lines!.single;
+      expect(one, '${'y' * 300}…');
+    });
+
+    test('로그가 없으면(Actions 가 아닌 CI) lines 는 null 이고 오류 표시는 그대로', () async {
+      gh.annotations[11] = [
+        {'path': 'a.py', 'start_line': 1, 'annotation_level': 'failure', 'message': 'm'},
+      ];
+      final log = (await make().failedJobLogs(folder, failedPull)).single;
+      expect(log.lines, isNull);
+      expect(log.annotations, hasLength(1));
+    });
+
+    test('연결이 끊기면 던지지 않고 빈 칸으로 준다', () async {
+      final ci = make();
+      await gh.server.close(force: true);
+      final log = (await ci.failedJobLogs(folder, failedPull)).single;
+      expect(log.lines, isNull);
+      expect(log.annotations, isEmpty);
+    });
+
+    test('로그인하지 않았거나 GitHub 가 아니면 빈 칸으로 준다', () async {
+      tokens = MemoryTokenStore();
+      expect((await make().failedJobLogs(folder, failedPull)).single.lines, isNull);
+    });
   });
 }

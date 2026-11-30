@@ -233,6 +233,70 @@ class RunnerGitHubCi implements GitHubCi {
     }
   }
 
+  @override
+  Future<List<CiJobLog>> failedJobLogs(String folder, PullCi pull) async {
+    final failed = pull.jobs.where((j) => j.state == CiState.failed).take(5).toList();
+    final url = await git.remoteUrl(folder);
+    final repo = url == null ? null : parseGitHubRepo(url);
+    final token = await _token();
+    if (repo == null || token == null) return [for (final j in failed) CiJobLog(job: j)];
+    final base = '/repos/${repo.owner}/${repo.repo}';
+    return Future.wait([
+      for (final j in failed)
+        if (j.id == null)
+          Future.value(CiJobLog(job: j))
+        else
+          (_annotations('$base/check-runs/${j.id}/annotations?per_page=50', token), _jobLines('$base/actions/jobs/${j.id}/logs', token))
+              .wait
+              .then((r) => CiJobLog(job: j, annotations: r.$1, lines: r.$2)),
+    ]);
+  }
+
+  /// 실패(`failure`) 오류 표시만 10개까지. 읽지 못하면 빈 목록.
+  Future<List<CiAnnotation>> _annotations(String path, String token) async {
+    try {
+      final r = await _get(path, token);
+      if (r.status != 200) return const [];
+      return [
+        for (final a in (r.body as List).cast<Map>().where((a) => a['annotation_level'] == 'failure').take(10))
+          CiAnnotation(path: a['path'] as String? ?? '', line: (a['start_line'] as num?)?.toInt(), message: _clip(a['message'] as String? ?? '')),
+      ];
+    } on Object {
+      return const [];
+    }
+  }
+
+  /// job 로그에서 마지막 `##[error]` 줄(없으면 끝)까지 50줄. GitHub Actions 가 아니거나 읽지 못하면 null.
+  Future<List<String>?> _jobLines(String path, String token) async {
+    try {
+      // 로그는 다른 호스트(저장소 파일 주소)로 넘겨 준다. 그 주소에는 토큰을 보내지 않으려고 직접 따라간다
+      final first = await _raw(_api.resolve(path), token);
+      if (first.status != 302 || first.location == null) return null;
+      final r = await _raw(Uri.parse(first.location!), null);
+      if (r.status != 200) return null;
+      final stamp = RegExp(r'^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?');
+      final lines = [for (final l in const LineSplitter().convert(r.text)) l.replaceFirst(stamp, '')];
+      final end = lines.lastIndexWhere((l) => l.contains('##[error]'));
+      final stop = end < 0 ? lines.length : end + 1;
+      return [for (final l in lines.sublist(stop < 50 ? 0 : stop - 50, stop)) _clip(l)];
+    } on Object {
+      return null;
+    }
+  }
+
+  static String _clip(String line) => line.length > 300 ? '${line.substring(0, 300)}…' : line;
+
+  /// 리다이렉트를 따라가지 않는 GET. [token] 이 null 이면 Authorization 을 붙이지 않는다.
+  Future<({int status, String text, String? location})> _raw(Uri uri, String? token) async {
+    final q = await _http.getUrl(uri).timeout(_timeout);
+    q.followRedirects = false;
+    q.headers.set('User-Agent', 'popoling');
+    if (token != null) q.headers.set('Authorization', 'Bearer $token');
+    final r = await q.close().timeout(_timeout);
+    final text = await r.transform(utf8.decoder).join().timeout(_timeout);
+    return (status: r.statusCode, text: text, location: r.headers.value('location'));
+  }
+
   /// GitHub 오류 응답의 `message`(예: 필요한 승인 수). 길면 자른다.
   static String? _githubMessage(Object? body) {
     final m = body is Map ? body['message'] : null;
@@ -257,6 +321,7 @@ class RunnerGitHubCi implements GitHubCi {
     final start = DateTime.tryParse(run['started_at'] as String? ?? '');
     final end = DateTime.tryParse(run['completed_at'] as String? ?? '');
     return CiJob(
+      id: (run['id'] as num?)?.toInt(),
       name: run['name'] as String? ?? '',
       state: state,
       duration: done && start != null && end != null ? end.difference(start) : null,
