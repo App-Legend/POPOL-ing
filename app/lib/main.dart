@@ -41,6 +41,7 @@ Registry buildRegistry({bool features = true, bool demo = _demo}) {
     catalog.register(app);
     ai.register(app);
     app.provide<ProjectPanels>(projectPanels(app));
+    app.provide<AppSettingsPanels>(AppSettingsPanels(github: (_) => runner.gitHubSettings(app)));
     if (demo) _registerDemo(app);
   }
   return app;
@@ -162,7 +163,7 @@ class PopolingApp extends StatelessWidget {
         theme: buildTheme(),
         navigatorKey: _navigator,
         builder: (_, child) {
-          final shell = ShellScope(status: _status, child: runner.exitGuard(registry, _navigator, child!));
+          final shell = ShellScope(status: _status, child: runner.githubIntro(registry, _navigator, runner.exitGuard(registry, _navigator, child!)));
           if (!splash) return shell;
           return SplashGate(load: () => registry.read<ProjectRepository>().listProjects(), child: shell);
         },

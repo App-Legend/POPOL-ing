@@ -4,6 +4,7 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
 import '../github/open_url.dart';
+import 'github_connect.dart';
 
 /// Git 탭 'PR과 CI' 패널(FR-20). 탭을 열 때 한 번, [새로고침]으로 다시 읽는다.
 class CiPanel extends StatefulWidget {
@@ -22,8 +23,8 @@ class CiPanel extends StatefulWidget {
 
 const _reasons = {
   CiUnavailableReason.notGitHub: 'GitHub 저장소가 아니라 CI 결과를 볼 수 없어요',
-  CiUnavailableReason.loggedOut: 'PR의 CI 결과를 보려면 GitHub에 로그인해 주세요',
-  CiUnavailableReason.noAccess: '이 저장소의 PR을 볼 수 없어요. 다시 로그인해 주세요',
+  CiUnavailableReason.loggedOut: 'PR의 CI 결과를 보려면 GitHub를 연동해 주세요',
+  CiUnavailableReason.noAccess: '이 저장소의 PR을 볼 수 없어요. GitHub를 다시 연동해 주세요',
   CiUnavailableReason.offline: '인터넷에 연결되지 않아 CI 결과를 읽지 못했어요',
   CiUnavailableReason.rateLimited: 'GitHub 요청 한도를 넘었어요. 잠시 뒤 [새로고침]을 눌러 주세요',
 };
@@ -34,15 +35,6 @@ const _states = {
   CiState.running: ('도는 중', C.warn),
   CiState.none: ('CI 없음', C.idle),
 };
-
-/// 로그인 실패 이유를 화면 문구로.
-String loginFailureText(GitHubLoginFailed e) => switch (e.reason) {
-      LoginFailure.denied => '로그인을 허용하지 않았어요',
-      LoginFailure.expired => '코드 시간이 지났어요. 창을 닫고 다시 눌러 주세요',
-      LoginFailure.rejected => 'GitHub가 로그인 요청을 받지 않았어요 (${e.code ?? '알 수 없음'}). 팀의 OAuth 앱 설정을 확인해 주세요',
-      LoginFailure.cancelled => '로그인을 취소했어요',
-      LoginFailure.offline => '인터넷에 연결되지 않아 GitHub에 연결하지 못했어요',
-    };
 
 /// `3분 12초`, 1분 미만은 `42초`.
 String ciDuration(Duration d) => d.inMinutes == 0 ? '${d.inSeconds}초' : '${d.inMinutes}분 ${d.inSeconds % 60}초';
@@ -77,20 +69,7 @@ class _CiPanelState extends State<CiPanel> {
   }
 
   Future<void> _login() async {
-    final DeviceLogin login;
-    try {
-      login = await widget.ci.startLogin();
-    } on GitHubLoginFailed catch (e) {
-      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(loginFailureText(e))));
-      return;
-    }
-    if (!mounted) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => Dialog(child: GitHubLoginDialog(ci: widget.ci, login: login, openUrl: widget.openUrl, copy: widget.copy)),
-    );
-    if (ok == true) await _load();
+    if (await connectGitHub(context, widget.ci, openUrl: widget.openUrl, copy: widget.copy)) await _load();
   }
 
   Future<void> _logout() async {
@@ -109,7 +88,7 @@ class _CiPanelState extends State<CiPanel> {
       padding: EdgeInsets.zero,
       actions: [
         Btn('새로고침', small: true, onPressed: _loading ? null : _load),
-        if (_user != null) Btn('로그아웃', small: true, ghost: true, onPressed: _loading ? null : _logout),
+        if (_user != null) Btn('연동 해제', small: true, ghost: true, onPressed: _loading ? null : _logout),
       ],
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
@@ -130,8 +109,8 @@ class _CiPanelState extends State<CiPanel> {
     final needsLogin = reason == CiUnavailableReason.loggedOut || reason == CiUnavailableReason.noAccess;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [
       Text(_reasons[reason]!, style: const TextStyle(fontSize: 14, color: C.text2)),
-      if (needsLogin && widget.ci.canLogin) Btn('GitHub로 로그인', primary: true, onPressed: _login),
-      if (needsLogin && !widget.ci.canLogin) const Text('GitHub 연결은 준비 중이에요', style: TextStyle(fontSize: 13, color: C.muted)),
+      if (needsLogin && widget.ci.canLogin) Btn('GitHub 연동하기', primary: true, onPressed: _login),
+      if (needsLogin && !widget.ci.canLogin) const Text(githubNotReady, style: TextStyle(fontSize: 13, color: C.muted)),
     ]);
   }
 
@@ -164,61 +143,4 @@ class _CiPanelState extends State<CiPanel> {
       ]),
     );
   }
-}
-
-/// GitHub 로그인 확인 창(기획서 §10). 허용되면 true 로 닫힌다.
-class GitHubLoginDialog extends StatefulWidget {
-  const GitHubLoginDialog({super.key, required this.ci, required this.login, required this.openUrl, required this.copy});
-
-  final GitHubCi ci;
-  final DeviceLogin login;
-  final Future<void> Function(Uri) openUrl;
-  final Future<void> Function(String) copy;
-
-  @override
-  State<GitHubLoginDialog> createState() => _GitHubLoginDialogState();
-}
-
-class _GitHubLoginDialogState extends State<GitHubLoginDialog> {
-  var _waiting = false;
-  String? _error;
-
-  Future<void> _start() async {
-    setState(() {
-      _waiting = true;
-      _error = null;
-    });
-    // 복사·브라우저 열기에 실패해도 코드는 창에 보이니 기다리기는 이어 간다
-    await widget.copy(widget.login.userCode).catchError((_) {});
-    await widget.openUrl(Uri.parse(widget.login.verificationUri)).catchError((_) {});
-    try {
-      await widget.ci.finishLogin(widget.login);
-      if (mounted) Navigator.pop(context, true);
-    } on GitHubLoginFailed catch (e) {
-      if (!mounted || e.reason == LoginFailure.cancelled) return;
-      setState(() {
-        _waiting = false;
-        _error = loginFailureText(e);
-      });
-    }
-  }
-
-  void _cancel() {
-    widget.ci.cancelLogin();
-    Navigator.pop(context, false);
-  }
-
-  @override
-  Widget build(BuildContext context) => DialogBody('GitHub로 로그인', [
-        const Text('브라우저에서 코드를 넣고 [허용]을 눌러 주세요', style: TextStyle(fontSize: 14, color: C.text2)),
-        SelectableText(widget.login.userCode,
-            textAlign: TextAlign.center, style: mono.copyWith(fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: 2)),
-        const Text('받을 권한: repo (PR·CI 결과 보기, 확인 창을 거친 PR 합치기)', style: TextStyle(fontSize: 13, color: C.muted)),
-        if (_waiting) const Text('브라우저에서 [허용]을 기다리는 중이에요', style: TextStyle(fontSize: 13.5, color: C.text2)),
-        if (_error case final e?) Text(e, style: TextStyle(fontSize: 13.5, color: C.bad.$2)),
-        Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [
-          Btn('취소', onPressed: _cancel),
-          if (!_waiting && _error == null) Btn('코드 복사하고 브라우저 열기', primary: true, onPressed: _start),
-        ]),
-      ]);
 }
