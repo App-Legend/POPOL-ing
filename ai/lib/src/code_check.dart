@@ -122,12 +122,18 @@ class CodeCheckFile {
 
 /// 코드 점검에 쓸 재료: 보낼 파일(최대 5개)과 기준별 "앱이 확인" 줄.
 ///
-/// C 의 `ProjectScan` 계약(#107)이 core 에 들어오면 그걸 이 모양으로 바꿔 준다. 그 전에는 화면이 [AI 검사 시작]을 막는다.
+/// 진짜 구현은 C 의 `ProjectScan`(#107)을 이 모양으로 바꾸는 `ProjectScanSource`.
 abstract interface class CodeCheckSource {
   Future<List<CodeCheckFile>> filesToSend(String projectId);
 
-  /// 기준별로 앱이 규칙으로 센 것. 예: `.gitignore 에 .env 있음`, `600줄 넘는 파일 2개`
+  /// 기준별로 앱이 규칙으로 센 것. 예: `.gitignore에 .env 있음`, `600줄 넘는 파일 2개`
   Future<Map<CheckCriterion, List<String>>> appFindings(String projectId);
+
+  /// 규칙 검사가 비밀값처럼 보인다고 짚은 줄(`경로:줄`). [prepareCodeCheck] 가 내 가리기 규칙과 합쳐 가린다.
+  Future<Set<String>> hiddenLines(String projectId);
+
+  /// 기억해 둔 검사 결과를 버린다. 다음에 물으면 새로 훑는다.
+  void forget(String projectId);
 }
 
 /// 보낼 파일 수의 상한(기획서 §2).
@@ -145,7 +151,14 @@ class PreparedCheck {
 }
 
 /// 파일과 "앱이 확인" 줄로 보낼 글을 만든다. 비밀값처럼 보이는 줄은 통째로 `●●●` 로 바꾼다.
-PreparedCheck prepareCodeCheck(List<CodeCheckFile> files, Map<CheckCriterion, List<String>> findings, {Iterable<String> secrets = const []}) {
+///
+/// 가리는 줄: 내 가리기 규칙([redactSecrets])에 걸리거나, 규칙 검사가 짚은 [hideLines](`경로:줄`)에 있는 줄. 둘 중 하나라도 걸리면 가린다.
+PreparedCheck prepareCodeCheck(
+  List<CodeCheckFile> files,
+  Map<CheckCriterion, List<String>> findings, {
+  Iterable<String> secrets = const [],
+  Set<String> hideLines = const {},
+}) {
   final picked = files.take(maxCheckFiles).toList();
   final hiddenAt = <String>[];
   final out = StringBuffer();
@@ -156,7 +169,7 @@ PreparedCheck prepareCodeCheck(List<CodeCheckFile> files, Map<CheckCriterion, Li
   for (final f in picked) {
     out.writeln('=== ${f.path} ===');
     for (final (i, line) in f.text.split('\n').indexed) {
-      if (redactSecrets(line, secrets: secrets).count > 0) {
+      if (hideLines.contains('${f.path}:${i + 1}') || redactSecrets(line, secrets: secrets).count > 0) {
         hiddenAt.add('${f.path}:${i + 1}');
         out.writeln('${i + 1}: ●●●');
       } else {

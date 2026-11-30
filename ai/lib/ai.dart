@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:popoling_core/contracts.dart';
 
+import 'src/project_scan_source.dart';
 import 'src/code_check.dart';
 import 'src/code_check_screen.dart';
 import 'src/app_settings_screen.dart';
@@ -32,7 +33,7 @@ export 'src/send_confirm_dialog.dart' show SendConfirmDialog;
 ///
 /// API 키는 사용자가 앱에서 넣고 이 컴퓨터의 보안 저장소에만 둔다. 앱 빌드에는 키를 넣지 않는다.
 /// AI 검사(`/ai`) 화면은 프로젝트별 코드 점검(AI-04, #108)이다. 결과는 `ai-checks.json` 에 프로젝트마다 마지막 하나만 둔다.
-/// 보낼 파일을 고르는 규칙 검사(C, #107)가 붙기 전에는 검사를 시작할 수 없다. 분석 기록([AnalysisHistory])도 등록해,
+/// 보낼 파일과 "앱이 확인" 줄은 C 의 규칙 검사([ProjectScan], #107)로 고른다. 분석 기록([AnalysisHistory])도 등록해,
 /// 프로젝트 화면의 패널이 결과를 남길 수 있게 한다(`app/` 이 패널의 `onRecord` 에 연결).
 void register(AppRegistry app) {
   final keys = SecureApiKeyStore();
@@ -44,7 +45,7 @@ void register(AppRegistry app) {
   final checks = CodeCheckStore(() async => File('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}ai-checks.json'));
   app.route(
     '/ai',
-    (_) => CodeCheckScreen(projects: app.read<ProjectRepository>(), keys: keys, client: app.read<LlmClient>(), store: checks, checkKey: gemini.checkKey),
+    (_) => CodeCheckScreen(projects: app.read<ProjectRepository>(), keys: keys, client: app.read<LlmClient>(), store: checks, source: ProjectScanSource(app.read<ProjectScan>()), checkKey: gemini.checkKey),
   );
   // 왼쪽 메뉴 [앱 설정](#105). 지금은 API 키만 둔다.
   app.route('/app-settings', (_) => AppSettingsScreen(keys: keys, client: app.read<LlmClient>(), checkKey: gemini.checkKey));

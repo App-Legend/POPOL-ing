@@ -25,9 +25,11 @@ import 'src/screens/git_tab.dart';
 /// 실행 제어의 화면(프로젝트 화면 `/dashboard`)과 구현([Orchestrator]·[RuntimeQuery]·[LogExcerpt]·[FileHistory])을 앱에 등록한다.
 ///
 /// 다른 기능의 구현([ProjectRepository]·[ItemLauncher]·[PortProbe]·[HttpProbe]·[RuntimeQuery])은 처음 쓸 때 꺼낸다.
-void register(AppRegistry app) {
+///
+/// [logsDir] 를 주면 로그를 그 폴더에서 읽고 쓴다(데모 모드가 샘플 로그를 보여 줄 때).
+void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
   Future<String> data() async => (await getApplicationSupportDirectory()).path;
-  final logs = LogStore(() async => Directory('${await data()}${Platform.pathSeparator}logs'));
+  final logs = LogStore(logsDir ?? () async => Directory('${await data()}${Platform.pathSeparator}logs'));
   final git = GitAdapter(environment: toolEnvironment);
   final orchestrator = RunnerOrchestrator(
     projects: () => app.read<ProjectRepository>(),

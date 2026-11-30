@@ -1,0 +1,101 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:popoling_ai/src/code_check.dart';
+import 'package:popoling_ai/src/project_scan_source.dart';
+import 'package:popoling_core/contracts.dart';
+
+/// 정해 둔 결과를 돌려주고, 몇 번 훑었는지 센다.
+class _Scan implements ProjectScan {
+  _Scan(this.report);
+
+  final ScanReport report;
+  var calls = 0;
+
+  @override
+  Future<ScanReport> scan(String projectId) async {
+    calls++;
+    return report;
+  }
+}
+
+class _Broken implements ProjectScan {
+  @override
+  Future<ScanReport> scan(String projectId) async => throw StateError('폴더를 못 읽음');
+}
+
+final at = DateTime(2026, 11, 30);
+
+void main() {
+  test('보낼 파일을 규칙 검사가 고른 순서 그대로 넘긴다', () async {
+    final source = ProjectScanSource(_Scan(ScanReport(projectId: 'p', scannedAt: at, filesToSend: const [
+      ScanFile(path: 'package.json', text: '{}', reason: ScanFileReason.config),
+      ScanFile(path: 'src/main.js', text: 'start()', reason: ScanFileReason.entry),
+    ])));
+    final files = await source.filesToSend('p');
+    expect([for (final f in files) f.path], ['package.json', 'src/main.js']);
+    expect(files.last.text, 'start()');
+  });
+
+  test('기준별 "앱이 확인" 줄을 쉬운 문장으로 만든다', () async {
+    final source = ProjectScanSource(_Scan(ScanReport(
+      projectId: 'p',
+      scannedAt: at,
+      secretLines: const [SecretLine(path: 'a.js', line: 3), SecretLine(path: 'b.js', line: 9)],
+      gitignoreHasEnv: true,
+      longFiles: const ['src/big.js'],
+      readmeHasRunSteps: true,
+      testFileCount: 12,
+    )));
+    final f = await source.appFindings('p');
+    expect(f[CheckCriterion.config], ['비밀값처럼 보이는 줄 2곳', '.gitignore에 .env 있음']);
+    expect(f[CheckCriterion.quality], ['600줄 넘는 파일 1개', '10MB 넘는 파일 없음']);
+    expect(f[CheckCriterion.performance], ['규칙으로 세는 항목 없음 · AI가 봐요']);
+    expect(f[CheckCriterion.release], ['README 실행 방법 있음', '테스트 파일 12개', 'CI 설정 없음']);
+  });
+
+  test('파일이 많아 중간에 멈췄으면 알린다', () async {
+    final source = ProjectScanSource(_Scan(ScanReport(projectId: 'p', scannedAt: at, truncated: true)));
+    final f = await source.appFindings('p');
+    expect(f[CheckCriterion.quality], contains('파일이 많아 2만 개까지만 봤어요'));
+  });
+
+  test('같은 프로젝트는 한 번만 훑는다(줄 보여 주기와 보내기가 같은 결과를 쓴다)', () async {
+    final scan = _Scan(ScanReport(projectId: 'p', scannedAt: at));
+    final source = ProjectScanSource(scan);
+    await source.appFindings('p');
+    await source.filesToSend('p');
+    await source.hiddenLines('p');
+    expect(scan.calls, 1);
+  });
+
+  test('다시 검사하면 새로 훑는다', () async {
+    final scan = _Scan(ScanReport(projectId: 'p', scannedAt: at));
+    final source = ProjectScanSource(scan);
+    await source.appFindings('p');
+    source.forget('p');
+    await source.appFindings('p');
+    expect(scan.calls, 2);
+  });
+
+  test('규칙 검사가 실패해도 예외 대신 빈 결과', () async {
+    final source = ProjectScanSource(_Broken());
+    expect(await source.filesToSend('p'), isEmpty);
+    expect(await source.appFindings('p'), isEmpty);
+    expect(await source.hiddenLines('p'), isEmpty);
+  });
+
+  test('규칙 검사가 찾은 비밀값 줄 위치를 넘긴다', () async {
+    final source = ProjectScanSource(_Scan(ScanReport(projectId: 'p', scannedAt: at, secretLines: const [SecretLine(path: 'a.js', line: 3)])));
+    expect(await source.hiddenLines('p'), {'a.js:3'});
+  });
+
+  test('비밀값은 내 가리기 규칙과 규칙 검사 위치 중 하나라도 걸리면 가린다', () {
+    final p = prepareCodeCheck(
+      const [CodeCheckFile('a.js', 'const a = 1;\nconst token = loadIt();\nconst API_KEY = "sk-live-abcdefghijklmnop";')],
+      const {},
+      hideLines: const {'a.js:2'},
+    );
+    expect(p.hiddenAt, ['a.js:2', 'a.js:3']);
+    expect(p.prompt, isNot(contains('loadIt')));
+    expect(p.prompt, contains('1: const a = 1;'));
+  });
+}

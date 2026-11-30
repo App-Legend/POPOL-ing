@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
+import '../command_summary.dart';
 import '../file_project_repository.dart';
 
 /// 프로젝트 화면 설정 탭(목업 v2 6번). 지금은 메모만 고칠 수 있다. 나머지 편집은 #92.
@@ -32,6 +33,7 @@ class _SettingsTabState extends State<SettingsTab> {
   String? _open;
   final _memo = TextEditingController();
   bool _saving = false;
+  bool _confirming = false;
 
   /// 앱 밖에서 바뀐 popoling.yaml 이 있으면 true. [다시 불러오기]를 누르기 전까지 화면은 예전 값이다.
   bool _changedOutside = false;
@@ -70,6 +72,31 @@ class _SettingsTabState extends State<SettingsTab> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(e is PopolingException ? e.message : '설정 파일을 다시 불러오지 못했어요.')));
+      }
+    }
+  }
+
+  Future<void> _confirmCommands() async {
+    final p = _project!;
+    setState(() => _confirming = true);
+    try {
+      final confirmed = await widget.sync!.confirmCommands(p);
+      if (mounted) {
+        setState(() {
+          _show(confirmed);
+          _confirming = false;
+        });
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('명령을 확인했어요. 이제 실행할 수 있어요.')));
+      }
+    } on PopolingException catch (e) {
+      if (mounted) {
+        setState(() => _confirming = false);
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _confirming = false);
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('명령을 확인하지 못했어요: $e')));
       }
     }
   }
@@ -125,7 +152,24 @@ class _SettingsTabState extends State<SettingsTab> {
             style: TextStyle(fontSize: 14, color: C.warn.$2),
           ),
         ),
-      if (p.configIssues.isNotEmpty)
+      if (p.configIssues.any(isUnconfirmedCommands) && p.config != null)
+        Notice(
+          bg: C.warn.$1,
+          border: C.warn.$1,
+          icon: Icons.warning_amber,
+          iconColor: C.warn.$2,
+          trailing: [Btn('확인하고 실행 허용', small: true, primary: true, onPressed: _confirming ? null : _confirmCommands)],
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+            Text('처음 실행하거나 명령이 바뀌었어요. 아래 명령을 확인한 뒤 [확인하고 실행 허용]을 눌러 주세요.',
+                style: TextStyle(fontSize: 14, color: C.warn.$2, height: 1.5)),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: C.surface, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(8)),
+              child: SelectableText(summarizeCommands(p.config!.services), style: mono.copyWith(fontSize: 12.5, color: C.text, height: 1.6)),
+            ),
+          ]),
+        )
+      else if (p.configIssues.isNotEmpty)
         Notice(
           bg: C.bad.$1,
           border: C.bad.$1,
@@ -133,7 +177,7 @@ class _SettingsTabState extends State<SettingsTab> {
           iconColor: C.bad.$2,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
             Text('설정 파일에 고칠 곳이 ${p.configIssues.length}개 있어요', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.bad.$2)),
-            for (final i in p.configIssues)
+            for (final i in p.configIssues.where((i) => !isUnconfirmedCommands(i)))
               Text(
                 i.line != null ? '${i.line}번째 줄: ${i.message}' : (i.path.isEmpty ? i.message : '${i.path}: ${i.message}'),
                 style: TextStyle(fontSize: 13, color: C.bad.$2),

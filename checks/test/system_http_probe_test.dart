@@ -69,4 +69,30 @@ void main() {
     final result = await probe.get('http://no-such-host.invalid/');
     expect(result.failureReason, '주소를 찾을 수 없음');
   });
+
+  group('주소 안 비밀값 가리기', () {
+    test('결과에는 가린 주소를 남기고, 요청은 원래 주소로 보낸다', () async {
+      final url = 'http://admin:pa55word@127.0.0.1:${server.port}/ok?token=abc123&page=2';
+      final result = await probe.get(url);
+      expect(result.ok, isTrue, reason: '원래 주소로 요청해야 200 이 온다');
+      expect(result.target, 'GET http://••••••@127.0.0.1:${server.port}/ok?token=••••••&page=2');
+      expect(result.target, isNot(contains('pa55word')));
+      expect(result.target, isNot(contains('abc123')));
+    });
+
+    test('주소 형식이 잘못돼도 가린다', () async {
+      final result = await probe.get('ftp://admin:pa55word@example.com/');
+      expect(result.target, 'GET ftp://••••••@example.com/');
+    });
+
+    test('maskUrlSecrets', () {
+      expect(maskUrlSecrets('https://ghp_abcdef123456@github.com/a'), 'https://••••••@github.com/a');
+      expect(maskUrlSecrets('https://api.example.com/health?api_key=k1&x=1'), 'https://api.example.com/health?api_key=••••••&x=1');
+      expect(maskUrlSecrets('https://a.dev/h?X-Amz-Signature=s1;Password=p'), 'https://a.dev/h?X-Amz-Signature=••••••;Password=••••••');
+      expect(maskUrlSecrets('https://a.dev/cb#access_token=t1'), 'https://a.dev/cb#access_token=••••••');
+      expect(maskUrlSecrets('http://localhost:8080/actuator/health'), 'http://localhost:8080/actuator/health');
+      expect(maskUrlSecrets('http://localhost:5173/?page=2&sort=name'), 'http://localhost:5173/?page=2&sort=name');
+      expect(maskUrlSecrets('http://a.dev/?token='), 'http://a.dev/?token=', reason: '빈 값은 가릴 것이 없다');
+    });
+  });
 }

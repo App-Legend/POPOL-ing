@@ -80,6 +80,39 @@ void main() {
     expect(inCard('broken', find.text('설정 파일에 고칠 곳이 1개 있어요. [열기]를 눌러 설정 탭에서 확인해 주세요.')), findsOneWidget);
   });
 
+  testWidgets('명령을 아직 확인하지 않은 프로젝트는 설정 오류가 아니라 명령 확인 필요로 보인다', (tester) async {
+    final fresh = Project(
+      id: 'fresh',
+      name: 'fresh',
+      folderPath: '/projects/fresh',
+      registeredAt: DateTime(2026, 11, 1),
+      config: ProjectConfig(services: [ProcessService(id: 'web', command: const ['npm', 'start'])]),
+      configIssues: const [ConfigIssue.unconfirmedCommands],
+    );
+    final opened = await open(tester, projects: FakeProjectRepository(projects: [fresh]));
+    expect(inCard('fresh', find.text('명령 확인 필요')), findsOneWidget);
+    expect(inCard('fresh', find.text('설정 오류')), findsNothing);
+    expect(inCard('fresh', find.text('처음 실행하기 전에 실행할 명령을 확인해 주세요. [명령 확인]을 누르면 프로젝트 화면이 열려요.')), findsOneWidget);
+    expect(inCard('fresh', find.text('전체 실행')), findsNothing, reason: '확인 전에는 실행기가 실행하지 않는다');
+    await tester.tap(inCard('fresh', find.text('명령 확인')));
+    await tester.pumpAndSettle();
+    expect(opened.route, '/dashboard');
+    expect(opened.arguments, 'fresh');
+  });
+
+  testWidgets('명령 미확인과 진짜 설정 오류가 함께 있으면 설정 오류가 먼저다', (tester) async {
+    final both = Project(
+      id: 'both',
+      name: 'both',
+      folderPath: '/projects/both',
+      registeredAt: DateTime(2026, 11, 1),
+      configIssues: const [ConfigIssue.unconfirmedCommands, ConfigIssue(path: 'services[0].port', message: '포트는 숫자여야 해요.')],
+    );
+    await open(tester, projects: FakeProjectRepository(projects: [both]));
+    expect(inCard('both', find.text('설정 오류')), findsOneWidget);
+    expect(inCard('both', find.text('설정 파일에 고칠 곳이 1개 있어요. [열기]를 눌러 설정 탭에서 확인해 주세요.')), findsOneWidget);
+  });
+
   testWidgets('카드가 좁아도 프로젝트 이름이 보인다(핀·묶음 버튼이 있어도)', (tester) async {
     await open(tester, layout: HomeLayoutStore.memory(), width: 1100);
     for (final id in ['my-team-project', 'shop-clone', 'weather-bot']) {
