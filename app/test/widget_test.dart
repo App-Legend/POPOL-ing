@@ -24,6 +24,21 @@ void main() {
     });
   }
 
+  testWidgets('앱은 개발 홈(/home)부터 열리고, 뒤로 가면 카테고리 선택이다', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final registry = buildRegistry(features: false)..route('/home', (_) => const Scaffold(body: Text('개발 홈')));
+
+    await tester.pumpWidget(PopolingApp(registry: registry, splash: false));
+    await tester.pumpAndSettle();
+    expect(find.text('개발 홈'), findsOneWidget);
+
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('어떤 포트폴리오를 관리할까요?'), findsOneWidget);
+  });
+
   testWidgets('시작 로딩은 불러오기가 끝나면 사라지고 [건너뛰기]로 바로 닫힌다', (tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
