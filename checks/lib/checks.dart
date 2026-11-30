@@ -11,12 +11,14 @@ import 'package:popoling_core/contracts.dart';
 import 'src/env/env_snapshot.dart';
 import 'src/env/system_env_checker.dart';
 import 'src/env/system_env_diff.dart';
+import 'src/scan/system_project_scan.dart';
 import 'src/screens/env_tab.dart';
 import 'src/system_http_probe.dart';
 import 'src/system_port_probe.dart';
 
 export 'src/env/system_env_checker.dart' show SystemEnvChecker;
 export 'src/env/system_env_diff.dart' show SystemEnvDiff;
+export 'src/scan/system_project_scan.dart' show SystemProjectScan;
 export 'src/system_http_probe.dart' show SystemHttpProbe;
 export 'src/system_port_probe.dart' show SystemPortProbe;
 
@@ -25,6 +27,7 @@ void register(AppRegistry app) {
   app.provide<PortProbe>(SystemPortProbe());
   app.provide<HttpProbe>(SystemHttpProbe());
   app.provide<EnvChecker>(SystemEnvChecker());
+  app.provide<ProjectScan>(SystemProjectScan(projects: app.read<ProjectRepository>));
 
   final envDiff = SystemEnvDiff(
     projects: app.read<ProjectRepository>,

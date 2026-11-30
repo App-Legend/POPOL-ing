@@ -1,0 +1,332 @@
+// 이름 있는 매개변수는 _ 로 시작할 수 없어서 생성자에서 옮겨 담는다.
+// ignore_for_file: prefer_initializing_formals
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:popoling_core/contracts.dart';
+
+import 'gitignore.dart';
+import 'secret_lines.dart';
+
+/// AI-04 규칙 검사(`ProjectScan`)의 진짜 구현. 프로젝트 폴더를 내 컴퓨터에서 읽기만 한다.
+///
+/// 훑는 일은 따로 떼어(isolate) 돌린다. 큰 프로젝트에서도 화면이 멈추지 않게.
+/// [maxFiles] 개를 넘게 훑으면 거기서 멈추고 그때까지 센 것으로 답한다.
+class SystemProjectScan implements ProjectScan {
+  SystemProjectScan({
+    required ProjectRepository Function() projects,
+    this.maxFiles = 20000,
+    DateTime Function() now = DateTime.now,
+  })  : _projects = projects,
+        _now = now;
+
+  /// [AppRegistry.read] 처럼 쓸 때 꺼낸다. 등록 중에는 아직 가짜일 수 있어서.
+  final ProjectRepository Function() _projects;
+  final DateTime Function() _now;
+
+  /// 한 번에 훑을 최대 파일 수.
+  final int maxFiles;
+
+  @override
+  Future<ScanReport> scan(String projectId) async {
+    final project = await _projects().getProject(projectId); // 없으면 ProjectNotFoundException
+    final folder = project.folderPath;
+    final at = _now();
+    final limit = maxFiles;
+    final found = await Isolate.run(() => scanFolder(folder, maxFiles: limit));
+    return found.toReport(projectId, at);
+  }
+}
+
+/// 폴더 하나를 훑은 결과(프로젝트 ID·시각을 붙이기 전).
+class FolderScan {
+  final secretLines = <SecretLine>[];
+  bool gitignoreHasEnv = false;
+  final largeFiles = <String>[];
+  final longFiles = <String>[];
+  bool readmeHasRunSteps = false;
+  int testFileCount = 0;
+  bool hasCi = false;
+
+  /// 그만 훑었는가([maxFiles] 에 닿음).
+  bool truncated = false;
+
+  final _candidates = <_Candidate>[];
+
+  /// 다 훑은 뒤 뽑힌 파일만 읽어 채운다.
+  final _filesToSend = <ScanFile>[];
+
+  ScanReport toReport(String projectId, DateTime at) => ScanReport(
+        projectId: projectId,
+        scannedAt: at,
+        secretLines: List.unmodifiable(secretLines),
+        gitignoreHasEnv: gitignoreHasEnv,
+        largeFiles: List.unmodifiable(largeFiles),
+        longFiles: List.unmodifiable(longFiles),
+        readmeHasRunSteps: readmeHasRunSteps,
+        testFileCount: testFileCount,
+        hasCi: hasCi,
+        filesToSend: List.unmodifiable(_filesToSend),
+      );
+}
+
+/// [folderPath] 를 훑는다. 폴더가 없으면 빈 결과. 읽을 수 없는 파일·폴더는 건너뛴다.
+Future<FolderScan> scanFolder(String folderPath, {int maxFiles = 20000}) async {
+  final result = FolderScan();
+  final root = Directory(folderPath);
+  if (!await root.exists()) return result;
+
+  final rootIgnore = await _readText(File('${root.path}/.gitignore'));
+  if (rootIgnore != null) {
+    result.gitignoreHasEnv = GitignoreRules().withFile(rootIgnore).ignores('.env', isDir: false);
+  }
+
+  var seen = 0;
+  Future<void> walk(Directory dir, String rel, GitignoreRules rules) async {
+    if (result.truncated) return;
+    final ignoreText = rel.isEmpty ? rootIgnore : await _readText(File('${dir.path}/.gitignore'));
+    final here = ignoreText == null ? rules : rules.withFile(ignoreText, base: rel);
+
+    final List<FileSystemEntity> entries;
+    try {
+      entries = await dir.list(followLinks: false).toList();
+    } on FileSystemException {
+      return;
+    }
+    entries.sort((a, b) => a.path.compareTo(b.path));
+    for (final entity in entries) {
+      if (result.truncated) return;
+      final name = entity.path.split(RegExp(r'[/\\]')).last;
+      final path = rel.isEmpty ? name : '$rel/$name';
+      // 바로가기(링크)는 따라가지 않는다. 폴더 밖을 가리킬 수 있어서.
+      if (entity is Link) continue;
+      if (entity is Directory) {
+        if (name == '.git' || _skipDirs.contains(name) || here.ignores(path, isDir: true)) continue;
+        await walk(entity, path, here);
+      } else if (entity is File) {
+        if (name == '.git' || _isEnvFile(name) || here.ignores(path, isDir: false)) continue;
+        if (++seen > maxFiles) {
+          result.truncated = true;
+          return;
+        }
+        await _scanFile(entity, path, result);
+      }
+    }
+  }
+
+  await walk(root, '', GitignoreRules());
+  for (final c in _pickFiles(result._candidates)) {
+    final file = await _readPicked(root, c);
+    if (file != null) result._filesToSend.add(file);
+  }
+  return result;
+}
+
+/// 내려받거나 빌드로 만들어진 것이 담기는 폴더. `.gitignore` 가 없어도 세지도 고르지도 않는다(기획서 §2 "보내지 않는 것").
+const _skipDirs = {
+  'node_modules', 'build', 'dist', '.dart_tool', 'target', 'vendor', '.venv', '__pycache__', '.next',
+};
+
+/// `.env`·`.env.*` 는 `.gitignore` 가 없어도 세지 않는다. 예시 파일은 센다.
+bool _isEnvFile(String name) {
+  final n = name.toLowerCase();
+  if (n != '.env' && !n.startsWith('.env.')) return false;
+  return !const {'.env.example', '.env.sample', '.env.template', '.env.dist', '.env.defaults'}.contains(n);
+}
+
+Future<String?> _readText(File file) async {
+  try {
+    return await file.exists() ? await file.readAsString() : null;
+  } on FileSystemException {
+    return null;
+  } on FormatException {
+    return null;
+  }
+}
+
+/// 글자 파일 내용. 바이너리이거나 못 읽으면 null.
+Future<String?> _readCode(File file) async {
+  try {
+    final bytes = await file.readAsBytes();
+    if (bytes.take(8000).contains(0)) return null;
+    return utf8.decode(bytes, allowMalformed: true);
+  } on FileSystemException {
+    return null;
+  }
+}
+
+Future<void> _scanFile(File file, String path, FolderScan out) async {
+  final name = path.split('/').last;
+  final lower = name.toLowerCase();
+
+  if (_isTestFile(path)) out.testFileCount++;
+  if (_isCiFile(path)) out.hasCi = true;
+
+  final int size;
+  try {
+    size = await file.length();
+  } on FileSystemException {
+    return;
+  }
+  if (size > ScanReport.largeFileBytes) {
+    out.largeFiles.add(path);
+    return; // 내용은 읽지 않는다.
+  }
+
+  final text = await _readCode(file);
+  if (text == null) return;
+  final lines = text.split('\n');
+  final lineCount = text.endsWith('\n') ? lines.length - 1 : lines.length;
+  if (lineCount > ScanReport.longFileLines) out.longFiles.add(path);
+
+  for (final (i, line) in lines.indexed) {
+    if (looksLikeSecretLine(line, path: path)) out.secretLines.add(SecretLine(path: path, line: i + 1));
+  }
+
+  if (!path.contains('/') && lower.startsWith('readme') && _hasRunSteps(lines)) out.readmeHasRunSteps = true;
+
+  final kind = _kindOf(path);
+  if (kind != null) out._candidates.add(_Candidate(path, kind, lineCount));
+}
+
+// --- README·테스트·CI ---
+
+final _runHeading = RegExp(r'^\s{0,3}#{1,6}.*(실행|시작|설치|사용법|사용 방법|빌드|usage|getting started|quick ?start|run|install|setup)',
+    caseSensitive: false);
+final _runCommand = RegExp(
+    r'^\s*(\$\s*)?(npm|npx|yarn|pnpm|bun|node|flutter|dart|python3?|pip3?|uv|poetry|docker|docker-compose|\./gradlew|gradle|mvn|\./mvnw|java|go|cargo|make|deno|rails|bundle|php|dotnet)\b');
+
+bool _hasRunSteps(List<String> lines) {
+  var inCode = false;
+  for (final line in lines) {
+    if (line.trimLeft().startsWith('```')) {
+      inCode = !inCode;
+      continue;
+    }
+    if (!inCode && _runHeading.hasMatch(line)) return true;
+    if (inCode && _runCommand.hasMatch(line)) return true;
+  }
+  return false;
+}
+
+const _testDirs = {'test', 'tests', '__tests__', 'spec', 'specs', 'integration_test'};
+final _testName = RegExp(r'(_test\.|\.test\.|\.spec\.|^test_.*\.py$|Tests?\.(java|kt|cs|swift)$)');
+
+bool _isTestFile(String path) {
+  final parts = path.split('/');
+  if (parts.length > 1 && parts.sublist(0, parts.length - 1).any(_testDirs.contains)) return true;
+  return _testName.hasMatch(parts.last);
+}
+
+bool _isCiFile(String path) {
+  final p = path.toLowerCase();
+  if (p.startsWith('.github/workflows/') && (p.endsWith('.yml') || p.endsWith('.yaml'))) return true;
+  return const {
+    '.gitlab-ci.yml', '.circleci/config.yml', 'jenkinsfile', 'azure-pipelines.yml', '.travis.yml',
+    'bitbucket-pipelines.yml', 'appveyor.yml',
+  }.contains(p);
+}
+
+// --- 보낼 파일 고르기 ---
+
+class _Candidate {
+  _Candidate(this.path, this.kind, this.lines);
+
+  /// 내용은 담지 않는다. 뽑힌 것만 [_readPicked] 로 다시 읽는다.
+  final String path;
+  final ScanFileReason kind;
+  final int lines;
+
+  int get depth => '/'.allMatches(path).length;
+}
+
+/// 설정 파일 이름. 앞에 있을수록 먼저 고른다.
+const _configNames = [
+  'popoling.yaml', 'package.json', 'pubspec.yaml', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle',
+  'requirements.txt', 'pyproject.toml', 'setup.py', 'cargo.toml', 'go.mod', 'composer.json', 'gemfile',
+  'docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml', 'dockerfile',
+  'application.yml', 'application.yaml', 'application.properties', 'tsconfig.json', '.env.example',
+];
+final _configPattern = RegExp(r'^(application-[\w-]+\.(yml|yaml|properties)|(vite|next|webpack|nuxt)\.config\.\w+)$');
+
+const _codeExtensions = {
+  'dart', 'js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'py', 'java', 'kt', 'go', 'rs', 'rb', 'php', 'cs', 'swift', 'c',
+  'cc', 'cpp', 'h', 'hpp', 'scala', 'vue', 'svelte',
+};
+const _entryStems = {'main', 'app', 'index', 'server', 'program', 'manage', 'application'};
+const _skipNames = {'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'pubspec.lock', 'poetry.lock', 'cargo.lock'};
+
+ScanFileReason? _kindOf(String path) {
+  final name = path.split('/').last;
+  final lower = name.toLowerCase();
+  if (_skipNames.contains(lower) || lower.contains('.min.') || _isTestFile(path)) return null;
+  if (_configNames.contains(lower) || _configPattern.hasMatch(lower)) return ScanFileReason.config;
+  final dot = lower.lastIndexOf('.');
+  if (dot <= 0) return null;
+  final ext = lower.substring(dot + 1);
+  if (!_codeExtensions.contains(ext)) return null;
+  final stem = lower.substring(0, dot);
+  if (_entryStems.contains(stem) || stem.endsWith('application')) return ScanFileReason.entry;
+  return ScanFileReason.large;
+}
+
+int _configRank(String path) {
+  final lower = path.split('/').last.toLowerCase();
+  final i = _configNames.indexOf(lower);
+  return i < 0 ? _configNames.length : i;
+}
+
+/// 시작 파일은 `src/`·`lib/`·맨 위 폴더, 얕은 것부터.
+int _entryRank(String path) {
+  final top = path.split('/').first;
+  final preferred = !path.contains('/') || top == 'src' || top == 'lib' || top == 'app' || top == 'bin';
+  return (preferred ? 0 : 100) + '/'.allMatches(path).length;
+}
+
+/// 설정 파일 최대 3개 → 시작 파일 최대 2개 → 남은 자리는 남은 설정·시작 파일, 그다음 줄이 많은 코드 파일.
+/// 결과는 [ScanFileReason] 순서로 정렬한다.
+List<_Candidate> _pickFiles(List<_Candidate> all) {
+  int byPath(_Candidate a, _Candidate b) => a.path.compareTo(b.path);
+  final configs = all.where((c) => c.kind == ScanFileReason.config).toList()
+    ..sort((a, b) {
+      final r = _configRank(a.path).compareTo(_configRank(b.path));
+      return r != 0 ? r : (a.depth != b.depth ? a.depth.compareTo(b.depth) : byPath(a, b));
+    });
+  final entries = all.where((c) => c.kind == ScanFileReason.entry).toList()
+    ..sort((a, b) {
+      final r = _entryRank(a.path).compareTo(_entryRank(b.path));
+      return r != 0 ? r : byPath(a, b);
+    });
+  final large = all.where((c) => c.kind == ScanFileReason.large).toList()
+    ..sort((a, b) => a.lines != b.lines ? b.lines.compareTo(a.lines) : byPath(a, b));
+
+  const max = ScanReport.maxFilesToSend;
+  final picked = <_Candidate>[...configs.take(3), ...entries.take(2)];
+  for (final c in [...configs.skip(3), ...entries.skip(2), ...large]) {
+    if (picked.length >= max) break;
+    picked.add(c);
+  }
+  final chosen = picked.take(max).toList()
+    ..sort((a, b) {
+      final r = a.kind.index.compareTo(b.kind.index);
+      if (r != 0) return r;
+      return picked.indexOf(a).compareTo(picked.indexOf(b));
+    });
+  return chosen;
+}
+
+/// 뽑힌 파일만 다시 읽는다. 훑은 뒤 지워졌거나 못 읽게 됐으면 null(그 파일은 빠진다).
+Future<ScanFile?> _readPicked(Directory root, _Candidate c) async {
+  final text = await _readCode(File('${root.path}/${c.path}'));
+  if (text == null) return null;
+  final lines = text.split('\n');
+  if (lines.length <= ScanReport.maxLinesPerFile) return ScanFile(path: c.path, text: text, reason: c.kind);
+  return ScanFile(
+    path: c.path,
+    text: lines.take(ScanReport.maxLinesPerFile).join('\n'),
+    reason: c.kind,
+    truncated: true,
+  );
+}
