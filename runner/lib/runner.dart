@@ -87,6 +87,8 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
             qa: _tryRead<QaRunner>(app),
             // 데모 모드처럼 가짜 실행기면 잴 프로세스가 없으니 숨긴다
             usage: identical(app.read<Orchestrator>(), orchestrator) ? usage : null,
+            forget: identical(app.read<Orchestrator>(), orchestrator) ? orchestrator.forget : null,
+            unknownPid: identical(app.read<Orchestrator>(), orchestrator) ? orchestrator.unknownPid : null,
           ));
   app.tab(ProjectTab(
     id: 'git',

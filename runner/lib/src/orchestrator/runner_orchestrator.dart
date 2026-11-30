@@ -83,6 +83,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
 
   Future<void>? _recovery;
 
+  /// `확인 불가` 항목 → 기록의 PID.
+  final _unknownPids = <ItemRef, int>{};
+
   /// 아직 정리가 끝나지 않은 시작. 멈춰서 [_ups] 에서 빠진 것도 들어 있다.
   final _inFlight = <Future<void>>{};
 
@@ -106,6 +109,18 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
           if (_launched[item] case final ProcessService service) (item: item, service: service, process: process),
       ];
 
+  /// `확인 불가` 항목의 기록에 남은 PID. 사용자가 활동 모니터·작업 관리자에서 직접 찾아보게 알려 준다(#102).
+  int? unknownPid(ItemRef item) => stateOf(item) == ItemState.unknown ? _unknownPids[item] : null;
+
+  /// `확인 불가` 항목의 실행 기록만 지우고 `중지`로 둔다. 프로세스는 건드리지 않는다(남의 것일 수 있다).
+  Future<void> forget(ItemRef item) async {
+    if (stateOf(item) != ItemState.unknown) return;
+    _unknownPids.remove(item);
+    await store.removeProcess(item);
+    await store.flush();
+    _set(item, ItemState.stopped);
+  }
+
   /// 지금 켜져 있는, 이 객체가 띄운 Compose 항목. 사용량 패널(FR-21)이 잰다.
   Iterable<({ItemRef item, ComposeService service})> get liveCompose => [
         for (final MapEntry(key: item, value: service) in _launched.entries)
@@ -127,6 +142,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
         case Gone():
           unawaited(store.removeProcess(r.item));
         case Unverified():
+          _unknownPids[r.item] = r.pid;
           _set(r.item, ItemState.unknown, reason: '앱을 다시 켜기 전에 띄운 프로세스인지 확인할 수 없어요.');
         case Attached(:final process):
           await _adopt(r, process);
@@ -142,6 +158,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
       service = _service(await _project(item.projectId, checkConfig: false), item.serviceId) as ProcessService;
     } on Object {
       // 설정 없이 멈추는 길은 만들지 않는다. 기록은 남겨 두고 확인 불가로만 알린다.
+      _unknownPids[item] = r.pid;
       _set(item, ItemState.unknown, reason: '설정에서 이 항목을 찾을 수 없어 확인할 수 없어요.');
       return;
     }

@@ -770,6 +770,28 @@ void main() {
       expect((await store.processes()).single.pid, 4242, reason: '기록은 남긴다');
     });
 
+    test('확인 불가 항목은 기록의 PID 를 알려 주고, forget 은 기록만 지우고 중지로 둔다 (#102)', () async {
+      final store = await storeWithOldRecord();
+      final o = orchestrator(withX(), store: store, processes: _AttachOnly(const Unverified()));
+      await o.recover();
+      expect(o.unknownPid(x), 4242);
+
+      await o.forget(x);
+      expect(o.stateOf(x), ItemState.stopped);
+      expect(o.unknownPid(x), isNull);
+      expect(await store.processes(), isEmpty);
+    });
+
+    test('forget 은 확인 불가가 아닌 항목의 기록을 건드리지 않는다', () async {
+      final store = await storeWithOldRecord();
+      final fake = _FakeRunning();
+      final o = orchestrator(withX(), store: store, processes: _AttachOnly(Attached(fake)));
+      await o.recover();
+      await o.forget(x);
+      expect(o.stateOf(x), isNot(ItemState.stopped));
+      expect(await store.processes(), isNotEmpty);
+    });
+
     test('끝난 기록은 지우고 중지로 둔다', () async {
       final store = await storeWithOldRecord();
       final o = orchestrator(withX(), store: store, processes: _AttachOnly(const Gone()));
