@@ -32,28 +32,40 @@
 
 ## 3. 사용자 흐름
 
+**① 프로젝트 추가 화면.** 화면을 열면 찾기가 바로 시작된다(버튼을 누를 필요 없음). 직접 고르기와 후보 목록이 함께 보인다.
+
 ```
-[프로젝트 추가] 화면
- ├─ [내 컴퓨터에서 찾기]
- │    → "홈 폴더(~/) 아래를 훑어요. 문서·데스크톱 접근을 macOS가 물을 수 있어요." [시작] [취소]
- │    → 진행: "훑는 중… 412개 폴더 · 찾은 프로젝트 7건"  [멈추기]
- │    → 결과: "프로젝트로 보이는 것이 7건 있어요"
- │         ☑ my-team-project   ~/dev/my-team-project   Spring Boot · React   실행 항목 3개
- │         ☑ blog              ~/dev/blog              Next.js               실행 항목 1개
- │         ☐ thesis-scripts    ~/Documents/thesis      (실행 방법 못 찾음)   [AI로 파악하기]
- │         ⓘ shop (이미 등록됨)
- │       [선택한 2개 등록]
- │    → 실행될 명령 확인 창(프로젝트별 명령 목록) [취소] [등록]
- │    → 등록 후 홈(개발 홈)으로
- └─ [폴더 직접 고르기]  (기존 흐름 + 자동 채우기)
-      → 폴더에 popoling.yaml 있음: 지금처럼 그 파일을 읽어 확인 창
-      → 없음: 규칙으로 초안 → 못 찾으면 [AI로 파악하기] 제안 / [비워 두고 등록]
-      → 실행될 명령 확인 창 → 등록
+프로젝트 추가
+┌────────────────────────────────────────────────┐
+│ [폴더 직접 고르기]                               │
+├────────────────────────────────────────────────┤
+│ 이 PC에서 프로젝트로 보이는 폴더 5건             │
+│ 바탕화면·문서 폴더를 살펴봐요 (macOS가 권한을 물을 수 있어요) │
+│  ☐ HUR      ~/Desktop/hur                       │
+│  ☐ blog     ~/dev/blog                          │
+│  ☐ thesis   ~/Documents/thesis                  │
+│  ⓘ shop     ~/dev/shop  (이미 등록됨)            │
+│  (찾는 중이면 "찾는 중… 3건" + [멈추기])          │
+│                         [선택한 2개 등록]         │
+└────────────────────────────────────────────────┘
 ```
 
-`popoling.yaml`이 이미 있는 폴더(목록에서 뺐다가 다시 등록하는 경우, `samples/`)는 찾기·채우기를 건너뛰고 그 파일을 쓴다.
+**② 등록 → 바로 개발 홈 목록으로.** 지금처럼 상세 화면으로 들어가지 않는다. 분석에 시간이 걸리므로 목록에서 진행 상태를 보여 주고, 그동안 다른 프로젝트는 평소처럼 쓴다.
 
-대시보드 빈 상태 문구는 "실행 방법을 아직 못 찾았어요." + [실행 방법 찾기](규칙 다시 → AI-01) 버튼으로 바꾼다.
+```
+개발 홈
+ │ HUR   ⟳ 분석 중… 기술 스택 확인          │   ← 상태는 색 + 글자
+ │ blog  ● 실행 중                          │
+```
+
+**③ 분석(규칙, 내 컴퓨터 안에서).** 기술 스택 → 폴더 구조 → 실행 방법 순서로 진행 단계를 카드에 보여 준다. 결과의 스택·한 줄 설명은 바로 `about`에 반영돼 카드·프로젝트 화면에 보인다.
+
+**④ 실행 방법 확인.** 분석이 끝나면 카드에 `실행 방법 확인 필요` + [실행 방법 확인]. 누르면 실행될 명령 목록 확인 창(기존 `summarizeCommands` + 확인 창 재사용). 확인하면 `popoling.yaml` 저장 + `.git/info/exclude` 추가. **확인 전에는 [시작]을 막는다.** 여러 개를 한꺼번에 등록해도 확인 창이 연달아 뜨지 않고 카드마다 기다린다.
+- 규칙으로 실행 항목을 못 찾으면 카드에 `실행 방법 못 찾음` + [AI로 파악하기](AI-01) / [직접 적기](설정 탭, #92).
+
+**예외**
+- `popoling.yaml`이 이미 있는 폴더(목록에서 뺐다가 다시 등록, `samples/`)는 분석 중 실행 방법 찾기를 건너뛰고 그 파일을 쓴다. 지금처럼 등록 전에 명령 확인 창을 띄운다(기존 흐름 유지).
+- 대시보드 빈 상태 문구는 "실행 방법을 아직 못 찾았어요." + [실행 방법 찾기](분석 다시 → AI-01) 버튼으로 바꾼다.
 
 ## 4. 동작 규칙
 
@@ -66,10 +78,15 @@
   - `package.json`, `pubspec.yaml`, `pom.xml`, `build.gradle`, `build.gradle.kts`, `pyproject.toml`, `requirements.txt`, `docker-compose.yml`, `docker-compose.yaml`, `compose.yaml`
 - **깊이 제한:** 홈 기준 6단계까지(builder가 조정 가능).
 - **이미 등록된 폴더**는 결과에 "이미 등록됨"으로 표시하고 체크할 수 없다.
+- **시작 시점:** 프로젝트 추가 화면을 열 때 자동으로. 화면을 닫으면 멈춘다.
 - **진행·중단:** 찾는 대로 하나씩 목록에 흘려보낸다(Stream). [멈추기]를 누르면 그때까지 찾은 것으로 끝낸다. 무거운 일은 isolate에서 돌려 화면이 멈추지 않게 한다(`checks/` `SystemProjectScan`과 같은 방식).
 - 읽을 수 없는 폴더는 조용히 건너뛴다.
 
-### 4-2. 규칙으로 채우기
+### 4-2. 분석(규칙으로 채우기)
+
+분석 결과는 세 곳에 쓴다(건우 결정): 실행 방법 찾는 재료, 프로젝트 화면 소개, 다른 기능(환경 점검·AI 코드 점검 등)의 재료.
+- 기술 스택·한 줄 설명 → `about.stack`·`about.summary`(기존 필드).
+- 폴더 구조(맨 위 폴더·주요 설정 파일 목록) → **저장하지 않는다.** 필요한 기능이 분석 계약(6장)을 불러 그때 계산한다. 다시 계산이 싸고, 저장해 두면 폴더가 바뀔 때 낡는다(내 판단).
 
 폴더 맨 위(프로젝트 루트)와 한 단계 아래 하위 폴더(예: `frontend/`, `backend/`, `api/`)의 파일을 본다. 찾은 것마다 `ProcessService`/`ComposeService` 하나.
 
@@ -100,10 +117,12 @@
 
 ### 4-4. 확인 후 저장
 
-1. 실행될 명령 목록을 확인 창으로 보여 준다(기존 `summarizeCommands` + 확인 창 재사용).
-2. 확인하면 `addProject` → 초안을 넣어 `updateProject`로 폴더에 `popoling.yaml`을 쓴다.
-3. 폴더가 git 저장소(`.git` 폴더가 있음)이고 `popoling.yaml`이 추적되지 않은 새 파일이면 `.git/info/exclude`에 `popoling.yaml` 한 줄을 추가한다(이미 있으면 그대로). `.gitignore`는 건드리지 않는다. 저장소 파일이라 바꾸면 그 자체가 변경으로 보이기 때문이다.
-4. 쓰기에 실패하면 등록은 유지하고 "실행 방법을 저장하지 못했어요" 안내 + 다시 시도.
+1. 등록(`addProject`)은 분석 전에 끝난다. 이때 `popoling.yaml`은 아직 쓰지 않는다. 초안은 확인 전까지 앱 메모리에만 둔다(앱을 껐다 켜면 다시 분석).
+2. 카드의 [실행 방법 확인] → 실행될 명령 목록 확인 창(기존 `summarizeCommands` + 확인 창 재사용).
+3. 확인하면 초안을 넣어 `updateProject`로 폴더에 `popoling.yaml`을 쓴다.
+4. 폴더가 git 저장소(`.git` 폴더가 있음)이고 `popoling.yaml`이 추적되지 않은 새 파일이면 `.git/info/exclude`에 `popoling.yaml` 한 줄을 추가한다(이미 있으면 그대로). `.gitignore`는 건드리지 않는다. 저장소 파일이라 바꾸면 그 자체가 변경으로 보이기 때문이다.
+5. 확인 전 상태에서는 [시작]·[전체 실행] 대상에서 뺀다(실행 항목이 아직 없으므로 자연히 빠진다).
+6. 쓰기에 실패하면 등록은 유지하고 "실행 방법을 저장하지 못했어요" 안내 + 다시 시도.
 
 ## 5. 만드는 방법(Approaches)
 
@@ -130,28 +149,38 @@ abstract interface class ProjectDiscovery {
   Stream<DiscoveredProject> discover(List<String> roots);
 }
 
-/// 폴더 → 실행 설정 초안. 규칙 구현(project/)과 AI 구현(ai/)이 같은 모양을 돌려준다.
-class ConfigDraft {
-  final ProjectConfig config;     // about + services
-  final String source;            // 'rules' | 'ai'
+/// 분석 진행 단계. 카드에 "분석 중… 기술 스택 확인"처럼 보여 준다.
+enum AnalysisStep { stack, structure, services, done }
+
+/// 폴더 분석 결과. 규칙 구현(project/)과 AI 구현(ai/)이 같은 모양을 돌려준다.
+class ProjectAnalysis {
+  final About about;                    // stack·summary
+  final List<String> topFolders;        // 폴더 구조: 맨 위 폴더. 예: ['frontend','backend']
+  final List<String> configFiles;       // 찾은 설정 파일 상대 경로. 예: ['frontend/package.json']
+  final List<ServiceConfig> services;   // 실행 항목 초안. 못 찾으면 빈 목록
+  final String source;                  // 'rules' | 'ai'
 }
 
-abstract interface class ConfigGuesser {
-  /// 못 찾으면 services 가 빈 초안. 명령을 실행하지 않는다. 폴더 밖은 읽지 않는다.
-  Future<ConfigDraft> guess(String folderPath);
+abstract interface class ProjectAnalyzer {
+  /// 명령을 실행하지 않는다. 폴더 밖은 읽지 않는다. 아무 데도 보내지 않는다.
+  /// [onStep] 으로 진행 단계를 알린다.
+  Future<ProjectAnalysis> analyze(String folderPath, {void Function(AnalysisStep)? onStep});
 }
 ```
 
+- 다른 기능(환경 점검·AI 점검 등)도 폴더 구조가 필요하면 `ProjectAnalyzer`를 불러 쓴다.
+- 등록한 프로젝트의 분석 상태(`분석 중`·`확인 필요`·`못 찾음`)를 카드가 알 수 있게 하는 방법(이벤트 또는 조회 계약)은 builder가 기존 `events` 방식에 맞춰 정한다.
 - 이름·필드는 builder가 기존 계약 스타일에 맞춰 다듬어도 된다. 가짜 구현(`core/fakes`)과 계약 테스트(`core/testing`)를 함께 둔다.
-- AI-01은 [보내기] 확인을 받아야 하므로 `ConfigGuesser`를 바로 부르지 않고, D가 확인 창 → `LlmClient` → 초안 순으로 감싼다. 화면 연결 방식은 D와 A가 정한다.
+- AI-01은 [보내기] 확인을 받아야 하므로 `ProjectAnalyzer`를 바로 부르지 않고, D가 확인 창 → `LlmClient` → 초안 순으로 감싼다. 화면 연결 방식은 D와 A가 정한다.
 
 ## 7. 바뀌는 곳과 담당
 
 | 곳 | 내용 | 담당 |
 |---|---|---|
 | `core/` | 위 계약·모델 추가, 가짜, 계약 테스트 | A |
-| `project/` | 스캔 구현, 규칙 구현, 후보 목록 화면, 등록 화면에 [내 컴퓨터에서 찾기]·자동 채우기, `.git/info/exclude` 쓰기. **새 파일 위주**, `add_project_screen.dart`는 진입 버튼·채우기 연결만 수정 | A (B 패키지라 B에게 알림) |
-| `ai/` | AI-01: 보낼 파일 확인 → Gemini → `ConfigDraft` | D |
+| `project/` | 스캔 구현, 분석(규칙) 구현, 추가 화면의 후보 목록, 확인 창, `.git/info/exclude` 쓰기. **새 파일 위주**, `add_project_screen.dart`는 후보 목록 배치·등록 뒤 개발 홈으로 이동(지금은 `/dashboard`)만 수정 | A (B 패키지라 B에게 알림) |
+| `catalog/` | 개발 홈 카드에 `분석 중`·`실행 방법 확인 필요`·`실행 방법 못 찾음` 상태와 버튼 | A (다른 담당 코드면 고치기 전에 물음) |
+| `ai/` | AI-01: 보낼 파일 확인 → Gemini → `ProjectAnalysis`(`source: 'ai'`) | D |
 | `runner/` | 대시보드 빈 상태 문구·[실행 방법 찾기] 버튼 | A |
 | `app/` | 진짜 구현 연결(`provide`) | A |
 | 문서 | 기획서: 비목표에서 "실행 명령 자동 감지"·AI-01 제거, FR(프로젝트 찾기·자동 채우기)·AT 추가. 역할분담·일정 | A(PM) |
@@ -160,7 +189,9 @@ B에게는 새 일을 주지 않는다.
 
 ## 8. 시험(인수 테스트 후보)
 
-- 홈 아래 `~/dev/a`(`package.json`에 `dev` 스크립트), `~/dev/b`(compose), `~/dev/c`(설정 파일 없음, `.git`만)를 두고 찾기 → 3건, a·b는 실행 항목 표시, c는 "못 찾음"+[AI로 파악하기].
+- 홈 아래 `~/dev/a`(`package.json`에 `dev` 스크립트), `~/dev/b`(compose), `~/dev/c`(설정 파일 없음, `.git`만)를 두고 추가 화면을 열면 → 후보 3건(이름 + 경로).
+- 셋을 등록 → 상세 화면이 아니라 개발 홈으로 간다. 카드가 `분석 중` → a·b는 `실행 방법 확인 필요`, c는 `실행 방법 못 찾음`+[AI로 파악하기].
+- 확인 전 a의 [시작]은 막혀 있다. [실행 방법 확인] → 확인 창 → 확인 후 `popoling.yaml`이 생기고 [시작]이 열린다.
 - `node_modules` 안의 `package.json`은 찾지 않는다. 이미 등록된 폴더는 "이미 등록됨".
 - [멈추기] 후 그때까지 찾은 것만 남는다. 스캔 중에도 화면이 반응한다.
 - 등록 후 `git status`에 변경이 없다(`.git/info/exclude`에 `popoling.yaml`).
@@ -181,4 +212,4 @@ B에게는 새 일을 주지 않는다.
 - 깊이 제한·건너뛸 폴더 목록 세부, 스택 태그 이름 표기.
 - 후보 목록 화면의 세부 배치(기존 `core/ui` 컴포넌트와 목업 v2 톤을 따른다).
 - 계약 이름·필드 다듬기(추가만, 기존 계약 변경 금지).
-- 여러 개를 한꺼번에 등록할 때 확인 창을 한 번에 보여 줄지 프로젝트별로 보여 줄지(제안: 한 창에 프로젝트별로 묶어서).
+- 분석 상태를 카드에 전달하는 방식(이벤트·조회 계약).
