@@ -66,6 +66,16 @@ void main() {
     expect((await adapter.pull(mine))!.message, 'origin/main에서 받을 새 커밋이 없어요.');
   });
 
+  test('Git 탭에서 받으면 실행 이야기를 붙이지 않는다 (#84)', () async {
+    write(mine, 'new.txt', 'mine');
+    expect((await adapter.pull(mine, beforeRun: false))!.message, '커밋하지 않은 변경 1개가 있어요.');
+    File('$mine${Platform.pathSeparator}new.txt').deleteSync();
+    teammate('2');
+    expect((await adapter.pull(mine, beforeRun: false))!.message, 'origin/main에서 새 커밋 1개를 받았어요.');
+    commit(mine, 'b.txt', 'mine');
+    expect((await adapter.pull(mine, beforeRun: false))!.message, 'origin/main에서 받을 새 커밋이 없어요. 올리지 않은 내 커밋이 1개 있어요.');
+  });
+
   for (final (name, file) in [('고친 파일', 'a.txt'), ('새 파일', 'new.txt')]) {
     test('커밋하지 않은 변경($name)이 있으면 건너뛰고 파일은 그대로다 (AT-24)', () async {
       teammate('2');

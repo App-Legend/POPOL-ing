@@ -73,7 +73,11 @@ void register(AppRegistry app) {
     id: 'git',
     label: 'Git',
     order: 20,
-    build: (_, projectId) => GitTab(projectId: projectId, projects: app.read<ProjectRepository>(), git: git),
+    build: (_, projectId) => GitTab(
+        projectId: projectId,
+        projects: app.read<ProjectRepository>(),
+        git: git,
+        pull: () => orchestrator.pullNow(projectId)),
   ));
 }
 

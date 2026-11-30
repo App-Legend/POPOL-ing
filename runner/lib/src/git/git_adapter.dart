@@ -94,15 +94,19 @@ class GitAdapter {
 
   /// 안전하게 받을 수 있으면 받는다. 저장소가 아니면 null.
   /// [veto] 가 문장을 돌려주면 파일을 바꾸지 않고 그 문장으로 건너뛴다. 병합 직전에 묻는다.
-  Future<PullResult?> pull(String folder, {String? Function()? veto}) async {
+  /// [beforeRun] 이 false 면(Git 탭 [최신 코드 받기]) 문장에 실행 이야기를 붙이지 않는다.
+  Future<PullResult?> pull(String folder, {String? Function()? veto, bool beforeRun = true}) async {
+    PullResult skip(String reason) =>
+        PullResult(outcome: ItemOutcome.skipped, message: beforeRun ? '$reason 지금 코드로 실행했어요.' : reason);
     try {
-      return await _inTurn(folder, () => _pull(folder, veto));
+      return await _inTurn(folder, () => _pull(folder, veto, skip, beforeRun));
     } on Object {
-      return _skip('Git 을 실행하지 못했어요.');
+      return skip('Git 을 실행하지 못했어요.');
     }
   }
 
-  Future<PullResult?> _pull(String folder, String? Function()? veto) async {
+  Future<PullResult?> _pull(
+      String folder, String? Function()? veto, PullResult Function(String) skip, bool beforeRun) async {
     PullResult? vetoed() => switch (veto?.call()) {
           final reason? => PullResult(outcome: ItemOutcome.skipped, message: reason),
           null => null,
@@ -110,48 +114,49 @@ class GitAdapter {
     if (!await _isProjectRepository(folder)) return null;
     if (vetoed() case final skipped?) return skipped;
     if (await _hasLocalConfig(folder, _readCommands) || await _hasLocalConfig(folder, _remoteCommands)) {
-      return _skip('이 저장소의 Git 설정에 명령을 실행하는 값이 있어 자동으로 받지 않았어요. 직접 받아 주세요.');
+      return skip('이 저장소의 Git 설정에 명령을 실행하는 값이 있어 자동으로 받지 않았어요. 직접 받아 주세요.');
     }
     final before = await status(folder);
     if (before == null) return null;
-    if (before.branch == null) return _skip('브랜치가 아닌 커밋을 보고 있어요.');
-    if (before.changed > 0) return _skip('커밋하지 않은 변경 ${before.changed}개가 있어요.');
-    if (!await _hasUpstreamConfig(folder, before.branch!)) return _skip('이 브랜치에 연결된 원격 브랜치가 없어요.');
+    if (before.branch == null) return skip('브랜치가 아닌 커밋을 보고 있어요.');
+    if (before.changed > 0) return skip('커밋하지 않은 변경 ${before.changed}개가 있어요.');
+    if (!await _hasUpstreamConfig(folder, before.branch!)) return skip('이 브랜치에 연결된 원격 브랜치가 없어요.');
     switch (await _fetch(folder).timeout(timeout, onTimeout: () => null)) {
       case null:
-        return _skip('원격 저장소를 확인하는 데 오래 걸리고 있어요.');
+        return skip('원격 저장소를 확인하는 데 오래 걸리고 있어요.');
       case false:
-        return _skip('원격 저장소에 접속할 수 없어요.');
+        return skip('원격 저장소에 접속할 수 없어요.');
       case true:
     }
 
     final now = await status(folder); // 기다리는 사이 바뀌었을 수 있다
-    if (now == null || now.upstream == null) return _skip('연결된 원격 브랜치를 찾을 수 없어요.');
-    if (now.branch != before.branch || now.changed > 0) return _skip('확인하는 사이 저장소가 바뀌었어요.');
+    if (now == null || now.upstream == null) return skip('연결된 원격 브랜치를 찾을 수 없어요.');
+    if (now.branch != before.branch || now.changed > 0) return skip('확인하는 사이 저장소가 바뀌었어요.');
     if (now.behind == 0) {
       // '최신'이라고 하지 않는다. 연결된 브랜치하고만 비교했고, 내가 앞서 있을 수도 있다.
-      final mine = now.ahead > 0 ? ' 올리지 않은 내 커밋 ${now.ahead}개를 포함해 실행했어요.' : '';
+      final mine = now.ahead == 0
+          ? ''
+          : beforeRun
+              ? ' 올리지 않은 내 커밋 ${now.ahead}개를 포함해 실행했어요.'
+              : ' 올리지 않은 내 커밋이 ${now.ahead}개 있어요.';
       return PullResult(outcome: ItemOutcome.ok, message: '${now.upstream}에서 받을 새 커밋이 없어요.$mine');
     }
-    if (now.ahead > 0) return _skip('원격에 없는 내 커밋 ${now.ahead}개가 있어 바로 합칠 수 없어요.');
+    if (now.ahead > 0) return skip('원격에 없는 내 커밋 ${now.ahead}개가 있어 바로 합칠 수 없어요.');
 
     // 확인한 커밋과 받는 커밋이 같도록 번호로 고정한다. pull 을 다시 부르면 그사이 올라온 것이 섞인다.
     final target = (await _git(folder, ['rev-parse', '--verify', '@{upstream}^{commit}']))?.trim();
-    if (target == null) return _skip('연결된 원격 브랜치를 찾을 수 없어요.');
+    if (target == null) return skip('연결된 원격 브랜치를 찾을 수 없어요.');
     final config = await _git(folder, ['diff', '--no-ext-diff', '--no-renames', '--name-only', 'HEAD', target, '--', ':(icase)popoling.yaml']);
-    if (config == null) return _skip('받을 내용을 확인하지 못했어요.');
+    if (config == null) return skip('받을 내용을 확인하지 못했어요.');
     // shortcut: 설정을 다시 읽는 기능(#35)이 없어 바뀐 명령을 확인받을 수 없다. 생기면 확인 창으로 바꾼다.
-    if (config.trim().isNotEmpty) return _skip('최신 코드에서 popoling.yaml 이 바뀌었어요. 실행 명령을 확인한 뒤 직접 받아 주세요.');
+    if (config.trim().isNotEmpty) return skip('최신 코드에서 popoling.yaml 이 바뀌었어요. 실행 명령을 확인한 뒤 직접 받아 주세요.');
     if (vetoed() case final skipped?) return skipped;
     // 파일을 바꾸는 도중에 멈추면 저장소가 깨지니 시간 제한을 두지 않는다.
     final merged = await _gitWithin(folder, ['merge', '--ff-only', '--no-autostash', '--quiet', target], null);
     return merged == null
-        ? _skip('최신 코드를 합치지 못했어요.')
+        ? skip('최신 코드를 합치지 못했어요.')
         : PullResult(outcome: ItemOutcome.ok, message: '${now.upstream}에서 새 커밋 ${now.behind}개를 받았어요.');
   }
-
-  static PullResult _skip(String reason) =>
-      PullResult(outcome: ItemOutcome.skipped, message: '$reason 지금 코드로 실행했어요.');
 
   /// 같은 원격을 이미 확인하는 중이면 그 결과를 함께 쓴다. null 은 [pull] 이 시간 초과에 쓴다.
   Future<bool?> _fetch(String folder) async {

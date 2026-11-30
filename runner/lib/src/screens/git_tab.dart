@@ -4,13 +4,16 @@ import 'package:popoling_core/ui.dart';
 
 import '../git/git_adapter.dart';
 
-/// 프로젝트 화면 Git 탭(FR-19, 목업 v2 G 위쪽 "원격과 비교"). 버튼 없이 상태만 보여 준다.
+/// 프로젝트 화면 Git 탭(FR-19, 목업 v2 G 위쪽 "원격과 비교"). 상태와 [최신 코드 받기](#84).
 class GitTab extends StatefulWidget {
-  const GitTab({super.key, required this.projectId, required this.projects, required this.git});
+  const GitTab({super.key, required this.projectId, required this.projects, required this.git, this.pull});
 
   final String projectId;
   final ProjectRepository projects;
   final GitAdapter git;
+
+  /// [최신 코드 받기]. 없으면 버튼을 그리지 않는다.
+  final Future<PullResult?> Function()? pull;
 
   @override
   State<GitTab> createState() => _GitTabState();
@@ -19,20 +22,41 @@ class GitTab extends StatefulWidget {
 class _GitTabState extends State<GitTab> {
   GitStatus? _status;
   var _loaded = false;
+  var _pulling = false;
+  PullResult? _pulled;
 
   @override
   void initState() {
     super.initState();
-    () async {
-      try {
-        final p = await widget.projects.getProject(widget.projectId);
-        final s = await widget.git.status(p.folderPath);
-        if (mounted) setState(() => _status = s);
-      } catch (_) {
-        // 읽지 못하면 저장소가 아닌 것처럼 보인다
-      }
-      if (mounted) setState(() => _loaded = true);
-    }();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final p = await widget.projects.getProject(widget.projectId);
+      final s = await widget.git.status(p.folderPath);
+      if (mounted) setState(() => _status = s);
+    } catch (_) {
+      // 읽지 못하면 저장소가 아닌 것처럼 보인다
+    }
+    if (mounted) setState(() => _loaded = true);
+  }
+
+  Future<void> _pull() async {
+    setState(() => _pulling = true);
+    PullResult? r;
+    try {
+      r = await widget.pull!();
+    } catch (_) {
+      r = const PullResult(outcome: ItemOutcome.skipped, message: '프로젝트를 읽지 못했어요.');
+    }
+    await _load();
+    if (mounted) {
+      setState(() {
+        _pulling = false;
+        _pulled = r ?? const PullResult(outcome: ItemOutcome.skipped, message: '이 폴더는 Git 저장소가 아니에요.');
+      });
+    }
   }
 
   @override
@@ -67,6 +91,22 @@ class _GitTabState extends State<GitTab> {
               ]),
               style: const TextStyle(fontSize: 13.5, color: C.text2),
             ),
+          ),
+        if (widget.pull != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.divider))),
+            child: Row(children: [
+              Btn(_pulling ? '받는 중…' : '최신 코드 받기', onPressed: _pulling ? null : _pull),
+              const SizedBox(width: 14),
+              if (_pulled case final r? when !_pulling)
+                Expanded(
+                  child: Text(
+                    r.outcome == ItemOutcome.ok ? r.message : '받지 않았어요 · ${r.message}',
+                    style: TextStyle(fontSize: 13.5, color: r.outcome == ItemOutcome.ok ? C.text2 : C.muted),
+                  ),
+                ),
+            ]),
           ),
       ]),
     );
