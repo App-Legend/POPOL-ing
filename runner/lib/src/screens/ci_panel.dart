@@ -50,7 +50,13 @@ class _CiPanelState extends State<CiPanel> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final (user, report) = await (widget.ci.account(), widget.ci.pullRequests(widget.folder)).wait;
+    String? user;
+    CiReport report;
+    try {
+      (user, report) = await (widget.ci.account(), widget.ci.pullRequests(widget.folder)).wait;
+    } on Object {
+      report = const CiUnavailable(CiUnavailableReason.offline); // 계약을 어긴 예외에도 로딩에 멈추지 않게
+    }
     if (mounted) {
       setState(() {
         _user = user;
@@ -170,8 +176,9 @@ class _GitHubLoginDialogState extends State<GitHubLoginDialog> {
       _waiting = true;
       _error = null;
     });
-    await widget.copy(widget.login.userCode);
-    await widget.openUrl(Uri.parse(widget.login.verificationUri));
+    // 복사·브라우저 열기에 실패해도 코드는 창에 보이니 기다리기는 이어 간다
+    await widget.copy(widget.login.userCode).catchError((_) {});
+    await widget.openUrl(Uri.parse(widget.login.verificationUri)).catchError((_) {});
     try {
       await widget.ci.finishLogin(widget.login);
       if (mounted) Navigator.pop(context, true);

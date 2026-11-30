@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/fakes.dart';
@@ -102,4 +104,31 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('GitHub로 로그인'), findsOneWidget);
   });
+
+  testWidgets('브라우저를 열지 못해도 로그인을 이어 간다', (t) async {
+    final ci = FakeGitHubCi(reports: {'/repo': const CiPulls([])});
+    await t.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: CiPanel(ci: ci, folder: '/repo', copy: (_) async => throw StateError('clipboard'), openUrl: (_) async => throw const ProcessException('rundll32', [])),
+      ),
+    ));
+    await t.pumpAndSettle();
+    await t.tap(find.text('GitHub로 로그인'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('코드 복사하고 브라우저 열기'));
+    await t.pumpAndSettle();
+    expect(find.text('열린 PR이 없어요'), findsOneWidget);
+  });
+
+  testWidgets('읽다가 예외가 나도 로딩에 멈추지 않는다', (t) async {
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: CiPanel(ci: _ThrowingCi(), folder: '/repo', copy: (_) async {}, openUrl: (_) async {}))));
+    await t.pumpAndSettle();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.text('인터넷에 연결되지 않아 CI 결과를 읽지 못했어요'), findsOneWidget);
+  });
+}
+
+class _ThrowingCi extends FakeGitHubCi {
+  @override
+  Future<String?> account() => Future.error(StateError('keychain'));
 }

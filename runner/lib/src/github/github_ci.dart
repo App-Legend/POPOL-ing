@@ -52,8 +52,8 @@ class RunnerGitHubCi implements GitHubCi {
       final r = await _get('/user', token);
       if (r.status == 401) await tokens.delete();
       return r.status == 200 ? (r.body as Map)['login'] as String? : null;
-    } on _Offline {
-      return null;
+    } on Object {
+      return null; // 연결 실패·형식이 다른 응답·저장소 오류
     }
   }
 
@@ -129,6 +129,12 @@ class RunnerGitHubCi implements GitHubCi {
         }
         await Future.any([Future<void>.delayed(interval), cancel.future]);
       }
+    } on GitHubLoginFailed {
+      rethrow;
+    } on Object {
+      // 형식이 다른 응답(5xx HTML 등)이나 토큰 저장 실패. 반쯤 저장된 토큰은 지운다
+      await tokens.delete().catchError((_) {});
+      throw const GitHubLoginFailed(LoginFailure.offline);
     } finally {
       if (identical(_cancel, cancel)) _cancel = null;
     }

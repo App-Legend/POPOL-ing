@@ -13,6 +13,7 @@ class FakeGitHub {
   late HttpServer server;
   String token = 'gho_secret123';
   String loginReply = 'ok'; // ok | access_denied | expired_token | pending
+  bool userIsList = false; // /user 가 예상과 다른 형식으로 답한다
   int? status; // 정하면 API 요청이 모두 이 코드로 답한다
   List<Map<String, Object?>> pulls = [];
   Map<String, List<Map<String, Object?>>> checks = {};
@@ -28,7 +29,16 @@ class FakeGitHub {
     final path = q.uri.path;
     Object? body;
     var code = 200;
-    if (path == '/login/device/code') {
+    if (path == '/login/oauth/access_token' && loginReply == '503') {
+      q.response
+        ..statusCode = 503
+        ..write('<html>busy</html>');
+      await q.response.close();
+      return;
+    }
+    if (path == '/user' && userIsList && q.headers.value('authorization') == 'Bearer $token') {
+      body = [];
+    } else if (path == '/login/device/code') {
       body = {'device_code': 'dc', 'user_code': 'WDJB-MJHT', 'verification_uri': 'https://github.com/login/device', 'expires_in': 900, 'interval': 0};
     } else if (path == '/login/oauth/access_token') {
       body = loginReply == 'ok' ? {'access_token': token, 'token_type': 'bearer', 'scope': 'repo'} : {'error': loginReply == 'pending' ? 'authorization_pending' : loginReply};
@@ -242,5 +252,24 @@ void main() {
     expect(await ci.account(), isNull);
     final r = await ci.pullRequests(repo(root, 'https://github.com/o/r'));
     expect(r, isA<CiUnavailable>().having((r) => r.reason, 'reason', CiUnavailableReason.loggedOut));
+  });
+
+  test('로그인 확인 중 서버가 HTML 503 을 주면 GitHubLoginFailed(offline)', () async {
+    gh.loginReply = '503';
+    final ci = make();
+    await expectLater(ci.finishLogin(await ci.startLogin()),
+        throwsA(isA<GitHubLoginFailed>().having((e) => e.reason, 'reason', LoginFailure.offline)));
+  });
+
+  test('토큰을 저장하지 못하면 GitHubLoginFailed', () async {
+    tokens = BrokenTokenStore();
+    final ci = make();
+    await expectLater(ci.finishLogin(await ci.startLogin()), throwsA(isA<GitHubLoginFailed>()));
+  });
+
+  test('/user 응답 형식이 다르면 account 는 null', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    gh.userIsList = true;
+    expect(await make().account(), isNull);
   });
 }
