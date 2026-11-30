@@ -9,7 +9,7 @@ import 'token_store.dart';
 
 /// 포폴링 OAuth 앱의 Client ID(공개값). 팀이 GitHub 에 OAuth 앱(Device Flow 켬)을 등록하면 채운다.
 /// 비어 있으면 로그인 버튼 대신 "GitHub 연결은 준비 중이에요"를 보인다.
-const githubClientId = '';
+const githubClientId = 'Ov23lifW8STTvRPXGZAr';
 
 /// `https://github.com/o/r(.git)`, `git@github.com:o/r(.git)`, `ssh://git@github.com/o/r(.git)` 만 GitHub 로 본다.
 ({String owner, String repo})? parseGitHubRepo(String url) {
