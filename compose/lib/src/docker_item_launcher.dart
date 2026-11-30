@@ -24,6 +24,10 @@ class DockerItemLauncher implements ItemLauncher {
   final PortProbe Function() _ports;
   final DockerCli _docker;
 
+  /// 원격 port 확인에서 기다리는 시간. `PortProbe.defaultTimeout`(2초)보다 길게 둔다.
+  /// Windows 는 거부된 연결도 약 2초 다시 시도한 뒤에야 알려서, 2초면 '연결 거부'가 '응답 없음'으로 나온다.
+  static const remotePortTimeout = Duration(seconds: 3);
+
   /// Compose 프로젝트 이름의 앞부분. 사용자가 직접 띄운 compose 와 섞이지 않게 한다(CLAUDE.md).
   static const projectPrefix = 'popoling-';
 
@@ -131,7 +135,7 @@ class DockerItemLauncher implements ItemLauncher {
   Future<RemoteStatus> _checkRemote(RemoteService service) async {
     final probe = switch (service.ready) {
       HttpReady(:final url, :final expectStatus) => await _http().get(url, expectStatus: expectStatus),
-      PortReady(:final port, :final host) => await _ports().connect(port, host: host),
+      PortReady(:final port, :final host) => await _ports().connect(port, host: host, timeout: remotePortTimeout),
       _ => null,
     };
     if (probe == null) {

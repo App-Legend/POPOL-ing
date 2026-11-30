@@ -27,6 +27,10 @@ class SystemQaRunner implements QaRunner {
         _store = store,
         _now = now;
 
+  /// port 검사에서 기다리는 시간. `PortProbe.defaultTimeout`(2초)보다 길게 둔다.
+  /// Windows 는 닫힌 포트에도 약 2초 다시 시도한 뒤에야 거부를 알려서, 2초면 '연결 거부'가 '응답 없음'으로 나온다.
+  static const portTimeout = Duration(seconds: 3);
+
   /// [AppRegistry.read] 처럼 쓸 때 꺼낸다. 등록 중에는 아직 가짜일 수 있어서.
   final ProjectRepository Function() _projects;
   final HttpProbe Function() _http;
@@ -64,7 +68,7 @@ class SystemQaRunner implements QaRunner {
     try {
       probe = url != null
           ? await _http().get(url, expectStatus: check.expectStatus)
-          : await _ports().connect(port!, host: check.host);
+          : await _ports().connect(port!, host: check.host, timeout: portTimeout);
     } catch (_) {
       // 확인 기능은 예외 대신 실패 결과를 주기로 했지만(계약), 잘못된 포트 번호 등은 예외가 난다.
       // 하나 때문에 나머지 검사가 멈추지 않게 이 check 만 실패로 둔다.

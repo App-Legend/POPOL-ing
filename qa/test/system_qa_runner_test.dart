@@ -113,6 +113,14 @@ void main() {
       expect(run.results[2].failureReason, '연결 거부');
     });
 
+    test('port 검사는 Windows 거부 재시도(약 2초)보다 길게 기다린다', () async {
+      final (repo, id) = projectWith(const [CheckConfig(name: 'DB 포트', port: 3306)]);
+      final ports = _TimeoutRecorder();
+      await runnerWith(projects: repo, ports: ports).runChecks(id);
+      expect(ports.timeouts, [SystemQaRunner.portTimeout]);
+      expect(SystemQaRunner.portTimeout, greaterThan(const Duration(milliseconds: 2500)));
+    });
+
     test('확인 중 예외가 나도 멈추지 않고 그 check 만 실패로 남긴다', () async {
       final (repo, id) = projectWith(const [
         CheckConfig(name: '잘못된 포트', port: 70000),
@@ -220,4 +228,15 @@ void main() {
       expect(await runner.history(SampleProjects.popoling.id), hasLength(1));
     });
   });
+}
+
+/// connect 에 넘긴 대기 시간을 기록한다.
+class _TimeoutRecorder extends FakePortProbe {
+  final timeouts = <Duration>[];
+
+  @override
+  Future<ProbeResult> connect(int port, {String? host, Duration timeout = PortProbe.defaultTimeout}) {
+    timeouts.add(timeout);
+    return super.connect(port, host: host, timeout: timeout);
+  }
 }
