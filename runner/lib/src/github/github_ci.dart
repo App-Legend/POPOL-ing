@@ -185,6 +185,7 @@ class RunnerGitHubCi implements GitHubCi {
           head: head['ref'] as String? ?? '',
           base: (p['base'] as Map)['ref'] as String? ?? '',
           url: p['html_url'] as String? ?? '',
+          headSha: head['sha'] as String? ?? '',
           state: state,
           duration: state == CiState.running ? null : _span(runs),
           jobs: jobs,
@@ -197,6 +198,40 @@ class RunnerGitHubCi implements GitHubCi {
       // 응답 형식이 예상과 다르다. 토큰이 섞일 수 있는 원문은 남기지 않는다
       return const CiUnavailable(CiUnavailableReason.offline);
     }
+  }
+
+  @override
+  Future<MergeResult> merge(String folder, PullCi pull) async {
+    if (pull.state != CiState.passed) return const MergeResult(MergeOutcome.blocked, message: 'CI가 통과한 PR만 합칠 수 있어요');
+    final url = await git.remoteUrl(folder);
+    final repo = url == null ? null : parseGitHubRepo(url);
+    final token = await _token();
+    if (repo == null || token == null) return const MergeResult(MergeOutcome.noAccess);
+    try {
+      // sha 를 함께 보내, 화면에서 본 뒤 새 커밋이 올라왔으면 GitHub 가 409 로 거절하게 한다
+      final r = await _put('/repos/${repo.owner}/${repo.repo}/pulls/${pull.number}/merge', token,
+          {'merge_method': 'merge', if (pull.headSha.isNotEmpty) 'sha': pull.headSha});
+      if (r.status == 200) return const MergeResult(MergeOutcome.merged);
+      if (r.status == 409) return const MergeResult(MergeOutcome.changed);
+      if (r.rateLimited) return const MergeResult(MergeOutcome.blocked, message: 'GitHub 요청 한도를 넘었어요. 잠시 뒤 다시 해 주세요');
+      if (r.status == 401) {
+        await tokens.delete().catchError((_) {});
+        return const MergeResult(MergeOutcome.noAccess);
+      }
+      if (r.status == 403 || r.status == 404) return const MergeResult(MergeOutcome.noAccess);
+      return MergeResult(MergeOutcome.blocked, message: _githubMessage(r.body));
+    } on _Offline {
+      return const MergeResult(MergeOutcome.offline);
+    } on Object {
+      return const MergeResult(MergeOutcome.offline);
+    }
+  }
+
+  /// GitHub 오류 응답의 `message`(예: 필요한 승인 수). 길면 자른다.
+  static String? _githubMessage(Object? body) {
+    final m = body is Map ? body['message'] : null;
+    if (m is! String || m.isEmpty) return null;
+    return m.length > 200 ? '${m.substring(0, 200)}…' : m;
   }
 
   Future<CiReport> _denied(({int status, Object? body, bool rateLimited}) r) async {
@@ -237,7 +272,11 @@ class RunnerGitHubCi implements GitHubCi {
   Future<({int status, Object? body, bool rateLimited})> _post(String path, Map<String, String> form) =>
       _send('POST', _web.resolve(path), {'Accept': 'application/json'}, form);
 
-  Future<({int status, Object? body, bool rateLimited})> _send(String method, Uri uri, Map<String, String> headers, [Map<String, String>? form]) async {
+  Future<({int status, Object? body, bool rateLimited})> _put(String path, String token, Map<String, Object?> json) => _send(
+      'PUT', _api.resolve(path), {'Authorization': 'Bearer $token', 'Accept': 'application/vnd.github+json'}, null, json);
+
+  Future<({int status, Object? body, bool rateLimited})> _send(String method, Uri uri, Map<String, String> headers,
+      [Map<String, String>? form, Map<String, Object?>? json]) async {
     try {
       final q = await _http.openUrl(method, uri).timeout(_timeout);
       q.headers.set('User-Agent', 'popoling');
@@ -245,6 +284,10 @@ class RunnerGitHubCi implements GitHubCi {
       if (form != null) {
         q.headers.contentType = ContentType('application', 'x-www-form-urlencoded', charset: 'utf-8');
         q.write(Uri(queryParameters: form).query);
+      }
+      if (json != null) {
+        q.headers.contentType = ContentType.json;
+        q.write(jsonEncode(json));
       }
       final r = await q.close().timeout(_timeout);
       final text = await r.transform(utf8.decoder).join().timeout(_timeout);

@@ -9,7 +9,7 @@ import '../models/github_ci.dart';
 /// - 로그인은 OAuth 디바이스 로그인이고 권한은 `repo` 다(기획서 §16의 9번).
 /// - 토큰은 OS 보안 저장소에만 둔다. 화면·로그·예외 메시지에 넣지 않는다.
 /// - [pullRequests] 는 연결 실패·권한 없음도 예외 대신 [CiUnavailable] 로 돌려준다.
-/// - 내 컴퓨터의 저장소는 바꾸지 않는다(원격 주소만 읽는다).
+/// - 내 컴퓨터의 저장소는 바꾸지 않는다(원격 주소만 읽는다). 합치기는 GitHub 에서만 한다.
 abstract interface class GitHubCi {
   /// 로그인할 수 있는가. OAuth 앱을 등록하기 전(Client ID 없음)이면 false 다.
   bool get canLogin;
@@ -32,4 +32,9 @@ abstract interface class GitHubCi {
 
   /// [folder] 저장소의 열린 PR(최근순 최대 10개)과 CI 결과.
   Future<CiReport> pullRequests(String folder);
+
+  /// [pull] 을 GitHub 에서 합친다(FR-20, AT-32). 확인 창은 부르는 쪽이 띄운다.
+  /// CI 가 통과하지 않은 PR 은 GitHub 에 묻지 않고 [MergeOutcome.blocked]. [PullCi.headSha] 를 함께 보내
+  /// 그 사이 새 커밋이 올라왔으면 [MergeOutcome.changed]. 내 컴퓨터 저장소는 바꾸지 않는다. 예외 대신 결과로 돌려준다.
+  Future<MergeResult> merge(String folder, PullCi pull);
 }

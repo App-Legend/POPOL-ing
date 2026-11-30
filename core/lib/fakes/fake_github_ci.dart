@@ -25,6 +25,12 @@ class FakeGitHubCi implements GitHubCi {
   /// [cancelLogin] 을 부른 횟수(화면 테스트용).
   int cancelCalls = 0;
 
+  /// 합친 PR 번호(화면 테스트용).
+  final merged = <int>[];
+
+  /// 정하면 CI 가 통과한 PR 의 합치기가 이 결과로 끝난다.
+  MergeResult? mergeReply;
+
   var _samples = false;
 
   @override
@@ -54,6 +60,15 @@ class FakeGitHubCi implements GitHubCi {
 
   @override
   Future<void> logout() async => user = null;
+
+  @override
+  Future<MergeResult> merge(String folder, PullCi pull) async {
+    if (user == null) return const MergeResult(MergeOutcome.noAccess);
+    if (pull.state != CiState.passed) return const MergeResult(MergeOutcome.blocked, message: 'CI가 통과한 PR만 합칠 수 있어요');
+    final reply = mergeReply ?? const MergeResult(MergeOutcome.merged);
+    if (reply.outcome == MergeOutcome.merged) merged.add(pull.number);
+    return reply;
+  }
 
   @override
   Future<CiReport> pullRequests(String folder) async {
