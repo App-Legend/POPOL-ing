@@ -94,7 +94,7 @@ class AiRequestView<T extends Object> extends StatefulWidget {
   State<AiRequestView<T>> createState() => _AiRequestViewState<T>();
 }
 
-enum _Phase { loading, missingKey, keyUnreadable, ready, working, done, failed, unreadable, cancelled }
+enum _Phase { loading, missingKey, keyUnreadable, ready, preparing, working, done, failed, unreadable, cancelled }
 
 class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
   _Phase _phase = _Phase.loading;
@@ -139,11 +139,14 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
     final attempt = ++_attempt;
     final before = _phase;
     var confirmed = false;
+    // 보낼 글을 모으는 동안(예: GitHub 에서 CI 로그 읽기) 버튼을 숨겨 여러 번 누르지 않게 한다
+    _set(_Phase.preparing);
     try {
       final content = await widget.content();
       if (!mounted || attempt != _attempt) {
         return;
       }
+      _set(before); // 확인 창 뒤에는 누르기 전 화면을 둔다
       final reply = await AiSender(widget.client, keys: widget.keys).send(
         context,
         requestName: widget.requestName,
@@ -239,6 +242,7 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
           if (description != null) Text(description, style: muted),
           action(widget.startLabel, _send, primary: true),
         ],
+      _Phase.preparing => [const Text('보낼 내용을 모으는 중이에요…', style: body)],
       _Phase.working => [Text(widget.workingText, style: body), action(widget.cancelLabel, _cancel)],
       _Phase.unreadable => [const Text('AI 답을 읽지 못했어요.', style: body), action(widget.againLabel, _send)],
       _Phase.keyUnreadable => [const Text('이 컴퓨터의 보안 저장소에서 API 키를 읽지 못했어요.', style: body), action('다시 시도', _checkKey)],

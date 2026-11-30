@@ -153,6 +153,8 @@ class _CiPanelState extends State<CiPanel> {
   Widget _pull(PullCi p, {required bool first}) {
     final (label, tone) = _states[p.state]!;
     return Container(
+      // PR·커밋마다 자리를 따로 둔다. 순서가 바뀌어도 분석 결과가 그 PR 을 따라가고, 새 커밋이면 지난 분석을 버린다
+      key: ValueKey('${p.number}@${p.headSha}'),
       padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: first ? null : const BoxDecoration(border: Border(top: BorderSide(color: C.divider))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
@@ -180,8 +182,7 @@ class _CiPanelState extends State<CiPanel> {
             ),
           ),
         if (p.state == CiState.failed && widget.analysis != null)
-          // PR 마다 자리를 따로 두어, 새로고침 뒤에도 그 PR 의 분석 결과가 다른 PR 로 옮겨 가지 않게 한다
-          Padding(padding: const EdgeInsets.only(top: 6), child: KeyedSubtree(key: ValueKey(p.number), child: widget.analysis!(context, p))),
+          Padding(padding: const EdgeInsets.only(top: 6), child: widget.analysis!(context, p)),
       ]),
     );
   }

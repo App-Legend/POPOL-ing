@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_ai/ai.dart';
@@ -13,11 +15,11 @@ Finder btn(String label) => find.ancestor(of: find.text(label), matching: find.b
 Future<PullCi> failedSample(FakeGitHubCi ci) async =>
     ((await ci.pullRequests('/repo')) as CiPulls).pulls.firstWhere((p) => p.state == CiState.failed);
 
-Future<void> open(WidgetTester tester, {required LlmClient client, ApiKeyStore? keys, void Function(AnalysisRecord)? onRecord}) async {
+Future<void> open(WidgetTester tester, {required LlmClient client, ApiKeyStore? keys, void Function(AnalysisRecord)? onRecord, FakeGitHubCi? github}) async {
   tester.view.physicalSize = const Size(1280, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final ci = FakeGitHubCi.withSamples();
+  final ci = github ?? FakeGitHubCi.withSamples();
   final pull = await failedSample(ci);
   await tester.pumpWidget(MaterialApp(
     theme: buildTheme(),
@@ -74,6 +76,20 @@ void main() {
     expect(records.single.model, 'fake-model');
   });
 
+  testWidgets('GitHub 에서 로그를 읽는 동안 모으는 중이라고 보이고 버튼을 다시 누를 수 없다', (tester) async {
+    final github = SlowGitHubCi();
+    await open(tester, client: FakeLlmClient(reply: reply), github: github);
+    await tester.tap(btn('원인 분석'));
+    await tester.pump();
+    expect(find.text('보낼 내용을 모으는 중이에요…'), findsOneWidget);
+    expect(btn('원인 분석'), findsNothing);
+    github.release();
+    await tester.pumpAndSettle();
+    expect(find.text('보낼 내용을 모으는 중이에요…'), findsNothing);
+    expect(btn('보내기'), findsOneWidget);
+    expect(github.calls, 1);
+  });
+
   testWidgets('취소하면 아무것도 보내지 않는다', (tester) async {
     final client = FakeLlmClient(reply: reply);
     await open(tester, client: client);
@@ -83,4 +99,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(client.sent, isEmpty);
   });
+}
+
+/// 로그 읽기를 붙잡고 있다가 [release] 로 끝내는 가짜.
+class SlowGitHubCi extends FakeGitHubCi {
+  SlowGitHubCi() : super(user: 'u', reports: {'/repo': const CiPulls([PullCi(number: 3, title: 't', head: 'h', base: 'b', url: 'u', state: CiState.failed)])});
+  final _gate = Completer<void>();
+  var calls = 0;
+  void release() => _gate.complete();
+
+  @override
+  Future<List<CiJobLog>> failedJobLogs(String folder, PullCi pull) async {
+    calls++;
+    await _gate.future;
+    return super.failedJobLogs(folder, pull);
+  }
 }

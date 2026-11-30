@@ -23,7 +23,7 @@ class FakeGitHub {
   List<Map<String, Object?>> pulls = [];
   Map<String, List<Map<String, Object?>>> checks = {};
   Map<int, List<Map<String, Object?>>> annotations = {};
-  Map<int, String> logs = {}; // job 번호 → 로그 원문. 없으면 404
+  Map<int, Object> logs = {}; // job 번호 → 로그 원문(String 또는 바이트). 없으면 404
   String? blobAuth; // 로그 파일(리다이렉트 뒤) 요청에 붙어 온 Authorization
 
   Uri get base => Uri.parse('http://${server.address.host}:${server.port}');
@@ -51,7 +51,8 @@ class FakeGitHub {
     }
     if (path.startsWith('/blob/')) {
       blobAuth = q.headers.value('authorization');
-      q.response.write(logs[int.parse(path.split('/')[2])]);
+      final log = logs[int.parse(path.split('/')[2])];
+      log is List<int> ? q.response.add(log) : q.response.write(log);
       await q.response.close();
       return;
     }
@@ -497,6 +498,19 @@ void main() {
       gh.logs[11] = 'y' * 400;
       final one = (await make().failedJobLogs(folder, failedPull)).single.lines!.single;
       expect(one, '${'y' * 300}…');
+    });
+
+    test('UTF-8 이 아닌 바이트가 섞여도 로그를 읽는다', () async {
+      gh.logs[11] = [...utf8.encode('ok '), 0xff, ...utf8.encode('\n##[error]boom')];
+      expect((await make().failedJobLogs(folder, failedPull)).single.lines, ['ok \uFFFD', '##[error]boom']);
+    });
+
+    test('모든 실패에 붙는 .github 의 종료 코드 표시는 파일 근거로 넣지 않는다', () async {
+      gh.annotations[11] = [
+        {'path': '.github', 'start_line': 1, 'annotation_level': 'failure', 'message': 'Process completed with exit code 1.'},
+        {'path': 'lib/a.dart', 'start_line': 2, 'annotation_level': 'failure', 'message': 'm'},
+      ];
+      expect((await make().failedJobLogs(folder, failedPull)).single.annotations.map((a) => a.path), ['lib/a.dart']);
     });
 
     test('로그가 없으면(Actions 가 아닌 CI) lines 는 null 이고 오류 표시는 그대로', () async {
