@@ -6,7 +6,7 @@ import 'package:popoling_ai/ai.dart' as ai;
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
-/// 프로젝트 화면 안의 AI 자리(AI-02 실패 원인 분석, AI-03 헬스체크 요약).
+/// 프로젝트 화면 안의 AI 자리(AI-02 실패 원인 분석, AI-03 헬스체크 요약, AI-05 CI 실패 원인 분석).
 ///
 /// `runner` 는 `ai/` 를 모르므로 `app/` 이 채워 [ProjectPanels] 로 넘긴다. 구현은 등록이 끝난 뒤 그릴 때 꺼낸다.
 ProjectPanels projectPanels(AppRegistry app) {
@@ -42,6 +42,16 @@ ProjectPanels projectPanels(AppRegistry app) {
           onRecord: record,
         ),
       ]),
+    ),
+    ciFailure: (_, projectId, folder, pull) => ai.CiFailureAnalysisPanel(
+      projectId: projectId,
+      folder: folder,
+      pull: pull,
+      ci: app.read<GitHubCi>(),
+      client: app.read<LlmClient>(),
+      keys: keys,
+      checkKey: checkKey,
+      onRecord: record,
     ),
     qaSummary: (_, run) => Panel(
       title: 'AI 요약',

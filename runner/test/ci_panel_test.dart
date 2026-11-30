@@ -46,6 +46,44 @@ void main() {
     expect(opened.single.toString(), 'https://github.com/my-team/my-team-project/pull/12');
   });
 
+  testWidgets('CI 가 실패한 PR 에만 원인 분석 자리를 그린다', (t) async {
+    final seen = <int>[];
+    await t.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: CiPanel(ci: FakeGitHubCi.withSamples(), folder: '/repo', analysis: (_, p) {
+            seen.add(p.number);
+            return Text('분석 자리 #${p.number}');
+          }),
+        ),
+      ),
+    ));
+    await t.pumpAndSettle();
+    expect(find.text('분석 자리 #12'), findsOneWidget);
+    expect(find.text('분석 자리 #11'), findsNothing);
+    expect(seen.toSet(), {12});
+  });
+
+  testWidgets('새 커밋으로 다시 실패하면 그 PR 의 원인 분석 자리를 새로 만든다', (t) async {
+    PullCi failed(String sha) => PullCi(number: 5, title: 't', head: 'h', base: 'b', url: 'u', state: CiState.failed, headSha: sha);
+    final ci = FakeGitHubCi(user: 'u', reports: {'/repo': CiPulls([failed('a')])});
+    var made = 0;
+    await t.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(child: CiPanel(ci: ci, folder: '/repo', analysis: (_, p) => _Counting(() => made++))),
+      ),
+    ));
+    await t.pumpAndSettle();
+    expect(made, 1);
+    await t.tap(find.text('새로고침'));
+    await t.pumpAndSettle();
+    expect(made, 1, reason: '같은 커밋이면 분석 결과를 그대로 둔다');
+    ci.reports['/repo'] = CiPulls([failed('b')]);
+    await t.tap(find.text('새로고침'));
+    await t.pumpAndSettle();
+    expect(made, 2);
+  });
+
   testWidgets('볼 수 없는 이유를 한 줄로 보여 준다', (t) async {
     await show(t, FakeGitHubCi(user: 'u', reports: {'/repo': const CiUnavailable(CiUnavailableReason.rateLimited)}));
     expect(find.text('GitHub 요청 한도를 넘었어요. 잠시 뒤 [새로고침]을 눌러 주세요'), findsOneWidget);
@@ -217,4 +255,22 @@ void main() {
 class _ThrowingCi extends FakeGitHubCi {
   @override
   Future<String?> account() => Future.error(StateError('keychain'));
+}
+
+class _Counting extends StatefulWidget {
+  const _Counting(this.onInit);
+  final VoidCallback onInit;
+  @override
+  State<_Counting> createState() => _CountingState();
+}
+
+class _CountingState extends State<_Counting> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  Widget build(BuildContext context) => const Text('분석 자리');
 }

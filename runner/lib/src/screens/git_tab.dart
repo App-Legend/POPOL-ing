@@ -8,7 +8,7 @@ import 'ci_panel.dart';
 
 /// 프로젝트 화면 Git 탭(FR-19, 목업 v2 G 위쪽 "원격과 비교"). 상태와 [최신 코드 받기](#84).
 class GitTab extends StatefulWidget {
-  const GitTab({super.key, required this.projectId, required this.projects, required this.git, this.pull, this.ci});
+  const GitTab({super.key, required this.projectId, required this.projects, required this.git, this.pull, this.ci, this.ciFailure});
 
   final String projectId;
   final ProjectRepository projects;
@@ -19,6 +19,9 @@ class GitTab extends StatefulWidget {
 
   /// PR의 CI 결과(FR-20). 없으면 'PR과 CI' 패널을 그리지 않는다.
   final GitHubCi? ci;
+
+  /// CI 가 실패한 PR 의 [원인 분석] 자리(AI-05, `ProjectPanels.ciFailure`). 없으면 그리지 않는다.
+  final Widget Function(BuildContext context, String projectId, String folder, PullCi pull)? ciFailure;
 
   @override
   State<GitTab> createState() => _GitTabState();
@@ -128,7 +131,11 @@ class _GitTabState extends State<GitTab> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       comparePanel,
       if (h != null) ...[const SizedBox(height: 16), Panel(title: '브랜치 흐름', child: BranchGraph(history: h))],
-      if (ci != null && _folder != null) ...[const SizedBox(height: 16), CiPanel(ci: ci, folder: _folder!)],
+      if (ci != null && _folder != null) ...[const SizedBox(height: 16), CiPanel(
+            ci: ci,
+            folder: _folder!,
+            analysis: widget.ciFailure == null ? null : (c, p) => widget.ciFailure!(c, widget.projectId, _folder!, p),
+          )],
     ]);
   }
 }

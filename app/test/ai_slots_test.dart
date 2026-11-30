@@ -62,4 +62,17 @@ void main() {
     expect(tester.getTopLeft(find.text('이렇게 해 보세요')).dy, lessThan(tester.getTopLeft(find.widgetWithText(Btn, '원인 분석')).dy));
     expect(llm.sent, isEmpty);
   });
+
+  testWidgets('Git 탭의 CI 원인 분석 자리에 패널을 넣는다(AI-05)', (tester) async {
+    final ci = FakeGitHubCi.withSamples();
+    final pull = ((await ci.pullRequests('/repo')) as CiPulls).pulls.firstWhere((p) => p.state == CiState.failed);
+    final slot = projectPanels(app).ciFailure!;
+    app
+      ..provide<GitHubCi>(ci)
+      ..provide<LlmClient>(llm);
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: Scaffold(body: Builder(builder: (c) => slot(c, _id, '/repo', pull)))));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(Btn, '원인 분석'), findsOneWidget);
+    expect(llm.sent, isEmpty);
+  });
 }

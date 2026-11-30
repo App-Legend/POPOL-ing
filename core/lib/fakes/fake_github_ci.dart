@@ -6,8 +6,9 @@ import '../models/github_ci.dart';
 /// [reports] 에 넣은 폴더는 그 결과를, 없는 폴더는 로그인했으면 빈 PR 목록을 돌려준다.
 /// [loginFails] 를 정하면 다음 로그인이 그 이유로 실패한다(한 번만).
 class FakeGitHubCi implements GitHubCi {
-  FakeGitHubCi({this.user, Map<String, CiReport> reports = const {}, this.loginFails, this.canLogin = true})
-      : reports = {...reports};
+  FakeGitHubCi({this.user, Map<String, CiReport> reports = const {}, this.loginFails, this.canLogin = true, Map<int, List<CiJobLog>> jobLogs = const {}})
+      : reports = {...reports},
+        jobLogs = {...jobLogs};
 
   /// 로그인 상태이고 모든 폴더에 실패한 PR 하나와 도는 중인 PR 하나를 준다(데모 모드).
   factory FakeGitHubCi.withSamples() => FakeGitHubCi(user: 'demo-user', reports: const {}).._samples = true;
@@ -15,6 +16,9 @@ class FakeGitHubCi implements GitHubCi {
   String? user;
   final Map<String, CiReport> reports;
   LoginFailure? loginFails;
+
+  /// PR 번호별 [failedJobLogs] 결과. 없으면 실패 단계마다 로그를 못 읽은 것으로 준다.
+  final Map<int, List<CiJobLog>> jobLogs;
 
   @override
   final bool canLogin;
@@ -72,6 +76,13 @@ class FakeGitHubCi implements GitHubCi {
   }
 
   @override
+  Future<List<CiJobLog>> failedJobLogs(String folder, PullCi pull) async {
+    if (_samples && pull.number == 12) return _sampleLogs;
+    return jobLogs[pull.number] ??
+        [for (final j in pull.jobs.where((j) => j.state == CiState.failed).take(5)) CiJobLog(job: j)];
+  }
+
+  @override
   Future<CiReport> pullRequests(String folder) async {
     pullCalls++;
     if (user == null) return const CiUnavailable(CiUnavailableReason.loggedOut);
@@ -107,3 +118,20 @@ const _sample = CiPulls([
     ],
   ),
 ]);
+
+const _sampleLogs = [
+  CiJobLog(
+    job: CiJob(name: 'test (runner)', state: CiState.failed, duration: Duration(minutes: 2, seconds: 30), url: 'https://github.com/my-team/my-team-project/pull/12/checks'),
+    annotations: [CiAnnotation(path: 'runner/test/login_test.dart', line: 42, message: "Expected: '로그인'  Actual: ''")],
+    lines: [
+      '00:12 +41: 로그인 화면 [로그인] 버튼을 보여 준다',
+      '00:12 +41 -1: 로그인 화면 [로그인] 버튼을 보여 준다 [E]',
+      '  Expected: exactly one matching candidate',
+      '    Actual: _TextWidgetFinder:<Found 0 widgets with text "로그인": []>',
+      '  package:flutter_test  expect',
+      '  runner/test/login_test.dart 42:7  main.<fn>',
+      '00:13 +52 -1: Some tests failed.',
+      '##[error]Process completed with exit code 1.',
+    ],
+  ),
+];

@@ -22,6 +22,7 @@ export 'src/ai_sender.dart' show AiSender;
 export 'src/analysis_history.dart' show AnalysisHistory, AnalysisHistoryCorrupt, AnalysisKind, AnalysisOutcome, AnalysisRecord;
 export 'src/api_key_dialog.dart' show ApiKeyChange, ApiKeyCheck, ApiKeyDialog, showApiKeyDialog;
 export 'src/api_key_store.dart' show ApiKeyStore, MemoryApiKeyStore, SecureApiKeyStore;
+export 'src/ci_failure_analysis_panel.dart' show CiFailureAnalysisPanel, ciFailureRequestName;
 export 'src/failure_analysis_panel.dart' show FailureAnalysisPanel, failureAnalysisDescription, failureAnalysisRequestName;
 export 'src/failure_guide.dart' show FailureGuideCard;
 export 'src/gemini_client.dart' show GeminiFetch, GeminiHttpResponse, GeminiLlmClient, GeminiTransport;

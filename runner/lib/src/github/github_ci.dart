@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -233,6 +234,81 @@ class RunnerGitHubCi implements GitHubCi {
     }
   }
 
+  @override
+  Future<List<CiJobLog>> failedJobLogs(String folder, PullCi pull) async {
+    final failed = pull.jobs.where((j) => j.state == CiState.failed).take(5).toList();
+    final url = await git.remoteUrl(folder);
+    final repo = url == null ? null : parseGitHubRepo(url);
+    final token = await _token();
+    if (repo == null || token == null) return [for (final j in failed) CiJobLog(job: j)];
+    final base = '/repos/${repo.owner}/${repo.repo}';
+    return Future.wait([
+      for (final j in failed)
+        if (j.id == null)
+          Future.value(CiJobLog(job: j))
+        else
+          (_annotations('$base/check-runs/${j.id}/annotations?per_page=50', token), _jobLines('$base/actions/jobs/${j.id}/logs', token))
+              .wait
+              .then((r) => CiJobLog(job: j, annotations: r.$1, lines: r.$2)),
+    ]);
+  }
+
+  /// 실패(`failure`) 오류 표시만 10개까지. 읽지 못하면 빈 목록.
+  /// 모든 실패 단계에 붙는 `.github` 의 "exit code N" 표시는 고칠 파일이 아니라 뺀다.
+  Future<List<CiAnnotation>> _annotations(String path, String token) async {
+    try {
+      final r = await _get(path, token);
+      if (r.status != 200) return const [];
+      return [
+        for (final a in (r.body as List).cast<Map>().where((a) => a['annotation_level'] == 'failure' && a['path'] != '.github').take(10))
+          CiAnnotation(path: a['path'] as String? ?? '', line: (a['start_line'] as num?)?.toInt(), message: _clip(a['message'] as String? ?? '')),
+      ];
+    } on Object {
+      return const [];
+    }
+  }
+
+  /// job 로그에서 마지막 `##[error]` 줄(없으면 끝)까지 50줄. GitHub Actions 가 아니거나 읽지 못하면 null.
+  /// 로그는 수십 MB 일 수 있어 한 번에 받지 않고 줄 단위로 읽으며 50줄만 남긴다.
+  Future<List<String>?> _jobLines(String path, String token) async {
+    try {
+      // 로그는 다른 호스트(저장소 파일 주소)로 넘겨 준다. 그 주소에는 토큰을 보내지 않으려고 직접 따라간다
+      final first = await _open(_api.resolve(path), token);
+      final location = first.headers.value('location');
+      unawaited(first.drain<void>().catchError((_) {}));
+      if (first.statusCode != 302 || location == null) return null;
+      final r = await _open(Uri.parse(location), null);
+      if (r.statusCode != 200) {
+        unawaited(r.drain<void>().catchError((_) {}));
+        return null;
+      }
+      final stamp = RegExp(r'^﻿?\d{4}-\d\d-\d\dT[\d:.]+Z ?');
+      final keep = ListQueue<String>();
+      List<String>? atError;
+      // 시간 제한은 줄마다 건다(느려도 계속 오면 읽는다). 넘으면 await for 가 연결을 끊는다
+      await for (final l in r.cast<List<int>>().transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).timeout(_timeout)) {
+        final line = _clip(l.replaceFirst(stamp, ''));
+        keep.add(line);
+        if (keep.length > 50) keep.removeFirst();
+        if (line.contains('##[error]')) atError = keep.toList();
+      }
+      return atError ?? keep.toList();
+    } on Object {
+      return null;
+    }
+  }
+
+  static String _clip(String line) => line.length > 300 ? '${line.substring(0, 300)}…' : line;
+
+  /// 리다이렉트를 따라가지 않는 GET. [token] 이 null 이면 Authorization 을 붙이지 않는다. 본문은 부르는 쪽이 읽는다.
+  Future<HttpClientResponse> _open(Uri uri, String? token) async {
+    final q = await _http.getUrl(uri).timeout(_timeout);
+    q.followRedirects = false;
+    q.headers.set('User-Agent', 'popoling');
+    if (token != null) q.headers.set('Authorization', 'Bearer $token');
+    return q.close().timeout(_timeout);
+  }
+
   /// GitHub 오류 응답의 `message`(예: 필요한 승인 수). 길면 자른다.
   static String? _githubMessage(Object? body) {
     final m = body is Map ? body['message'] : null;
@@ -257,6 +333,7 @@ class RunnerGitHubCi implements GitHubCi {
     final start = DateTime.tryParse(run['started_at'] as String? ?? '');
     final end = DateTime.tryParse(run['completed_at'] as String? ?? '');
     return CiJob(
+      id: (run['id'] as num?)?.toInt(),
       name: run['name'] as String? ?? '',
       state: state,
       duration: done && start != null && end != null ? end.difference(start) : null,

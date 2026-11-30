@@ -6,7 +6,10 @@ enum CiState { passed, failed, running, none }
 
 /// CI 의 단계 하나(GitHub check run, 예: `analyze`, `test (runner)`).
 class CiJob {
-  const CiJob({required this.name, required this.state, this.duration, required this.url});
+  const CiJob({required this.name, required this.state, this.duration, required this.url, this.id});
+
+  /// GitHub check run 번호. GitHub Actions 단계면 job 번호와 같아 로그를 읽을 때 쓴다. 모르면 null.
+  final int? id;
 
   final String name;
   final CiState state;
@@ -16,6 +19,28 @@ class CiJob {
 
   /// GitHub 에서 이 단계를 보는 주소.
   final String url;
+}
+
+/// GitHub 가 실패 단계에 붙인 오류 표시(annotation). 예: `runner/test/login_test.dart:42`
+class CiAnnotation {
+  const CiAnnotation({required this.path, this.line, required this.message});
+
+  final String path;
+
+  /// 줄 번호. 모르면 null.
+  final int? line;
+  final String message;
+}
+
+/// 실패한 단계 하나의 근거(AI-05 CI 원인 분석의 재료).
+class CiJobLog {
+  const CiJobLog({required this.job, this.annotations = const [], this.lines});
+
+  final CiJob job;
+  final List<CiAnnotation> annotations;
+
+  /// 로그 끝부분(오류가 난 곳까지). 읽지 못했으면(GitHub Actions 가 아닌 CI, 연결 끊김 등) null.
+  final List<String>? lines;
 }
 
 /// 열린 PR 하나와 그 CI 결과.
