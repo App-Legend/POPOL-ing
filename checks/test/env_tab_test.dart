@@ -30,6 +30,8 @@ class _BrokenPorts implements PortProbe {
   Future<PortUsage> whoUses(int port) async => throw StateError('boom');
   @override
   Future<ProbeResult> connect(int port, {String? host, Duration timeout = const Duration(seconds: 1)}) async => throw StateError('boom');
+  @override
+  Future<PortUsage> endProcess(PortInUse usage, {bool force = false}) async => throw StateError('boom');
 }
 
 class _BrokenDiff implements EnvDiff {

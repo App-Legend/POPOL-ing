@@ -5,7 +5,7 @@ import '../models/probe.dart';
 ///
 /// - 진짜 구현: A (`runner/`)
 /// - 쓰는 곳: C(포트 확인. `PortProbe.whoUses` 결과를 그대로 넘기고, 내 항목이면 [이동]·[그 항목 중지],
-///   null 이면 외부 프로그램으로 이름·PID 만 보여준다)
+///   null 이면 외부 프로그램으로 이름·PID 와 확인 후 [종료하고 시작]을 보여준다)
 ///
 /// 지켜야 할 약속. `package:popoling_core/testing.dart` 의 [runtimeQueryContract] 로 확인한다.
 /// 1. 프로세스 항목은 포트가 맞고, PID 가 실행 기록의 프로세스 그룹(띄운 프로세스와 그 자식)에 들어 있을 때만

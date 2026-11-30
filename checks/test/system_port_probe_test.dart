@@ -96,6 +96,48 @@ void main() {
     });
   });
 
+  group('endProcess', () {
+    const java = PortInUse(8080, pid: 99, processName: 'java');
+    late _Scripted owners;
+    late List<(int, bool)> kills;
+    SystemPortProbe probe({void Function()? onKill}) => SystemPortProbe(
+          owners: owners,
+          waitFor: const Duration(milliseconds: 300),
+          kill: (pid, {required force}) async {
+            kills.add((pid, force));
+            onKill?.call();
+          },
+        );
+    setUp(() {
+      owners = _Scripted(java);
+      kills = [];
+    });
+
+    test('주인이 그대로면 신호를 보내고, 포트가 비면 PortFree', () async {
+      final after = await probe(onKill: () => owners.now = const PortFree(8080)).endProcess(java);
+      expect(after, isA<PortFree>());
+      expect(kills, [(99, false)]);
+    });
+
+    test('확인 창을 띄운 사이 주인이 바뀌었으면 끄지 않는다', () async {
+      owners.now = const PortInUse(8080, pid: 123, processName: 'node');
+      final after = await probe().endProcess(java) as PortInUse;
+      expect(after.pid, 123);
+      expect(kills, isEmpty);
+    });
+
+    test('안 꺼지면 같은 PID 를 돌려주고, force 면 강제 신호', () async {
+      final p = probe();
+      expect((await p.endProcess(java) as PortInUse).pid, 99);
+      await p.endProcess(java, force: true);
+      expect(kills, [(99, false), (99, true)]);
+    });
+
+    test('PID 를 모르면 ArgumentError', () async {
+      await expectLater(probe().endProcess(const PortInUse(8080)), throwsArgumentError);
+    });
+  });
+
   group('macOS 출력 읽기', () {
     test('lsof -F pc 에서 첫 프로세스의 PID·이름', () {
       final usage = lsofOwner('p4321\ncnode\np5555\ncother\n', 5173)!;
@@ -120,4 +162,13 @@ Future<int> _freePort() async {
 class _Unknown implements PortOwnerLookup {
   @override
   Future<PortUsage?> find(int port) async => null;
+}
+
+class _Scripted implements PortOwnerLookup {
+  _Scripted(this.now);
+
+  PortUsage now;
+
+  @override
+  Future<PortUsage?> find(int port) async => now;
 }
