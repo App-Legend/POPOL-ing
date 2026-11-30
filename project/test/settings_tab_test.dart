@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
+import 'package:popoling_project/src/file_project_repository.dart';
 import 'package:popoling_project/src/screens/settings_tab.dart';
 
 void main() {
@@ -54,6 +57,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('앱 밖에서 설정이 바뀌면 알리고, [다시 불러오기]를 누르면 새 값을 보여 준다 (FR-13)', (tester) async {
+    final repo = FakeProjectRepository.withSamples();
+    final sync = _FakeSync(repo);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SingleChildScrollView(child: SettingsTab(projectId: 'my-team-project', projects: repo, sync: sync))),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('다시 불러오기'), findsNothing);
+
+    final p = await repo.getProject('my-team-project');
+    final fresh = p.copyWith(config: p.config!.copyWith(about: const About(summary: '밖에서 고친 설명')));
+    sync.changes.add(fresh);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('앱 밖에서 popoling.yaml 이 바뀌었어요'), findsOneWidget);
+    expect(find.text('밖에서 고친 설명'), findsNothing, reason: '누르기 전에는 예전 값');
+
+    sync.next = fresh;
+    await tester.tap(find.text('다시 불러오기'));
+    await tester.pumpAndSettle();
+    expect(find.text('밖에서 고친 설명'), findsOneWidget);
+    expect(find.text('다시 불러오기'), findsNothing);
+    await sync.changes.close();
+  });
+
   testWidgets('issues', (tester) async {
     final repo = FakeProjectRepository(projects: [
       Project(
@@ -61,12 +88,26 @@ void main() {
         name: 'bad',
         folderPath: '/projects/bad',
         registeredAt: DateTime(2026),
-        configIssues: const [ConfigIssue(path: 'services[1].dependsOn', message: 'api와 web이 서로를 먼저 시작하라고 되어 있어요.')],
+        configIssues: const [ConfigIssue(path: 'services[1].dependsOn', message: 'api와 web이 서로를 먼저 시작하라고 되어 있어요.', line: 9)],
       ),
     ]);
     await pump(tester, 'bad', repo: repo);
     expect(find.text('설정 파일에 고칠 곳이 1개 있어요'), findsOneWidget);
-    expect(find.textContaining('서로를 먼저 시작하라고'), findsOneWidget);
+    expect(find.text('9번째 줄: api와 web이 서로를 먼저 시작하라고 되어 있어요.'), findsOneWidget);
     expect(find.text('메모 저장'), findsNothing, reason: '읽지 못한 설정 위에 저장하면 원래 내용이 지워진다');
   });
+}
+
+class _FakeSync implements ConfigFileSync {
+  _FakeSync(this.repo);
+
+  final FakeProjectRepository repo;
+  final changes = StreamController<Project>();
+  Project? next;
+
+  @override
+  Stream<Project> watchOutsideChanges(String id) => changes.stream;
+
+  @override
+  Future<Project> reloadConfig(String id) => repo.updateProject(next!);
 }

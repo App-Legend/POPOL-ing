@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -10,10 +11,13 @@ import '../file_project_repository.dart';
 ///
 /// `.env` 파일은 이름만 보여 주고 내용은 읽지 않는다.
 class SettingsTab extends StatefulWidget {
-  const SettingsTab({super.key, required this.projectId, required this.projects});
+  const SettingsTab({super.key, required this.projectId, required this.projects, this.sync});
 
   final String projectId;
   final ProjectRepository projects;
+
+  /// 앱 밖에서 바뀐 popoling.yaml 알아채기(FR-13). 가짜 저장소처럼 파일이 없으면 null.
+  final ConfigFileSync? sync;
 
   @override
   State<SettingsTab> createState() => _SettingsTabState();
@@ -26,6 +30,10 @@ class _SettingsTabState extends State<SettingsTab> {
   final _memo = TextEditingController();
   bool _saving = false;
 
+  /// 앱 밖에서 바뀐 popoling.yaml 이 있으면 true. [다시 불러오기]를 누르기 전까지 화면은 예전 값이다.
+  bool _changedOutside = false;
+  StreamSubscription<Project>? _outside;
+
   @override
   void initState() {
     super.initState();
@@ -34,12 +42,33 @@ class _SettingsTabState extends State<SettingsTab> {
     }, onError: (Object e) {
       if (mounted) setState(() => _error = e is PopolingException ? e.message : '설정을 읽지 못했어요.');
     });
+    // 폴더를 지켜보지 못해도(폴더가 없어짐 등) 설정 탭은 그대로 보여 준다.
+    _outside = widget.sync?.watchOutsideChanges(widget.projectId).listen((_) {
+      if (mounted) setState(() => _changedOutside = true);
+    }, onError: (Object _) {});
   }
 
   @override
   void dispose() {
+    _outside?.cancel();
     _memo.dispose();
     super.dispose();
+  }
+
+  Future<void> _reload() async {
+    try {
+      final p = await widget.sync!.reloadConfig(widget.projectId);
+      if (mounted) {
+        setState(() {
+          _changedOutside = false;
+          _show(p);
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(e is PopolingException ? e.message : '설정 파일을 다시 불러오지 못했어요.')));
+      }
+    }
   }
 
   void _show(Project p) {
@@ -80,6 +109,18 @@ class _SettingsTabState extends State<SettingsTab> {
     final about = p.about;
     String orNone(String? v) => v == null || v.isEmpty ? '아직 없어요' : v;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
+      if (_changedOutside)
+        Notice(
+          bg: C.warn.$1,
+          border: C.warn.$1,
+          icon: Icons.sync_problem,
+          iconColor: C.warn.$2,
+          trailing: [Btn('다시 불러오기', small: true, primary: true, onPressed: _reload)],
+          child: Text(
+            '앱 밖에서 popoling.yaml 이 바뀌었어요. 다시 불러오면 새 내용이 보여요. 실행 중인 항목은 다음에 시작할 때부터 새 설정을 써요.',
+            style: TextStyle(fontSize: 14, color: C.warn.$2),
+          ),
+        ),
       if (p.configIssues.isNotEmpty)
         Notice(
           bg: C.bad.$1,
@@ -89,7 +130,10 @@ class _SettingsTabState extends State<SettingsTab> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
             Text('설정 파일에 고칠 곳이 ${p.configIssues.length}개 있어요', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.bad.$2)),
             for (final i in p.configIssues)
-              Text(i.path.isEmpty ? i.message : '${i.path}: ${i.message}', style: TextStyle(fontSize: 13, color: C.bad.$2)),
+              Text(
+                i.line != null ? '${i.line}번째 줄: ${i.message}' : (i.path.isEmpty ? i.message : '${i.path}: ${i.message}'),
+                style: TextStyle(fontSize: 13, color: C.bad.$2),
+              ),
           ]),
         ),
       Panel(

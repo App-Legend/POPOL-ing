@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>demo-shop</title>
+  <style>body { font-family: sans-serif; max-width: 480px; margin: 40px auto; } li { margin: 6px 0; }</style>
+</head>
+<body>
+  <h1>demo-shop</h1>
+  <p>포폴링 데모 샘플이에요. 아래 목록은 api(8081)에서 불러와요.</p>
+  <ul id="list"><li>불러오는 중…</li></ul>
+  <script>
+    fetch('http://localhost:8081/products')
+      .then((r) => r.json())
+      .then((items) => {
+        document.getElementById('list').innerHTML = items.map((p) => `<li>${p.name} · ${p.price.toLocaleString()}원</li>`).join('');
+      })
+      .catch(() => { document.getElementById('list').innerHTML = '<li>api에 연결하지 못했어요.</li>'; });
+  </script>
+</body>
+</html>

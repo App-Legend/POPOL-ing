@@ -128,11 +128,25 @@ class DockerItemLauncher implements ItemLauncher {
     return item == null ? null : ItemRef(projectId: projectId, serviceId: item.id);
   }
 
-  Future<RemoteStatus> _checkRemote(RemoteService service) async => RemoteStatus(switch (service.ready) {
-        HttpReady(:final url, :final expectStatus) => await _http().get(url, expectStatus: expectStatus),
-        PortReady(:final port, :final host) => await _ports().connect(port, host: host),
-        _ => ProbeResult(target: service.id, ok: false, failureReason: '원격 항목은 http 또는 port 준비 조건이 필요해요'),
-      });
+  Future<RemoteStatus> _checkRemote(RemoteService service) async {
+    final probe = switch (service.ready) {
+      HttpReady(:final url, :final expectStatus) => await _http().get(url, expectStatus: expectStatus),
+      PortReady(:final port, :final host) => await _ports().connect(port, host: host),
+      _ => null,
+    };
+    if (probe == null) {
+      return RemoteStatus(
+          ProbeResult(target: service.id, ok: false, failureReason: '원격 항목은 http 또는 port 준비 조건이 필요해요'));
+    }
+    if (probe.ok) return RemoteStatus(probe);
+    return RemoteStatus(ProbeResult(
+      target: probe.target,
+      ok: false,
+      statusCode: probe.statusCode,
+      elapsed: probe.elapsed,
+      failureReason: remoteFailureReason(probe.failureReason),
+    ));
+  }
 
   Future<ComposeStatus> _status(_Compose c) async {
     final r = await c.run(['ps', '--all', '--format', 'json', ...c.service.services], action: '확인하지');
@@ -200,4 +214,17 @@ class _Compose {
     final r = await run(['config', '--services'], action: '읽지');
     return [for (final s in '${r.stdout}'.split('\n')) if (s.trim().isNotEmpty) s.trim()];
   }
+}
+
+/// 원격 연결이 안 될 때 카드에 보여 줄 쉬운 문장. 확인 기능이 준 짧은 이유는 괄호 안에 그대로 남긴다(근거).
+///
+/// 원격 서버는 포폴링이 고칠 수 없으니, 사용자가 먼저 확인할 것을 알려 준다(기획서 §6 원격 연결 안 됨).
+String remoteFailureReason(String? reason) {
+  final r = reason?.trim() ?? '';
+  if (r == '연결 거부') return '원격 서버가 연결을 받지 않아요(연결 거부). 서버가 켜져 있는지, 주소와 포트가 맞는지 확인해 주세요.';
+  if (r == '주소를 찾을 수 없음') return '원격 서버 주소를 찾을 수 없어요. 주소가 맞는지, 인터넷에 연결돼 있는지 확인해 주세요.';
+  if (r.startsWith('응답 없음')) return '원격 서버가 답하지 않아요($r). 서버가 켜져 있는지, 인터넷·VPN 연결을 확인해 주세요.';
+  if (r.startsWith('기대 ')) return '원격 서버가 예상과 다른 응답을 보냈어요($r). 서버 상태를 확인해 주세요.';
+  if (r.isEmpty) return '원격 서버에 연결하지 못했어요. 서버가 켜져 있는지, 인터넷에 연결돼 있는지 확인해 주세요.';
+  return '원격 서버에 연결하지 못했어요($r). 서버가 켜져 있는지, 인터넷에 연결돼 있는지 확인해 주세요.';
 }
