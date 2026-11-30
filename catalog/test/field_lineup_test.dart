@@ -110,6 +110,30 @@ void main() {
     expect(frameOf(tester), 1);
   });
 
+  testWidgets('좁은 창이면 접힌 채로 시작하고, 넓어지면 펼쳐진다', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final lineup = fieldLineup([entry('a', running(1))], now);
+    Widget app(bool narrow) => MaterialApp(
+          theme: buildTheme(),
+          builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(disableAnimations: true), child: child!),
+          home: Scaffold(body: Row(children: [const Spacer(), FieldPanel(lineup: lineup, narrow: narrow)])),
+        );
+    await tester.pumpWidget(app(true));
+    expect(find.byTooltip('운동장 보기'), findsOneWidget);
+
+    // 좁아도 직접 펼칠 수 있다.
+    await tester.tap(find.byTooltip('운동장 보기'));
+    await tester.pump();
+    expect(find.byTooltip('운동장 숨기기'), findsOneWidget);
+
+    await tester.pumpWidget(app(false));
+    expect(find.byTooltip('운동장 숨기기'), findsOneWidget);
+    await tester.pumpWidget(app(true));
+    expect(find.byTooltip('운동장 보기'), findsOneWidget, reason: '다시 좁아지면 다시 접힌다');
+  });
+
   testWidgets('field fits a 1280x720 window without overflow', (tester) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
