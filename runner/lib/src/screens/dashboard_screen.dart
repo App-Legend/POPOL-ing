@@ -6,10 +6,12 @@ import 'package:popoling_core/ui.dart';
 
 import '../git/git_adapter.dart';
 import '../log/log_store.dart';
+import '../usage/usage_tracker.dart';
 import 'health_section.dart';
 import 'item_log_view.dart';
 import 'item_status.dart';
 import 'project_summary.dart';
+import 'usage_panel.dart';
 
 /// 3. 프로젝트 화면(목업 v2): 머리·알림 줄·실행 흐름·탭. 카탈로그의 [열기]가 `arguments` 로 프로젝트 ID 를 넘긴다.
 ///
@@ -31,6 +33,7 @@ class DashboardScreen extends StatefulWidget {
     this.panels = const ProjectPanels(),
     this.setupPanels = const ProjectSetupPanels(),
     this.qa,
+    this.usage,
   });
 
   final String projectId;
@@ -57,6 +60,9 @@ class DashboardScreen extends StatefulWidget {
 
   /// 로그 탭 아래 헬스체크. 없으면 숨긴다.
   final QaRunner? qa;
+
+  /// 머리의 사용량 패널(FR-21). 없으면 [사용량] 버튼을 숨긴다.
+  final UsageTracker? usage;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -90,6 +96,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// 0 은 로그 탭, 그 뒤는 [DashboardScreen.tabs] 순서.
   var _tab = 0;
+
+  /// 머리의 사용량 패널을 열었다.
+  var _usageOpen = false;
 
   /// 탭 배지. 그릴 때마다 다시 점검하지 않게 한 번만 만든다.
   late final Map<String, Stream<int>> _badges = {
@@ -395,7 +404,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 [전체 종료]는 테두리형으로(목업 v2 3b).
           if (anyUp || allBusy)
             _bigButton('전체 종료', Icons.stop, _busy.contains('stopAll') || _services.isEmpty ? null : _stopAll, quiet: summary.tone == C.bad),
+          if (widget.usage != null && _services.isNotEmpty)
+            _bigButton(_usageOpen ? '사용량 닫기' : '사용량', Icons.speed, () => setState(() => _usageOpen = !_usageOpen), quiet: true),
         ]),
+        if (_usageOpen && widget.usage != null) UsagePanel(projectId: _id, services: _services, usage: widget.usage!),
         _tabBar(),
       ]),
     );

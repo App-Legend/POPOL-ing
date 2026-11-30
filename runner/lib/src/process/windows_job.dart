@@ -71,6 +71,39 @@ class WindowsJob {
     }
   }
 
+  /// Job 의 누적 CPU 시간(끝난 프로세스 포함)과 지금 든 프로세스의 메모리(작업 집합) 합(FR-21). 닫았거나 물어보지 못했으면 null.
+  ({Duration cpu, int memory})? get usage {
+    if (_closed) return null;
+    return using((arena) {
+      final info = arena<Uint8>(_accountingInfoSize);
+      if (_queryInformationJobObject(_job, _jobObjectBasicAccountingInformation, info.cast(), _accountingInfoSize, nullptr) == 0) {
+        return null;
+      }
+      // TotalUserTime·TotalKernelTime(100ns 단위)이 맨 앞 LARGE_INTEGER 두 개다.
+      final times = info.cast<Int64>();
+      final cpu = Duration(microseconds: (times[0] + times[1]) ~/ 10);
+      // JOBOBJECT_BASIC_PROCESS_ID_LIST: DWORD 두 개 뒤 ULONG_PTR 목록. 칸이 모자라 실패해도 들어간 만큼은 채워지고,
+      // 아예 실패하면 0 으로 비워 둔 개수 그대로라 메모리 0 이 된다.
+      final list = arena<Uint8>(_pidListSize);
+      _queryInformationJobObject(_job, _jobObjectBasicProcessIdList, list.cast(), _pidListSize, nullptr);
+      final count = list.cast<Uint32>()[1];
+      final pids = (list + 8).cast<Uint64>();
+      final counters = arena<Uint8>(_memoryCountersSize);
+      var memory = 0;
+      for (var i = 0; i < count; i++) {
+        final process = _openProcess(_processQueryLimitedInformation, 0, pids[i]);
+        if (process == nullptr) continue; // 그 사이 끝났다
+        try {
+          // PROCESS_MEMORY_COUNTERS(64비트): DWORD 두 개, PeakWorkingSetSize, WorkingSetSize(오프셋 16).
+          if (_getProcessMemoryInfo(process, counters.cast(), _memoryCountersSize) != 0) memory += (counters + 16).cast<Uint64>().value;
+        } finally {
+          _closeHandle(process);
+        }
+      }
+      return (cpu: cpu, memory: memory);
+    });
+  }
+
   void close() {
     if (_closed) return;
     _closed = true;
@@ -90,6 +123,14 @@ bool windowsProcessAlive(int processId) {
     _closeHandle(process);
   }
 }
+
+/// 이 컴퓨터의 실제 메모리(바이트). 물어보지 못했으면 null.
+int? windowsTotalMemory() => using((arena) {
+      // MEMORYSTATUSEX: dwLength(4), dwMemoryLoad(4), ullTotalPhys(오프셋 8). 64바이트.
+      final status = arena<Uint8>(64);
+      status.cast<Uint32>().value = 64;
+      return _globalMemoryStatusEx(status.cast()) == 0 ? null : (status + 8).cast<Uint64>().value;
+    });
 
 /// [process] 의 부모 PID. 물어보지 못했으면 null.
 int? _parentPid(Pointer<Void> process) {
@@ -111,6 +152,9 @@ const _jobObjectTerminate = 0x0008;
 const _stillActive = 259;
 const _jobObjectBasicAccountingInformation = 1;
 const _accountingInfoSize = 48;
+const _jobObjectBasicProcessIdList = 3;
+const _pidListSize = 8 + 1024 * 8;
+const _memoryCountersSize = 72;
 
 final _kernel32 = DynamicLibrary.open('kernel32.dll');
 
@@ -134,5 +178,9 @@ final _queryInformationJobObject = _kernel32.lookupFunction<
 final _ntQueryInformationProcess = DynamicLibrary.open('ntdll.dll').lookupFunction<
     Int32 Function(Pointer<Void>, Int32, Pointer<Void>, Uint32, Pointer<Uint32>),
     int Function(Pointer<Void>, int, Pointer<Void>, int, Pointer<Uint32>)>('NtQueryInformationProcess');
+final _getProcessMemoryInfo = _kernel32.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Void>, Uint32),
+    int Function(Pointer<Void>, Pointer<Void>, int)>('K32GetProcessMemoryInfo');
+final _globalMemoryStatusEx =
+    _kernel32.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('GlobalMemoryStatusEx');
 final _closeHandle =
     _kernel32.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('CloseHandle');

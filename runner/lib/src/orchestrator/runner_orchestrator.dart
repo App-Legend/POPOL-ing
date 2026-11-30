@@ -106,6 +106,14 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
           if (_launched[item] case final ProcessService service) (item: item, service: service, process: process),
       ];
 
+  /// 지금 켜져 있는, 이 객체가 띄운 Compose 항목. 사용량 패널(FR-21)이 잰다.
+  Iterable<({ItemRef item, ComposeService service})> get liveCompose => [
+        for (final MapEntry(key: item, value: service) in _launched.entries)
+          if (service is ComposeService &&
+              const {ItemState.starting, ItemState.running, ItemState.ready, ItemState.readyTimeout}.contains(stateOf(item)))
+            (item: item, service: service),
+      ];
+
   /// 앱을 다시 켜기 전에 띄운 프로세스·Compose 항목의 상태를 되살린다(FR-11). 앱 시작 때 한 번 부른다.
   ///
   /// 내가 띄운 중계라고 증명된 프로세스만 되살린다. 살아 있지만 증명할 수 없으면 확인 불가로 두고 멈추지 않는다.
