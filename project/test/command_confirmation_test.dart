@@ -62,7 +62,9 @@ services:
     command: ["npm", "start"]
 ''');
     await listFile.parent.create(recursive: true);
-    await listFile.writeAsString('[{"id":"toconfirm","name":"toconfirm","folderPath":"${dir.path}","registeredAt":"2026-11-29T00:00:00.000Z"}]');
+    await listFile.writeAsString(jsonEncode([
+      {'id': 'toconfirm', 'name': 'toconfirm', 'folderPath': dir.path, 'registeredAt': '2026-11-29T00:00:00.000Z'},
+    ]));
     final r = repo();
     final before = (await r.listProjects()).single;
     expect(before.configIssues.any(isUnconfirmedCommands), true);
