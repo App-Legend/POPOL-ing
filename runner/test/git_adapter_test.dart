@@ -240,4 +240,43 @@ void main() {
     expect((await slow.pull(mine))!.outcome, ItemOutcome.ok);
     expect(read(mine, 'a.txt'), '2');
   });
+
+  group('history', () {
+    test('브랜치 3개와 합친 지점을 읽는다 (AT-30)', () async {
+      git(mine, ['checkout', '-qb', 'dev']);
+      commit(mine, 'b.txt', 'dev1');
+      git(mine, ['checkout', '-qb', 'feat/login']);
+      commit(mine, 'c.txt', 'login1');
+      git(mine, ['checkout', '-q', 'dev']);
+      git(mine, ['merge', '-q', '--no-ff', '-m', 'merge login', 'feat/login']);
+      final h = (await adapter.history(mine))!;
+      expect(h.branches.map((b) => b.name), ['main', 'dev', 'feat/login']);
+      expect(h.current, 'dev');
+      expect(h.commits.last.subject, 'merge login');
+      expect(h.commits.last.parents, hasLength(2));
+      expect(h.commits.first.subject, '1'); // 오래된 것 먼저
+    });
+
+    test('같은 이름은 최근 끝 하나로 합친다', () async {
+      teammate('2');
+      expect(await adapter.fetch(mine), isTrue); // origin/main 이 main 보다 앞섬
+      final h = (await adapter.history(mine))!;
+      expect(h.branches.single.name, 'main');
+      expect(h.branches.single.tip, git(mine, ['rev-parse', 'origin/main']));
+    });
+
+    test('원격이 없고 detached 면 current 는 null', () async {
+      final solo = Directory(at('solo'))..createSync();
+      git(solo.path, ['init', '-q', '-b', 'main']);
+      commit(solo.path, 'a.txt', 'x');
+      git(solo.path, ['checkout', '-q', '--detach']);
+      final h = (await adapter.history(solo.path))!;
+      expect(h.current, isNull);
+      expect(h.branches.map((b) => b.name), ['main']);
+    });
+
+    test('저장소가 아니면 null', () async {
+      expect(await adapter.history((Directory(at('plain'))..createSync()).path), isNull);
+    });
+  });
 }
