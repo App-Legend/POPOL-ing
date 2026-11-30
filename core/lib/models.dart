@@ -12,6 +12,7 @@ export 'models/launch.dart';
 export 'models/errors.dart';
 export 'models/failure.dart';
 export 'models/file_commit.dart';
+export 'models/github_ci.dart';
 export 'models/llm.dart';
 export 'models/probe.dart';
 export 'models/project.dart';

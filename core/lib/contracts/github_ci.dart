@@ -1,0 +1,35 @@
+import '../models/github_ci.dart';
+
+/// GitHub 로그인과 PR 의 CI 결과(FR-20).
+///
+/// - 진짜 구현: A (`runner/`)
+/// - 쓰는 곳: A(Git 탭 'PR과 CI', AI-05 원인 분석 #97, PR 합치기)
+///
+/// 지켜야 할 약속. `package:popoling_core/testing.dart` 의 [gitHubCiContract] 로 확인한다.
+/// - 로그인은 OAuth 디바이스 로그인이고 권한은 `repo` 다(기획서 §16의 9번).
+/// - 토큰은 OS 보안 저장소에만 둔다. 화면·로그·예외 메시지에 넣지 않는다.
+/// - [pullRequests] 는 연결 실패·권한 없음도 예외 대신 [CiUnavailable] 로 돌려준다.
+/// - 내 컴퓨터의 저장소는 바꾸지 않는다(원격 주소만 읽는다).
+abstract interface class GitHubCi {
+  /// 로그인할 수 있는가. OAuth 앱을 등록하기 전(Client ID 없음)이면 false 다.
+  bool get canLogin;
+
+  /// 로그인한 GitHub 이름. 로그인하지 않았으면 null.
+  Future<String?> account();
+
+  /// 디바이스 로그인을 시작한다. 화면은 받은 코드를 보여 준다.
+  Future<DeviceLogin> startLogin();
+
+  /// 사용자가 브라우저에서 [허용]할 때까지 기다렸다가 GitHub 이름을 돌려준다.
+  /// 거절·만료·[cancelLogin]·연결 실패는 [GitHubLoginFailed] 로 끝나고 로그인되지 않는다.
+  Future<String> finishLogin(DeviceLogin login);
+
+  /// 기다리던 [finishLogin] 을 `cancelled` 로 끝낸다.
+  void cancelLogin();
+
+  /// 저장한 토큰을 지운다.
+  Future<void> logout();
+
+  /// [folder] 저장소의 열린 PR(최근순 최대 10개)과 CI 결과.
+  Future<CiReport> pullRequests(String folder);
+}
