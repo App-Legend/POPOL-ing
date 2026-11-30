@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_checks/src/screens/env_tab.dart';
@@ -23,6 +25,24 @@ class _RecordingRunner extends FakeOrchestrator {
     started.add(item);
     return super.start(item);
   }
+}
+
+/// 멈추기가 [gate] 가 풀릴 때까지 끝나지 않는다(진행 중 글자 확인용).
+class _SlowStop extends FakeOrchestrator {
+  _SlowStop(super.projects);
+  final gate = Completer<void>();
+  @override
+  Future<ItemResult> stop(ItemRef item) async {
+    await gate.future;
+    return super.stop(item);
+  }
+}
+
+/// 항목이 시작 중인데 아직 포트를 잡지 않은 상태.
+class _Starting extends FakeOrchestrator {
+  _Starting(super.projects);
+  @override
+  ItemState stateOf(ItemRef item) => ItemState.starting;
 }
 
 class _BrokenPorts implements PortProbe {
@@ -119,7 +139,7 @@ void main() {
         runner: runner,
       ),
     );
-    expect(find.text('shop-clone으로 이동'), findsOneWidget);
+    expect(find.text('shop-clone(으)로 이동'), findsOneWidget);
     expect(find.text('shop-clone / web 중지하고 web 시작'), findsOneWidget);
     expect(find.textContaining('내 다른 프로젝트'), findsOneWidget);
     await tester.tap(find.text('shop-clone / web 중지하고 web 시작'));
@@ -160,12 +180,13 @@ void main() {
         runner: runner,
       ),
     );
-    expect(find.text('중지'), findsOneWidget);
-    expect(find.text('시작'), findsWidgets);
-    await tester.tap(find.text('중지'));
+    expect(find.text('web 중지'), findsOneWidget, reason: '목업 v2: 버튼에 항목 이름');
+    final starts = find.textContaining(RegExp(r'^\S+ 시작$'));
+    expect(starts, findsWidgets);
+    await tester.tap(find.text('web 중지'));
     await tester.pumpAndSettle();
     expect(runner.stopped, [myWeb]);
-    await tester.tap(find.text('시작').first);
+    await tester.tap(starts.first);
     await tester.pumpAndSettle();
     expect(runner.started, isNotEmpty);
   });
@@ -178,7 +199,70 @@ void main() {
   testWidgets('diff rows', (tester) async {
     await pump(tester, tab(diff: FakeEnvDiff(projects, changes: {_id: [const EnvChange(name: 'node', before: '20.11.1', after: '22.3.0')]})));
     expect(find.text('1가지'), findsOneWidget);
-    expect(find.text('20.11.1 → 22.3.0'), findsOneWidget);
+    expect(find.text('달라진 것 1'), findsOneWidget);
+    expect(find.text('20.11.1'), findsOneWidget, reason: '마지막 성공 때 칸');
+  });
+
+  testWidgets('버전 표: 결과가 설치 위치 앞, 필요 버전은 읽기 쉬운 말로', (tester) async {
+    await pump(tester, tab(env: _PathChecker()));
+    final result = tester.getTopLeft(find.text('결과')).dx;
+    final path = tester.getTopLeft(find.text('설치 위치')).dx;
+    expect(result, lessThan(path));
+    expect(find.text('켜짐'), findsOneWidget, reason: 'Docker 필요 조건');
+    expect(find.textContaining(' 이상'), findsWidgets, reason: '>=20 → 20 이상');
+    expect(find.textContaining('>='), findsNothing);
+  });
+
+  testWidgets('맨 위 안내에 점검 시각', (tester) async {
+    await pump(tester, tab());
+    expect(find.textContaining(RegExp(r'비교했어요 · \d\d:\d\d에 점검')), findsOneWidget);
+  });
+
+  testWidgets('[환경 다시 점검]: 점검 중… 글자를 보여 주고, 끝나면 알린다', (tester) async {
+    await pump(tester, tab());
+    await tester.tap(find.text('환경 다시 점검'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('점검 중…'), findsOneWidget, reason: '빨리 끝나도 잠깐은 보인다');
+    expect(find.byType(LinearProgressIndicator), findsNothing, reason: '진행 막대 없이 글자만');
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+    expect(find.text('환경 다시 점검'), findsOneWidget);
+    expect(find.text('환경을 다시 점검했어요'), findsOneWidget);
+  });
+
+  testWidgets('[중지]: 누른 동안 "중지하는 중…", 끝나면 결과 알림', (tester) async {
+    final runner = _SlowStop(projects);
+    const myWeb = ItemRef(projectId: _id, serviceId: 'web');
+    await pump(
+      tester,
+      tab(
+        ports: FakePortProbe(inUse: [const PortInUse(5173, pid: 10, processName: 'node')]),
+        runtime: FakeRuntimeQuery(owned: [(port: 5173, pid: 10, item: myWeb)]),
+        runner: runner,
+      ),
+    );
+    await tester.tap(find.text('web 중지'));
+    await tester.pump();
+    expect(find.text('web 중지하는 중…'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget, reason: '버튼 안에 도는 동그라미');
+    runner.gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('web을(를) 중지했어요'), findsOneWidget);
+  });
+
+  testWidgets('켜져 있는데 포트가 아직 비어 있으면 버튼이 사라지지 않고 [중지]', (tester) async {
+    await pump(tester, tab(runner: _Starting(projects)));
+    expect(find.text('web 중지'), findsOneWidget);
+    expect(find.text('web 시작'), findsNothing);
+  });
+
+  testWidgets('항목 상태가 바뀌면 포트 표를 다시 그린다(앱을 켠 뒤 실행 기록을 되찾을 때 등)', (tester) async {
+    final runner = FakeOrchestrator(projects);
+    await pump(tester, tab(runner: runner));
+    expect(find.text('web 시작'), findsOneWidget);
+    await runner.start(const ItemRef(projectId: _id, serviceId: 'web'));
+    await tester.pumpAndSettle();
+    expect(find.text('web 중지'), findsOneWidget);
   });
 
   testWidgets('port probe throws shows unknown, not free', (tester) async {

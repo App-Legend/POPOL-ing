@@ -7,7 +7,7 @@ sealed class PortAction {
   const PortAction();
 }
 
-/// 이 프로젝트 항목이 쓰고 있다: [중지]
+/// 이 프로젝트 항목이 쓰고 있거나 켜져 있다: [중지]
 final class StopMine extends PortAction {
   const StopMine(this.item);
   final ItemRef item;
@@ -42,6 +42,8 @@ PortAction? portActionFor({
     PortInUse() when owner != null && owner.projectId == projectId => StopMine(owner),
     PortInUse() when owner != null => OtherProject(owner: owner, mine: mine),
     PortFree() when !mineUp => StartMine(mine),
+    // 켜져 있지만 아직 포트를 잡기 전(시작 직후 등): 버튼이 사라지지 않게 [중지]를 그대로 준다.
+    PortFree() => StopMine(mine),
     _ => null,
   };
 }
