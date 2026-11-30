@@ -130,9 +130,10 @@ class _GraphPainter extends CustomPainter {
     for (final e in layout.edges) {
       final a = _at(e.fromLane, e.fromColumn), b = _at(e.toLane, e.toColumn);
       final path = Path()..moveTo(a.dx, a.dy);
+      final branchOff = commits[e.toColumn].parents.first == commits[e.fromColumn].id;
       if (e.fromLane == e.toLane) {
         path.lineTo(b.dx, b.dy);
-      } else if (commits[e.toColumn].parents.first == commits[e.fromColumn].id) {
+      } else if (branchOff) {
         // 갈라짐: 부모 바로 옆에서 꺾고 새 줄을 따라간다
         path
           ..cubicTo(a.dx + _col / 2, a.dy, a.dx + _col / 2, b.dy, a.dx + _col, b.dy)
@@ -143,7 +144,8 @@ class _GraphPainter extends CustomPainter {
           ..lineTo(b.dx - _col, a.dy)
           ..cubicTo(b.dx - _col / 2, a.dy, b.dx - _col / 2, b.dy, b.dx, b.dy);
       }
-      canvas.drawPath(path, Paint()..color = _color(e.fromLane == e.toLane ? e.toLane : e.fromLane)..style = PaintingStyle.stroke..strokeWidth = 2);
+      // 선은 그 선이 이어 가는 브랜치 색: 갈라짐은 새 브랜치, 합침은 합쳐지는 브랜치
+      canvas.drawPath(path, Paint()..color = _color(branchOff ? e.toLane : e.fromLane)..style = PaintingStyle.stroke..strokeWidth = 2);
     }
     for (final d in layout.dots) {
       final p = _at(d.lane, d.column), paint = Paint()..color = _color(d.lane);
