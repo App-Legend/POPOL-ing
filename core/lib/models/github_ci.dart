@@ -73,6 +73,9 @@ enum CiUnavailableReason {
 
   /// 인터넷에 연결되지 않았다.
   offline,
+
+  /// GitHub 요청 한도를 넘었다. 다시 로그인해도 풀리지 않고 시간이 지나면 풀린다.
+  rateLimited,
 }
 
 /// `GitHubCi.pullRequests` 의 결과.
@@ -120,14 +123,25 @@ class DeviceLogin {
 }
 
 /// 로그인이 끝나지 못한 이유.
-enum LoginFailure { denied, expired, cancelled, offline }
+enum LoginFailure {
+  denied,
+  expired,
+  cancelled,
+  offline,
+
+  /// GitHub 가 로그인 요청 자체를 받지 않았다(Device Flow 꺼짐, Client ID 틀림 등). [GitHubLoginFailed.code] 에 GitHub 의 오류 이름.
+  rejected,
+}
 
 /// 로그인 실패. 메시지에 토큰이나 코드를 넣지 않는다.
 class GitHubLoginFailed implements Exception {
-  const GitHubLoginFailed(this.reason);
+  const GitHubLoginFailed(this.reason, {this.code});
 
   final LoginFailure reason;
 
+  /// GitHub 가 준 오류 이름(예: `device_flow_disabled`). 원인을 찾기 쉽게 화면에 함께 보인다. 비밀값은 들어가지 않는다.
+  final String? code;
+
   @override
-  String toString() => 'GitHubLoginFailed(${reason.name})';
+  String toString() => 'GitHubLoginFailed(${reason.name}${code == null ? '' : ', $code'})';
 }

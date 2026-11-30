@@ -9,6 +9,15 @@ import '../github/open_url.dart';
 const githubNotReady = 'GitHub 연동은 준비 중이에요';
 const githubOffline = '인터넷에 연결되지 않아 GitHub에 연결하지 못했어요';
 
+/// 연동 실패 이유를 화면 문구로.
+String loginFailureText(GitHubLoginFailed e) => switch (e.reason) {
+      LoginFailure.denied => '연동을 허용하지 않았어요',
+      LoginFailure.expired => '코드 시간이 지났어요. 창을 닫고 다시 눌러 주세요',
+      LoginFailure.rejected => 'GitHub가 연동 요청을 받지 않았어요 (${e.code ?? '알 수 없음'}). 팀의 OAuth 앱 설정을 확인해 주세요',
+      LoginFailure.cancelled => '연동을 취소했어요',
+      LoginFailure.offline => githubOffline,
+    };
+
 Future<void> _copy(String text) => Clipboard.setData(ClipboardData(text: text));
 
 /// 연동 창을 띄우고, 연동되면 true. 코드를 받지 못하면 알림 줄을 보이고 false.
@@ -17,6 +26,9 @@ Future<bool> connectGitHub(BuildContext context, GitHubCi ci,
   final DeviceLogin login;
   try {
     login = await ci.startLogin();
+  } on GitHubLoginFailed catch (e) {
+    if (context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(loginFailureText(e))));
+    return false;
   } on Object {
     if (context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text(githubOffline)));
     return false;
@@ -198,12 +210,7 @@ class _GitHubLoginDialogState extends State<GitHubLoginDialog> {
       if (!mounted || e.reason == LoginFailure.cancelled) return;
       setState(() {
         _waiting = false;
-        _error = switch (e.reason) {
-          LoginFailure.denied => '로그인을 허용하지 않았어요',
-          LoginFailure.expired => '코드 시간이 지났어요. 창을 닫고 다시 눌러 주세요',
-          _ => githubOffline,
-        };
-      });
+        _error = loginFailureText(e);      });
     }
   }
 

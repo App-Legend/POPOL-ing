@@ -70,7 +70,10 @@ class RunnerGitHubCi implements GitHubCi {
   Future<DeviceLogin> startLogin() async {
     try {
       final r = await _post('/login/device/code', {'client_id': clientId, 'scope': 'repo'});
-      final b = r.body as Map;
+      final b = r.body;
+      if (r.status != 200 || b is! Map || b['error'] != null) {
+        throw GitHubLoginFailed(LoginFailure.rejected, code: _errorName(b) ?? 'HTTP ${r.status}');
+      }
       return DeviceLogin(
         userCode: b['user_code'] as String,
         verificationUri: b['verification_uri'] as String,
@@ -78,10 +81,12 @@ class RunnerGitHubCi implements GitHubCi {
         interval: Duration(seconds: (b['interval'] as num?)?.toInt() ?? 5),
         deviceCode: b['device_code'] as String,
       );
+    } on GitHubLoginFailed {
+      rethrow;
     } on _Offline {
       throw const GitHubLoginFailed(LoginFailure.offline);
     } on Object {
-      throw const GitHubLoginFailed(LoginFailure.offline); // 응답 형식이 다르면 연결 문제로 본다
+      throw const GitHubLoginFailed(LoginFailure.rejected, code: '응답 형식이 달라요');
     }
   }
 
@@ -125,7 +130,7 @@ class RunnerGitHubCi implements GitHubCi {
           case 'expired_token':
             throw const GitHubLoginFailed(LoginFailure.expired);
           default:
-            throw const GitHubLoginFailed(LoginFailure.denied);
+            throw GitHubLoginFailed(LoginFailure.rejected, code: _errorName(b) ?? '알 수 없는 응답');
         }
         await Future.any([Future<void>.delayed(interval), cancel.future]);
       }
@@ -138,6 +143,12 @@ class RunnerGitHubCi implements GitHubCi {
     } finally {
       if (identical(_cancel, cancel)) _cancel = null;
     }
+  }
+
+  /// GitHub 오류 응답의 `error` 이름. 짧은 영문 식별자만 받는다(비밀값이 섞이지 않게).
+  static String? _errorName(Object? body) {
+    final e = body is Map ? body['error'] : null;
+    return e is String && RegExp(r'^[a-z_]{1,64}$').hasMatch(e) ? e : null;
   }
 
   @override
@@ -159,12 +170,12 @@ class RunnerGitHubCi implements GitHubCi {
     try {
       final base = '/repos/${repo.owner}/${repo.repo}';
       final r = await _get('$base/pulls?state=open&sort=updated&direction=desc&per_page=10', token);
-      if (r.status != 200) return await _denied(r.status);
+      if (r.status != 200) return await _denied(r);
       final pulls = <PullCi>[];
       for (final p in (r.body as List).cast<Map>()) {
         final head = p['head'] as Map;
         final c = await _get('$base/commits/${head['sha']}/check-runs?per_page=100', token);
-        if (c.status != 200) return await _denied(c.status);
+        if (c.status != 200) return await _denied(c);
         final runs = ((c.body as Map)['check_runs'] as List).cast<Map>();
         final jobs = [for (final run in runs) _job(run)];
         final state = ciStateOf(jobs);
@@ -188,7 +199,9 @@ class RunnerGitHubCi implements GitHubCi {
     }
   }
 
-  Future<CiReport> _denied(int status) async {
+  Future<CiReport> _denied(({int status, Object? body, bool rateLimited}) r) async {
+    final status = r.status;
+    if (r.rateLimited) return const CiUnavailable(CiUnavailableReason.rateLimited);
     if (status == 401) await tokens.delete();
     return CiUnavailable(status == 401 || status == 403 || status == 404 ? CiUnavailableReason.noAccess : CiUnavailableReason.offline);
   }
@@ -218,13 +231,13 @@ class RunnerGitHubCi implements GitHubCi {
     return ends.reduce((a, b) => a.isAfter(b) ? a : b).difference(starts.reduce((a, b) => a.isBefore(b) ? a : b));
   }
 
-  Future<({int status, Object? body})> _get(String path, String token) =>
+  Future<({int status, Object? body, bool rateLimited})> _get(String path, String token) =>
       _send('GET', _api.resolve(path), {'Authorization': 'Bearer $token', 'Accept': 'application/vnd.github+json'});
 
-  Future<({int status, Object? body})> _post(String path, Map<String, String> form) =>
+  Future<({int status, Object? body, bool rateLimited})> _post(String path, Map<String, String> form) =>
       _send('POST', _web.resolve(path), {'Accept': 'application/json'}, form);
 
-  Future<({int status, Object? body})> _send(String method, Uri uri, Map<String, String> headers, [Map<String, String>? form]) async {
+  Future<({int status, Object? body, bool rateLimited})> _send(String method, Uri uri, Map<String, String> headers, [Map<String, String>? form]) async {
     try {
       final q = await _http.openUrl(method, uri).timeout(_timeout);
       q.headers.set('User-Agent', 'popoling');
@@ -241,7 +254,9 @@ class RunnerGitHubCi implements GitHubCi {
       } on FormatException {
         body = null;
       }
-      return (status: r.statusCode, body: body);
+      // 요청 한도 초과는 403·429 에 남은 횟수 0 으로 온다
+      final limited = (r.statusCode == 403 || r.statusCode == 429) && r.headers.value('x-ratelimit-remaining') == '0';
+      return (status: r.statusCode, body: body, rateLimited: limited);
     } on SocketException {
       throw const _Offline();
     } on HandshakeException {

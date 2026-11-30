@@ -26,6 +26,7 @@ const _reasons = {
   CiUnavailableReason.loggedOut: 'PR의 CI 결과를 보려면 GitHub를 연동해 주세요',
   CiUnavailableReason.noAccess: '이 저장소의 PR을 볼 수 없어요. GitHub를 다시 연동해 주세요',
   CiUnavailableReason.offline: '인터넷에 연결되지 않아 CI 결과를 읽지 못했어요',
+  CiUnavailableReason.rateLimited: 'GitHub 요청 한도를 넘었어요. 잠시 뒤 [새로고침]을 눌러 주세요',
 };
 
 const _states = {
@@ -79,6 +80,8 @@ class _CiPanelState extends State<CiPanel> {
   @override
   Widget build(BuildContext context) {
     final r = _report;
+    // GitHub 저장소가 아니면 볼 것이 없으니 패널을 숨긴다(리뷰 반영)
+    if (r case CiUnavailable(reason: CiUnavailableReason.notGitHub)) return const SizedBox.shrink();
     return Panel(
       title: 'PR과 CI',
       subtitle: _user == null ? null : 'GitHub: $_user',
