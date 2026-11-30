@@ -61,6 +61,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
   /// 요청 자체가 예외로 끝난 프로젝트. 원인 볼 실행 결과가 없으니 다시 실행할 수 있게 둔다.
   final Set<String> _requestFailed = {};
 
+  /// 사용자가 끌어서 정한 운동장 폭. [CatalogScreen.layout] 에 저장한다.
+  double? _fieldWidth;
+
   /// 프로젝트 ID → 묶음·고정. [CatalogScreen.layout] 에서 읽는다.
   Map<String, HomePlacement> _placements = const {};
 
@@ -69,6 +72,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
   @override
   void initState() {
     super.initState();
+    widget.layout?.fieldWidth().then((w) {
+      if (mounted && w != null) setState(() => _fieldWidth = w);
+    });
     widget.layout?.load().then((p) {
       if (mounted) setState(() => _placements = p);
     });
@@ -187,9 +193,18 @@ class _CatalogScreenState extends State<CatalogScreen> {
     );
   }
 
-  /// 오른쪽 운동장: 레인 4개(실행 중·실패·중지·실행 방법 없음 순)와 벤치(오래된 프로젝트).
+  /// 오른쪽 운동장: 레인 6개(실패·실행 중)·출발 대기·벤치(오래된 프로젝트). 캐릭터를 누르면 그 프로젝트를 연다.
   Widget _field(List<Project> projects, DateTime now, bool narrow) =>
-      FieldPanel(lineup: fieldLineup([for (final p in projects) CatalogEntry(p, _runs[p.id] ?? RunInfo.none)], now), narrow: narrow);
+      FieldPanel(
+        lineup: fieldLineup([for (final p in projects) CatalogEntry(p, _runs[p.id] ?? RunInfo.none)], now),
+        narrow: narrow,
+        onOpen: (id) => _open('/dashboard', id),
+        width: _fieldWidth ?? FieldPanel.defaultWidth,
+        onWidthChanged: (w) {
+          _fieldWidth = w;
+          widget.layout?.setFieldWidth(w);
+        },
+      );
 
   List<Widget> _catalog(List<Project> projects, DateTime now) {
     final entries = [for (final p in projects) CatalogEntry(p, _runs[p.id] ?? RunInfo.none)];

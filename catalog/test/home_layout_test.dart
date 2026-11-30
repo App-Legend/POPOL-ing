@@ -21,6 +21,21 @@ void main() {
     expect(again['shop-clone']!.pinned, isTrue);
   });
 
+  test('운동장 폭도 다시 켜도 남고, 묶음·고정을 지우지 않는다', () async {
+    final store = HomeLayoutStore(() async => file);
+    await store.setGroup('shop-clone', HomeGroup.team);
+    await store.setFieldWidth(360);
+    await store.setPinned('shop-clone', true);
+    final again = HomeLayoutStore(() async => file);
+    expect(await again.fieldWidth(), 360);
+    expect((await again.load())['shop-clone']!.group, HomeGroup.team);
+    expect((await again.load()).keys, ['shop-clone'], reason: '폭은 프로젝트 목록에 섞이지 않는다');
+  });
+
+  test('운동장 폭을 정한 적이 없으면 null', () async {
+    expect(await HomeLayoutStore(() async => file).fieldWidth(), isNull);
+  });
+
   test('clearing both removes the entry', () async {
     final store = HomeLayoutStore(() async => file);
     await store.setPinned('a', true);
