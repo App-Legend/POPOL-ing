@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_ai/ai.dart';
 import 'package:popoling_ai/src/app_settings_screen.dart';
+import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/ui.dart';
 
@@ -69,6 +70,22 @@ void main() {
     expect(find.textContaining('••••••••3F2A'), findsOneWidget);
     expect(find.text('API 키를 저장했어요.'), findsOneWidget);
     expectNoRawKey(tester);
+  });
+
+  testWidgets('GitHub 연동 자리가 있으면 패널로 보여 주고, 없으면 숨긴다', (tester) async {
+    await open(tester, MemoryApiKeyStore());
+    expect(find.text('GitHub 연동'), findsNothing);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: AppSettingsScreen(
+        keys: MemoryApiKeyStore(),
+        client: FakeLlmClient(),
+        panels: AppSettingsPanels(github: (_) => const Text('github-slot')),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('GitHub 연동'), findsOneWidget);
+    expect(find.text('github-slot'), findsOneWidget);
   });
 }
 
