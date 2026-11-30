@@ -29,6 +29,7 @@ class DashboardScreen extends StatefulWidget {
     this.launcher,
     this.tabs = const [],
     this.panels = const ProjectPanels(),
+    this.setupPanels = const ProjectSetupPanels(),
     this.qa,
   });
 
@@ -50,6 +51,9 @@ class DashboardScreen extends StatefulWidget {
 
   /// 실패 안내 자리 등 다른 기능이 채우는 자리.
   final ProjectPanels panels;
+
+  /// 등록 분석(FR-23): 실행 항목이 없을 때의 상태 위젯과 머리 구조 요약.
+  final ProjectSetupPanels setupPanels;
 
   /// 로그 탭 아래 헬스체크. 없으면 숨긴다.
   final QaRunner? qa;
@@ -355,6 +359,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ]),
                 ),
               Text(sentence, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: sentenceColor)),
+              ?widget.setupPanels.headline?.call(context, p),
+              if (_services.isEmpty) ?widget.setupPanels.setup?.call(context, p),
               Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 if (about?.summary case final summary?) Text(summary, style: muted),
                 if (repo != null) ...[const Text('·', style: muted), const Text('저장소', style: TextStyle(fontSize: 13, color: C.primary))],
@@ -403,7 +409,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// 머리 요약 문장. 예: `4개 중 3개 준비 완료 · web 항목을 시작하지 못했어요`
   String _sentence(List<ItemState> states) {
-    if (_services.isEmpty) return '실행 항목이 아직 없어요. popoling.yaml 에 실행 방법을 적어 주세요.';
+    if (_services.isEmpty) {
+      return widget.setupPanels.setup != null ? '실행 방법을 아직 못 찾았어요.' : '실행 항목이 아직 없어요. popoling.yaml 에 실행 방법을 적어 주세요.';
+    }
     final n = states.length;
     final k = states.where((s) => s == ItemState.ready || s == ItemState.connected).length;
     final failed = [for (final (i, s) in _services.indexed) if (states[i].isFailure || states[i] == ItemState.portBusy) s.id];

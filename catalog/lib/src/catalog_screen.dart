@@ -18,7 +18,7 @@ import 'stale_check.dart';
 /// [프로젝트 추가] `/add-project`. 목업 v2 개발 홈.
 /// 카드의 [전체 실행]·[전체 종료]는 [runner] 에 맡기고, 실패하면 카드에 한 줄로 남긴다.
 class CatalogScreen extends StatefulWidget {
-  const CatalogScreen({super.key, required this.projects, required this.runs, required this.runner, this.env, this.qa, this.layout, this.clock});
+  const CatalogScreen({super.key, required this.projects, required this.runs, required this.runner, this.env, this.qa, this.layout, this.setup, this.clock});
 
   final ProjectRepository projects;
   final RunInfoSource runs;
@@ -30,6 +30,9 @@ class CatalogScreen extends StatefulWidget {
 
   /// 홈 묶음·고정(FR-14). 없으면 카드에 핀·묶음 버튼이 없고 한 목록으로 보인다.
   final HomeLayoutStore? layout;
+
+  /// 실행 항목이 없는 카드에 등록 분석 상태를 끼울 자리(FR-23). 없으면 "실행 방법 없음" 그대로.
+  final ProjectSetupPanels? setup;
 
   /// 지금 시각. 테스트에서 고정한다.
   final DateTime Function()? clock;
@@ -420,6 +423,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
     // 명령을 아직 확인하지 않은 것(#34)은 고칠 곳이 아니라 확인할 것이라 따로 센다. 진짜 설정 오류가 먼저다.
     final issues = p.configIssues.where((i) => !i.isUnconfirmedCommands).length;
     final needsConfirm = issues == 0 && !e.isRunning && p.configIssues.any((i) => i.isUnconfirmedCommands);
+    // 실행 항목이 없으면 등록 분석(FR-23) 상태를 끼운다
+    final setup = !hasServices && issues == 0 && !needsConfirm ? widget.setup?.setup : null;
     final chip = issues > 0
         ? const StatusChip('설정 오류', C.bad)
         : needsConfirm
@@ -451,7 +456,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
           Expanded(
             child: Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
               Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              chip,
+              if (setup == null) chip,
             ]),
           ),
           if (widget.layout != null) ..._placementButtons(p),
@@ -473,6 +478,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
           Text('설정 파일에 고칠 곳이 $issues개 있어요. [열기]를 눌러 설정 탭에서 확인해 주세요.', style: TextStyle(fontSize: 13.5, color: C.bad.$2))
         else if (needsConfirm)
           Text('처음 실행하기 전에 실행할 명령을 확인해 주세요. [명령 확인]을 누르면 프로젝트 화면이 열려요.', style: TextStyle(fontSize: 13.5, color: C.warn.$2))
+        else if (setup != null)
+          setup(context, p)
         else if (!hasServices)
           const Text('실행 항목이 아직 없어요', style: small)
         else if (last != null)

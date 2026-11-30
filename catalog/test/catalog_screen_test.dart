@@ -20,7 +20,7 @@ class Opened {
 }
 
 Future<Opened> open(WidgetTester tester,
-    {ProjectRepository? projects, RunInfoSource? runs, Orchestrator? runner, EnvChecker? env, QaRunner? qa, HomeLayoutStore? layout, double width = 1280}) async {
+    {ProjectRepository? projects, RunInfoSource? runs, Orchestrator? runner, EnvChecker? env, QaRunner? qa, HomeLayoutStore? layout, ProjectSetupPanels? setup, double width = 1280}) async {
   tester.view.physicalSize = Size(width, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -43,6 +43,7 @@ Future<Opened> open(WidgetTester tester,
       env: env,
       qa: qa,
       layout: layout,
+      setup: setup,
       clock: () => now,
     ),
     routes: {for (final r in ['/dashboard', '/settings', '/add-project']) r: page(r)},
@@ -407,6 +408,14 @@ void main() {
       expect(inCard('popoling', find.text('실행하지 못했어요.')), findsOneWidget);
       expect(inCard('popoling', find.text('전체 실행')), findsOneWidget, reason: '다시 시도할 수 있다');
     });
+  });
+
+  testWidgets('실행 항목이 없고 setup 자리가 있으면 그 위젯을 보이고 "실행 방법 없음" 칩은 없다', (tester) async {
+    await open(tester, setup: ProjectSetupPanels(setup: (_, p) => Text('분석 위젯 ${p.id}')));
+    expect(inCard('algo-study', find.text('분석 위젯 algo-study')), findsOneWidget);
+    expect(inCard('algo-study', find.text('실행 방법 없음')), findsNothing);
+    expect(inCard('algo-study', find.text('실행 항목이 아직 없어요')), findsNothing);
+    expect(inCard('my-team-project', find.textContaining('분석 위젯')), findsNothing);
   });
 }
 

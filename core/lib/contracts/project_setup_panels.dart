@@ -1,0 +1,14 @@
+import 'package:flutter/widgets.dart';
+
+import '../models/project.dart';
+
+/// 등록 분석(FR-23) 위젯을 끼울 자리. `project/` 가 채워 `provide` 한다. 없으면 자리를 숨기고 지금 화면 그대로.
+class ProjectSetupPanels {
+  const ProjectSetupPanels({this.setup, this.headline});
+
+  /// 실행 항목이 없는 프로젝트의 카드·대시보드 빈 자리: 분석 상태와 [실행 방법 확인] 등.
+  final Widget Function(BuildContext context, Project project)? setup;
+
+  /// 프로젝트 화면 머리의 구조 한 줄 요약. 예: `React · Spring Boot · MySQL · API 12개`
+  final Widget Function(BuildContext context, Project project)? headline;
+}

@@ -29,6 +29,7 @@ void register(AppRegistry app) {
       runner: app.read<Orchestrator>(),
       env: _tryRead<EnvChecker>(app),
       qa: _tryRead<QaRunner>(app),
+      setup: _tryRead<ProjectSetupPanels>(app),
       layout: _layout[app] ??= HomeLayoutStore(
         () async => File('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}home-layout.json'),
       ),
