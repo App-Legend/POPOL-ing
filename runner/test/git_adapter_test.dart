@@ -257,13 +257,40 @@ void main() {
       expect(h.commits.first.subject, '1'); // 오래된 것 먼저
     });
 
-    test('같은 이름은 최근 끝 하나로 합친다', () async {
+    test('로컬과 원격 끝이 갈라져도 둘 다 읽는다 (올리지 않은 커밋이 사라지지 않게)', () async {
       teammate('2');
-      expect(await adapter.fetch(mine), isTrue); // origin/main 이 main 보다 앞섬
+      commit(mine, 'mine.txt', 'unpushed');
+      expect(await adapter.fetch(mine), isTrue);
       final h = (await adapter.history(mine))!;
-      expect(h.branches.single.name, 'main');
-      expect(h.branches.single.tip, git(mine, ['rev-parse', 'origin/main']));
+      expect(h.branches.map((b) => b.name).toSet(), {'main'});
+      expect(h.branches.map((b) => b.tip).toSet(), {git(mine, ['rev-parse', 'origin/main']), git(mine, ['rev-parse', 'main'])});
+      expect(h.commits.map((c) => c.subject), containsAll(['2', 'unpushed']));
     });
+
+    test('로컬과 원격 끝이 같으면 한 번만', () async {
+      final h = (await adapter.history(mine))!;
+      expect(h.branches.map((b) => b.name), ['main']);
+    });
+
+    test('저장소 설정의 서명 확인 프로그램을 실행하지 않는다', () async {
+      final marker = File(at('ran'));
+      final script = File(at('fake-gpg.sh'))
+        ..writeAsStringSync('#!/bin/sh\ntouch "${marker.path}"\n');
+      Process.runSync('chmod', ['+x', script.path]);
+      final raw = git(mine, ['cat-file', 'commit', 'HEAD']);
+      final cut = raw.indexOf('\n\n');
+      final signed = '${raw.substring(0, cut)}\ngpgsig -----BEGIN PGP SIGNATURE-----\n x\n -----END PGP SIGNATURE-----${raw.substring(cut)}\n';
+      final p = await Process.start('git', ['hash-object', '-t', 'commit', '-w', '--stdin'], workingDirectory: mine);
+      p.stdin.write(signed);
+      await p.stdin.close();
+      final id = (await p.stdout.transform(const SystemEncoding().decoder).join()).trim();
+      await p.exitCode;
+      git(mine, ['update-ref', 'refs/heads/main', id]);
+      git(mine, ['config', 'log.showSignature', 'true']);
+      git(mine, ['config', 'gpg.program', script.path]);
+      expect(await adapter.history(mine), isNotNull);
+      expect(marker.existsSync(), isFalse);
+    }, skip: Platform.isWindows ? '셸 스크립트로 확인' : false);
 
     test('원격이 없고 detached 면 current 는 null', () async {
       final solo = Directory(at('solo'))..createSync();

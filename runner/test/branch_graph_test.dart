@@ -20,13 +20,23 @@ void main() {
       expect(l.edges, contains((fromLane: 0, fromColumn: 0, toLane: 2, toColumn: 2)));
     });
 
-    test('어느 브랜치에도 없는 커밋은 지워진 브랜치 줄', () {
+    test('어느 브랜치 줄에도 없는 커밋은 다른 브랜치 줄', () {
       final l = layoutGraph(BranchHistory(
         branches: [(name: 'main', tip: 'm')],
         commits: [gc('a', []), gc('x', ['a']), gc('m', ['a', 'x'])],
       ));
-      expect(l.lanes, ['main', '지워진 브랜치']);
+      expect(l.lanes, ['main', '다른 브랜치']);
       expect(l.dots.firstWhere((d) => d.commit.id == 'x').lane, 1);
+    });
+
+    test('같은 이름의 끝 두 개는 한 줄을 함께 쓴다', () {
+      // a ← o(origin/main), a ← u(main, 올리지 않음)
+      final l = layoutGraph(BranchHistory(
+        branches: [(name: 'main', tip: 'o'), (name: 'main', tip: 'u')],
+        commits: [gc('a', []), gc('o', ['a']), gc('u', ['a'])],
+      ));
+      expect(l.lanes, ['main']);
+      expect(l.dots.map((d) => d.lane).toSet(), {0});
     });
 
     test('없는 부모는 선을 만들지 않는다', () {

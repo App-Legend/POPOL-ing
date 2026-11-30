@@ -7,7 +7,7 @@ import '../git/git_adapter.dart';
 class GraphLayout {
   const GraphLayout({required this.lanes, required this.dots, required this.edges});
 
-  /// 줄 이름. 어느 브랜치에도 없는 커밋이 있으면 마지막 줄이 '지워진 브랜치'.
+  /// 줄 이름. 어느 브랜치에도 없는 커밋이 있으면 마지막 줄이 '다른 브랜치'.
   final List<String> lanes;
   final List<({int lane, int column, bool merge, GraphCommit commit})> dots;
 
@@ -15,15 +15,18 @@ class GraphLayout {
   final List<({int fromLane, int fromColumn, int toLane, int toColumn})> edges;
 }
 
-const deletedLane = '지워진 브랜치';
+/// 보여 주는 브랜치 줄에 없는 커밋(지운 브랜치나 11번째 뒤 브랜치에서 합쳐진 커밋).
+const otherLane = '다른 브랜치';
 
 /// 브랜치 순서대로 끝에서 첫 부모를 따라가며, 아직 줄이 없는 커밋을 그 브랜치 줄에 넣는다.
 GraphLayout layoutGraph(BranchHistory h) {
   final column = {for (final (i, c) in h.commits.indexed) c.id: i};
   final byId = {for (final c in h.commits) c.id: c};
   final lane = <String, int>{};
-  final lanes = [for (final b in h.branches) b.name];
-  for (final (i, b) in h.branches.indexed) {
+  final lanes = <String>[];
+  for (final b in h.branches) {
+    if (!lanes.contains(b.name)) lanes.add(b.name);
+    final i = lanes.indexOf(b.name); // 같은 이름의 끝 두 개(로컬·origin/)는 한 줄
     for (var id = b.tip; byId.containsKey(id) && !lane.containsKey(id);) {
       lane[id] = i;
       final parents = byId[id]!.parents;
@@ -35,7 +38,7 @@ GraphLayout layoutGraph(BranchHistory h) {
     for (final c in h.commits) {
       lane.putIfAbsent(c.id, () => lanes.length);
     }
-    lanes.add(deletedLane);
+    lanes.add(otherLane);
   }
   return GraphLayout(
     lanes: lanes,
@@ -93,7 +96,7 @@ class _BranchGraphState extends State<BranchGraph> {
                 Flexible(
                   child: Text(name,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13, color: name == deletedLane ? C.muted : C.text, fontWeight: FontWeight.w600)),
+                      style: TextStyle(fontSize: 13, color: name == otherLane ? C.muted : C.text, fontWeight: FontWeight.w600)),
                 ),
                 if (name == h.current) ...[const SizedBox(width: 6), const Tag('지금 내 브랜치', tone: C.remote)],
               ]),
@@ -122,7 +125,7 @@ class _GraphPainter extends CustomPainter {
 
   static final _palette = [C.primary, C.ok.$2, C.warn.$2, C.bad.$2, C.remote.$2, C.port.$2, C.text2];
 
-  Color _color(int lane) => layout.lanes[lane] == deletedLane ? C.borderStrong : _palette[lane % _palette.length];
+  Color _color(int lane) => layout.lanes[lane] == otherLane ? C.borderStrong : _palette[lane % _palette.length];
   static Offset _at(int lane, int column) => Offset(column * _col + _col / 2, lane * _row + _row / 2);
 
   @override

@@ -38,7 +38,7 @@ class GraphCommit {
 class BranchHistory {
   const BranchHistory({required this.branches, required this.commits, this.current});
 
-  /// `main`·`dev` 먼저, 나머지는 최근 커밋 순. 로컬과 `origin/` 의 같은 이름은 최근 끝 하나.
+  /// `main`·`dev` 먼저, 나머지는 최근 커밋 순으로 이름 최대 10개. 로컬과 `origin/` 의 끝이 다르면 같은 이름으로 둘 다 든다.
   final List<({String name, String tip})> branches;
 
   /// 오래된 것 먼저. 부모가 자식보다 앞에 온다.
@@ -100,20 +100,24 @@ class GitAdapter {
         'for-each-ref', '--format=%(refname)%00%(objectname)%00%(committerdate:unix)', 'refs/heads', 'refs/remotes/origin',
       ]);
       if (refs == null) return null;
-      final tips = <String, ({String tip, int time})>{};
+      // 같은 이름의 로컬·origin/ 끝이 다르면 둘 다 둔다. 올리지 않은 커밋과 받지 않은 커밋이 모두 보이게.
+      final tips = <String, Set<String>>{}, times = <String, int>{};
       for (final line in const LineSplitter().convert(refs)) {
         final f = line.split('\x00');
         if (f.length != 3) continue;
         final name = f[0].startsWith('refs/heads/') ? f[0].substring('refs/heads/'.length) : f[0].substring('refs/remotes/origin/'.length);
-        final time = int.tryParse(f[2]) ?? 0;
         if (name == 'HEAD') continue;
-        if (tips[name] case final old? when old.time > time) continue; // 같은 시각이면 뒤에 오는 origin/ 쪽
-        tips[name] = (tip: f[1], time: time);
+        (tips[name] ??= {}).add(f[1]);
+        final time = int.tryParse(f[2]) ?? 0;
+        if (time > (times[name] ?? -1)) times[name] = time;
       }
       int rank(String n) => n == 'main' ? 0 : n == 'dev' ? 1 : 2;
       final names = tips.keys.toList()
-        ..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : tips[b]!.time - tips[a]!.time);
-      final branches = [for (final n in names.take(10)) (name: n, tip: tips[n]!.tip)];
+        ..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : times[b]! - times[a]!);
+      final branches = [
+        for (final n in names.take(10))
+          for (final tip in tips[n]!) (name: n, tip: tip),
+      ];
       final current = (await _git(folder, ['symbolic-ref', '-q', '--short', 'HEAD']))?.trim();
       if (branches.isEmpty) return BranchHistory(branches: const [], commits: const [], current: current);
       final log = await _git(folder, [
@@ -311,6 +315,7 @@ class GitAdapter {
   static const _safe = [
     'core.hooksPath=/dev/null',
     'core.fsmonitor=false',
+    'log.showSignature=false', // 켜져 있으면 log 가 저장소 설정의 gpg.program 을 실행한다
     'safe.bareRepository=explicit',
     'protocol.ext.allow=never',
     'submodule.recurse=false',
