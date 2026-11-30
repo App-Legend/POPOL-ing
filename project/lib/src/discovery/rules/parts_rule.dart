@@ -18,8 +18,8 @@ class Dependencies {
   final Set<String> names;
   final String raw;
 
-  /// 이름이 정확히 같거나, 원문에 들어 있으면 있다고 본다.
-  bool has(String name) => names.contains(name) || raw.contains(name);
+  /// 이름이 정확히 같거나, 원문에 들어 있으면 있다고 본다. 짧은 이름(`pg` 등)은 원문의 다른 낱말에 섞여 있을 수 있어 이름으로만 본다.
+  bool has(String name) => names.contains(name) || (name.length >= 5 && raw.contains(name));
 
   /// `@aws-sdk/` 처럼 앞부분이 같은 이름이 있는가.
   bool hasPrefix(String prefix) => names.any((n) => n.startsWith(prefix)) || raw.contains(prefix);
