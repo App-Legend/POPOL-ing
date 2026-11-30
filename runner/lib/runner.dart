@@ -23,6 +23,7 @@ import 'src/runtime/runtime_store.dart';
 import 'src/screens/dashboard_screen.dart';
 import 'src/screens/exit_guard.dart';
 import 'src/screens/git_tab.dart';
+import 'src/screens/github_connect.dart';
 
 /// 실행 제어의 화면(프로젝트 화면 `/dashboard`)과 구현([Orchestrator]·[RuntimeQuery]·[LogExcerpt]·[FileHistory])을 앱에 등록한다.
 ///
@@ -86,6 +87,23 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
         pull: () => orchestrator.pullNow(projectId),
         ci: app.read<GitHubCi>()),
   ));
+}
+
+/// 앱 설정의 'GitHub 연동' 칸(FR-20). `app/` 이 `AppSettingsPanels.github` 로 끼운다.
+Widget gitHubSettings(AppRegistry app) => GitHubSettings(ci: app.read<GitHubCi>());
+
+/// [child] 를 감싸, 앱을 처음 열었을 때 한 번만 GitHub 연동을 권한다(기획서 §9 0-1).
+Widget githubIntro(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widget child) {
+  final ci = _tryRead<GitHubCi>(app);
+  if (ci == null) return child; // 기능 없이 조립한 화면(목업 테스트)
+  Future<File> marker() async => File('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}github-intro-shown');
+  return GitHubIntroGate(
+    ci: ci,
+    navigatorKey: navigatorKey,
+    shown: () async => (await marker()).exists(),
+    markShown: () async => (await (await marker()).create(recursive: true)).writeAsString(DateTime.now().toIso8601String()),
+    child: child,
+  );
 }
 
 /// [child] 를 감싸, 앱을 닫을 때 실행 중인 항목이 있으면 묻는다(FR-12). 가짜 구현이면 그대로 둔다.

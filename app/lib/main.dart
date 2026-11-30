@@ -34,6 +34,7 @@ Registry buildRegistry({bool demo = _demo}) {
   catalog.register(app);
   ai.register(app);
   app.provide<ProjectPanels>(projectPanels(app));
+  app.provide<AppSettingsPanels>(AppSettingsPanels(github: (_) => runner.gitHubSettings(app)));
   if (demo) _registerDemo(app);
   return app;
 }
@@ -140,7 +141,12 @@ class PopolingApp extends StatelessWidget {
           final shell = ShellScope(
             status: _status,
             // '/' 카테고리 선택에는 왼쪽 메뉴가 없다.
-            child: AppShell(navigatorKey: _navigator, observer: _shell, showMenu: (r) => r != null && r != '/', child: runner.exitGuard(registry, _navigator, child!)),
+            child: AppShell(
+              navigatorKey: _navigator,
+              observer: _shell,
+              showMenu: (r) => r != null && r != '/',
+              child: runner.githubIntro(registry, _navigator, runner.exitGuard(registry, _navigator, child!)),
+            ),
           );
           if (!splash) return shell;
           return SplashGate(load: () => registry.read<ProjectRepository>().listProjects(), child: shell);

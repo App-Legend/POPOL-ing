@@ -4,6 +4,7 @@ library;
 
 export 'contracts/ai_project_analyzer.dart';
 export 'contracts/app_registry.dart';
+export 'contracts/app_settings_panels.dart';
 export 'contracts/config_validator.dart';
 export 'contracts/env_checker.dart';
 export 'contracts/env_diff.dart';
