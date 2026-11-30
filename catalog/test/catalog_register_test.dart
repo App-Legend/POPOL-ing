@@ -50,7 +50,9 @@ Future<void> openApp(WidgetTester tester, TestRegistry app, {String initialRoute
   tester.view.physicalSize = const Size(1280, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(MaterialApp(theme: buildTheme(), routes: app.routes,
+  await tester.pumpWidget(MaterialApp(
+      builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(disableAnimations: true), child: child!), // 운동장 애니메이션 끄기(pumpAndSettle 이 끝나게)
+theme: buildTheme(), routes: app.routes,
       initialRoute: initialRoute,
       // 처음 화면 하나만 쌓는다(기본은 '/home' 이면 '/' 위에 쌓는다).
       onGenerateInitialRoutes: (name) => [MaterialPageRoute(settings: RouteSettings(name: name), builder: app.routes[name]!)],

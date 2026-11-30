@@ -33,6 +33,8 @@ Future<Opened> open(WidgetTester tester,
         return Scaffold(body: Text('열린 화면 $name'));
       };
   await tester.pumpWidget(MaterialApp(
+      builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(disableAnimations: true), child: child!), // 운동장 애니메이션 끄기(pumpAndSettle 이 끝나게)
+
     theme: buildTheme(),
     home: CatalogScreen(
       projects: repo,

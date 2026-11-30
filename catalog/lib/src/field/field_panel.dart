@@ -1,8 +1,12 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:popoling_core/ui.dart';
 
 import 'field_data.dart';
 import 'field_lineup.dart';
+import 'field_motion.dart';
 
 /// 운동장 레인 하나에 세울 프로젝트(목업 v2 홈 오른쪽).
 enum FieldPose {
@@ -45,6 +49,40 @@ class FieldPanel extends StatefulWidget {
 class _FieldPanelState extends State<FieldPanel> {
   var _hidden = false;
 
+  /// 지금 장면 번호. 그림만 다시 그리게 [CustomPaint] 에 바로 넘긴다(화면 전체는 다시 만들지 않는다).
+  final _frame = ValueNotifier<int>(0);
+  Timer? _timer;
+
+  /// 접었거나 "애니메이션 줄이기"를 켰으면 타이머를 돌리지 않는다(멈춘 그림 그대로).
+  void _syncTimer() {
+    final animate = !_hidden && !(MediaQuery.maybeDisableAnimationsOf(context) ?? false) && TickerMode.valuesOf(context).enabled;
+    if (animate && _timer == null) {
+      _timer = Timer.periodic(const Duration(milliseconds: 1000 ~/ fieldFramesPerSecond), (_) => _frame.value = (_frame.value + 1) % fieldFrameCount);
+    } else if (!animate && _timer != null) {
+      _timer!.cancel();
+      _timer = null;
+      _frame.value = 0;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncTimer();
+  }
+
+  void _setHidden(bool hidden) {
+    setState(() => _hidden = hidden);
+    _syncTimer();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _frame.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_hidden) {
@@ -55,7 +93,7 @@ class _FieldPanelState extends State<FieldPanel> {
         padding: const EdgeInsets.only(top: 6),
         child: IconButton(
           tooltip: '운동장 보기',
-          onPressed: () => setState(() => _hidden = false),
+          onPressed: () => _setHidden(false),
           icon: const Icon(Icons.chevron_left, size: 18, color: C.navMuted),
         ),
       );
@@ -80,7 +118,7 @@ class _FieldPanelState extends State<FieldPanel> {
             ),
             IconButton(
               tooltip: '운동장 숨기기',
-              onPressed: () => setState(() => _hidden = true),
+              onPressed: () => _setHidden(true),
               icon: const Icon(Icons.chevron_right, size: 18, color: C.navMuted),
             ),
           ]),
@@ -93,7 +131,7 @@ class _FieldPanelState extends State<FieldPanel> {
               label: '운동장 $score: ${[for (final l in widget.lineup.lanes) '${l.name} ${l.status}', if (bench case (final n, final s)?) '$n $s'].join(', ')}',
               child: AspectRatio(
                 aspectRatio: 90 / 200,
-                child: CustomPaint(painter: _FieldPainter(lanes, bench, score)),
+                child: CustomPaint(key: const ValueKey('field-paint'), painter: FieldPainter(lanes, bench, score, _frame)),
               ),
             ),
           ),
@@ -103,18 +141,22 @@ class _FieldPanelState extends State<FieldPanel> {
   }
 }
 
-class _FieldPainter extends CustomPainter {
-  _FieldPainter(this.lanes, this.bench, this.score);
+/// 운동장 그림. 장면 번호([frame])가 바뀔 때마다 다시 그린다.
+@visibleForTesting
+class FieldPainter extends CustomPainter {
+  FieldPainter(this.lanes, this.bench, this.score, this.frame) : super(repaint: frame);
 
   final List<FieldRunner> lanes;
   final (String, String)? bench;
   final String score;
 
+  /// 장면 번호. 바뀌면 다시 그린다.
+  final ValueListenable<int> frame;
+
   static const _laneTop = 54.0; // 1레인 이름표 y
   static const _laneGap = 24.0;
 
   static const _origin = {FieldPose.run: 0, FieldPose.fallen: 1, FieldPose.wait: 2, FieldPose.empty: 3};
-  static const _sprites = {FieldPose.run: spriteRun, FieldPose.fallen: spriteFallen, FieldPose.wait: spriteWait, FieldPose.empty: spriteEmpty};
   static const _barColor = {
     FieldPose.run: Color(0xFF3DBE6B),
     FieldPose.fallen: Color(0xFFE5484D),
@@ -174,18 +216,20 @@ class _FieldPainter extends CustomPainter {
       _text(canvas, n, Offset(4.6, 61.5 + i * _laneGap), 5, const Color(0xB3F4E9E2), center: false);
     }
     for (final (i, lane) in lanes.indexed) {
-      _rects(canvas, _sprites[lane.pose]!, dy: (i - _origin[lane.pose]!) * _laneGap);
+      _rects(canvas, fieldSprite(lane.pose, frame.value), dy: (i - _origin[lane.pose]!) * _laneGap);
       _label(canvas, 56, _laneTop + i * _laneGap, lane.name, lane.status, _barColor[lane.pose]!, _statusColor[lane.pose]!);
     }
     if (bench case (final name, final status)?) {
       _rects(canvas, spriteSleep);
-      _text(canvas, 'z', const Offset(32, 160.5), 4, Colors.white);
-      _text(canvas, 'z', const Offset(36, 157.3), 3, Colors.white);
+      // z 두 개가 위로 떠오르며 흐려진다.
+      final [(rise1, alpha1), (rise2, alpha2)] = fieldSleepZs(frame.value);
+      _text(canvas, 'z', Offset(32, 160.5 - rise1), 4, Colors.white.withValues(alpha: alpha1));
+      _text(canvas, 'z', Offset(36, 157.3 - rise2), 3, Colors.white.withValues(alpha: alpha2));
       _label(canvas, 52, 156, name, status, const Color(0xFFB7791F), const Color(0xFFE0B36A));
     }
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_FieldPainter old) => old.lanes != lanes || old.bench != bench || old.score != score;
+  bool shouldRepaint(FieldPainter old) => old.lanes != lanes || old.bench != bench || old.score != score;
 }
