@@ -73,6 +73,14 @@ void main() {
     expect(lineup.waiting!.$2, '설정 오류 1');
   });
 
+  test('명령 확인 전인 프로젝트는 출발 대기에 "확인 필요"로 센다', () {
+    final fresh = CatalogEntry(
+      Project(id: 'fresh', name: 'fresh', folderPath: '/p', registeredAt: DateTime(2026), configIssues: const [ConfigIssue.unconfirmedCommands]),
+      RunInfo.none,
+    );
+    expect(fieldLineup([fresh], now).waiting!.$2, '확인 필요 1');
+  });
+
   test('레인에는 실패·실행 중만 서고, 실패가 맨 앞이다. 나머지는 출발 대기로 묶는다', () {
     final noCommand = CatalogEntry(Project(id: 'bare', name: 'bare', folderPath: '/p', registeredAt: DateTime(2026)), RunInfo.none);
     final lineup = fieldLineup([entry('up', running(1)), entry('idle', stopped()), noCommand, entry('bad', failed())], now);
