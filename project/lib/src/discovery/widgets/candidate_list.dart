@@ -1,0 +1,87 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:popoling_core/contracts.dart';
+import 'package:popoling_core/ui.dart';
+
+/// 프로젝트 추가 화면의 "이 PC에서 프로젝트로 보이는 폴더 N건" 목록(FR-22).
+class CandidateList extends StatefulWidget {
+  const CandidateList({super.key, required this.found, this.home, required this.onRegister, this.busy = false});
+
+  /// 찾는 대로 오는 후보. 화면을 닫거나 [멈추기] 를 누르면 구독을 끊는다.
+  final Stream<DiscoveredProject> found;
+
+  /// 경로를 `~` 로 줄여 보일 홈 폴더.
+  final String? home;
+  final void Function(List<DiscoveredProject> selected) onRegister;
+
+  /// 등록하는 동안 버튼을 막는다.
+  final bool busy;
+
+  @override
+  State<CandidateList> createState() => _CandidateListState();
+}
+
+class _CandidateListState extends State<CandidateList> {
+  final _items = <DiscoveredProject>[];
+  final _selected = <String>{};
+  late final StreamSubscription<DiscoveredProject> _sub;
+  var _searching = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = widget.found.listen(
+      (d) => setState(() => _items.add(d)),
+      onError: (Object _) {}, // 못 읽는 폴더는 찾기가 건너뛴다. 여기까지 오면 무시하고 계속
+      onDone: () => setState(() => _searching = false),
+    );
+  }
+
+  void _stop() {
+    _sub.cancel();
+    setState(() => _searching = false);
+  }
+
+  @override
+  void dispose() {
+    _sub.cancel();
+    super.dispose();
+  }
+
+  String _short(String path) {
+    final home = widget.home;
+    return home != null && path.startsWith(home) ? '~${path.substring(home.length)}' : path;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final picked = [for (final d in _items) if (_selected.contains(d.folderPath)) d];
+    return Panel(
+      title: '이 PC에서 프로젝트로 보이는 폴더 ${_items.length}건',
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+        const Text('바탕화면·문서 폴더를 살펴봐요 (macOS가 권한을 물을 수 있어요)', style: TextStyle(fontSize: 13, color: C.muted)),
+        if (_searching)
+          Row(spacing: 12, children: [
+            Text('찾는 중… ${_items.length}건', style: const TextStyle(fontSize: 13.5, color: C.text2)),
+            Btn('멈추기', small: true, onPressed: _stop),
+          ]),
+        for (final d in _items)
+          Row(spacing: 8, children: [
+            Checkbox(
+              value: d.registeredId != null || _selected.contains(d.folderPath),
+              onChanged: d.registeredId != null || widget.busy
+                  ? null
+                  : (v) => setState(() => v == true ? _selected.add(d.folderPath) : _selected.remove(d.folderPath)),
+            ),
+            SizedBox(width: 180, child: Text(d.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
+            Expanded(child: Text(_short(d.folderPath), overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 13, color: C.text2))),
+            if (d.registeredId != null) const StatusChip('이미 등록됨', C.idle, dot: false),
+          ]),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          Btn('선택한 ${picked.length}개 등록', primary: true, onPressed: picked.isEmpty || widget.busy ? null : () => widget.onRegister(picked)),
+        ]),
+      ]),
+    );
+  }
+}

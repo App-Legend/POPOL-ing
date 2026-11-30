@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
+import 'package:popoling_project/src/discovery/setup_controller.dart';
 import 'package:popoling_project/src/screens/add_project_screen.dart';
 
 const _folder = '/projects/shop-clone';
@@ -10,14 +11,20 @@ const _web = ProcessService(id: 'web', command: ['npm', 'run', 'dev'], cwd: './w
 void main() {
   late FakeProjectRepository repo;
   late List<Object?> opened;
+  late int home;
+  late FakeProjectAnalysisStore store;
+  late SetupController setup;
   setUp(() {
-    repo = FakeProjectRepository(existingFolders: [_folder]);
+    repo = FakeProjectRepository(existingFolders: [_folder, '/h/a', '/h/b']);
     opened = [];
+    home = 0;
+    store = FakeProjectAnalysisStore();
+    setup = SetupController(analyzer: FakeProjectAnalyzer(), store: store, projects: repo);
   });
 
   /// [config] 는 미리 읽은 popoling.yaml, [issues] 는 형식 문제.
   Future<void> pump(WidgetTester tester,
-      {String? picked = _folder, ProjectConfig? config, List<ConfigIssue> issues = const []}) async {
+      {String? picked = _folder, ProjectConfig? config, List<ConfigIssue> issues = const [], List<DiscoveredProject> found = const []}) async {
     tester.view.physicalSize = const Size(1280, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -27,7 +34,15 @@ void main() {
               projects: repo,
               pickFolder: () async => picked,
               readConfig: (p) async => p.copyWith(config: config, configIssues: issues),
+              discovery: FakeProjectDiscovery(found),
+              roots: const ['/h'],
+              home: '/h',
+              setup: setup,
             ),
+        '/home': (_) {
+          home++;
+          return const Text('개발 홈');
+        },
         '/dashboard': (c) {
           opened.add(ModalRoute.of(c)!.settings.arguments);
           return const Text('프로젝트 화면');
@@ -61,12 +76,14 @@ void main() {
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '등록하기')).onPressed, isNull);
   });
 
-  testWidgets('명령이 없는 폴더는 바로 등록하고 프로젝트 화면으로 간다', (tester) async {
+  testWidgets('명령이 없는 폴더는 바로 등록하고 개발 홈으로 가며 분석을 시작한다', (tester) async {
     await pump(tester);
     await pickAndRegister(tester);
     final projects = await repo.listProjects();
     expect(projects.single.folderPath, _folder);
-    expect(opened, [projects.single.id]);
+    expect(home, 1);
+    expect(opened, isEmpty);
+    expect(store.saved.keys, [projects.single.id]);
   });
 
   testWidgets('명령이 있으면 등록 전에 명령 목록을 보여 주고, 취소하면 등록하지 않는다', (tester) async {
@@ -82,14 +99,42 @@ void main() {
     expect(opened, isEmpty);
   });
 
-  testWidgets('확인하고 등록하면 등록하고 프로젝트 화면으로 간다', (tester) async {
+  testWidgets('확인하고 등록하면 등록하고 개발 홈으로 간다', (tester) async {
     await pump(tester, config: const ProjectConfig(services: [_web]));
     await pickAndRegister(tester);
     await tester.tap(find.text('확인하고 등록'));
     await tester.pumpAndSettle();
     final projects = await repo.listProjects();
     expect(projects.single.name, 'shop-clone');
-    expect(opened, [projects.single.id]);
+    expect(home, 1);
+  });
+
+  testWidgets('후보 두 개를 골라 등록하면 둘 다 등록되고 개발 홈으로 간다', (tester) async {
+    await pump(tester, found: const [DiscoveredProject(folderPath: '/h/a', name: 'a'), DiscoveredProject(folderPath: '/h/b', name: 'b')]);
+    await tester.tap(find.byType(Checkbox).at(0));
+    await tester.tap(find.byType(Checkbox).at(1));
+    await tester.pump();
+    await tester.tap(find.text('선택한 2개 등록'));
+    await tester.pumpAndSettle();
+    expect((await repo.listProjects()).map((p) => p.name), ['a', 'b']);
+    expect(home, 1);
+    expect(store.saved.length, 2);
+  });
+
+  testWidgets('후보 하나가 실패해도 나머지는 등록되고 실패한 이름과 이유를 알린다', (tester) async {
+    await pump(tester, found: const [DiscoveredProject(folderPath: '/h/a', name: 'a'), DiscoveredProject(folderPath: '/h/gone', name: 'gone')]);
+    await tester.tap(find.byType(Checkbox).at(0));
+    await tester.tap(find.byType(Checkbox).at(1));
+    await tester.pump();
+    await tester.tap(find.text('선택한 2개 등록'));
+    await tester.pumpAndSettle();
+    expect((await repo.listProjects()).map((p) => p.name), ['a']);
+    // 알림이 사라지지 않게 화면에 남아 실패를 보여 주고, [개발 홈으로] 로 넘어간다
+    expect(home, 0);
+    expect(find.textContaining('gone:'), findsOneWidget);
+    await tester.tap(find.text('개발 홈으로'));
+    await tester.pumpAndSettle();
+    expect(home, 1);
   });
 
   testWidgets('설정 파일에 문제가 있으면 등록하지 않고 고친 뒤 다시 등록하라고 알린다', (tester) async {
