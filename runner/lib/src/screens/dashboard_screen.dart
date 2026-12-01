@@ -607,17 +607,67 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const gap = 18.0;
           final n = _services.length;
           final wide = (box.maxWidth - gap * (n - 1)) / n >= 190;
-          if (!wide) return Wrap(spacing: 12, runSpacing: 12, children: [for (final s in _services) SizedBox(width: 220, child: _flowCard(s))]);
+          final runs = _runs();
+          if (!wide) {
+            Widget cards(List<ServiceConfig> r) =>
+                Wrap(spacing: 12, runSpacing: 12, children: [for (final s in r) SizedBox(width: 220, child: _flowCard(s))]);
+            return Wrap(spacing: 12, runSpacing: 12, children: [for (final r in runs) r.length > 1 ? _dockerGroup(r, cards(r)) : cards(r)]);
+          }
+          const link = SizedBox(width: gap, child: Center(child: Divider(color: C.borderStrong, thickness: 1.5)));
+          Widget cards(List<ServiceConfig> r) => Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                for (final (i, s) in r.indexed) ...[if (i > 0) link, Expanded(child: _flowCard(s))],
+              ]);
+          // 묶음 머리글만큼 밖의 카드를 내려 카드 줄을 맞춘다
+          final pad = EdgeInsets.only(top: runs.any((r) => r.length > 1) ? _groupHead + 12 : 0, bottom: runs.any((r) => r.length > 1) ? 8 : 0);
           return IntrinsicHeight(
             child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              for (final (i, s) in _services.indexed) ...[
-                if (i > 0) const SizedBox(width: gap, child: Center(child: Divider(color: C.borderStrong, thickness: 1.5))),
-                Expanded(child: _flowCard(s)),
+              for (final (i, r) in runs.indexed) ...[
+                if (i > 0) link,
+                Expanded(flex: r.length, child: r.length > 1 ? _dockerGroup(r, Expanded(child: cards(r))) : Padding(padding: pad, child: _flowCard(r.single))),
               ],
             ]),
           );
         }),
       ]);
+
+  static const _groupHead = 18.0;
+
+  /// 같은 Compose 파일에서 나온 Docker 항목이 이어지면 한 묶음으로 본다. 하나를 켜면 Docker 가 먼저 켤 항목도 같이 켠다.
+  List<List<ServiceConfig>> _runs() {
+    final runs = <List<ServiceConfig>>[];
+    for (final s in _services) {
+      final first = runs.lastOrNull?.first;
+      if (s is ComposeService && first is ComposeService && first.file == s.file) {
+        runs.last.add(s);
+      } else {
+        runs.add([s]);
+      }
+    }
+    return runs;
+  }
+
+  /// Docker 묶음: 옅은 파란 테두리 + `Docker Compose · 파일` 머리글.
+  Widget _dockerGroup(List<ServiceConfig> r, Widget cards) {
+    final file = (r.first as ComposeService).file.replaceFirst(RegExp(r'^\./'), '');
+    return Container(
+      key: ValueKey('docker-group-${r.first.id}'),
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+      decoration: BoxDecoration(color: const Color(0xFFF3F8FE), border: Border.all(color: const Color(0xFFCFE2F8)), borderRadius: BorderRadius.circular(14)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, spacing: 6, children: [
+        SizedBox(
+          height: _groupHead,
+          child: Row(spacing: 6, children: [
+            const Whale(),
+            Flexible(
+              child: Text('Docker Compose · $file',
+                  overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Whale.ink)),
+            ),
+          ]),
+        ),
+        cards,
+      ]),
+    );
+  }
 
   Widget _flowCard(ServiceConfig s) {
     final item = _ref(s);
@@ -628,7 +678,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         !state.isFailure &&
         (_summary?.items.any((r) => r.item == item && r.outcome == ItemOutcome.skipped) ?? false);
     final kind = s is RemoteService ? '원격 · 연결만 확인' : kindOf(s);
-    final port = s is ProcessService && s.ports.isNotEmpty ? ' · ${s.ports.join(', ')}' : '';
+    final ports = switch (s) {
+      ProcessService(:final ports) || ComposeService(:final ports) => ports,
+      RemoteService() => const <int>[],
+    };
+    final port = ports.isNotEmpty ? ' · ${ports.join(', ')}' : '';
     final Widget action = switch (s) {
       RemoteService() => Btn('다시 확인', small: true, onPressed: busy ? null : () => _start(s)),
       _ => _Toggle(
@@ -657,7 +711,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
                   Text(s.id, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                  Text('$kind$port', style: const TextStyle(fontSize: 12.5, color: C.muted)),
+                  Row(spacing: 5, children: [
+                    if (s is ComposeService) const Whale(),
+                    Flexible(child: Text('$kind$port', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: C.muted))),
+                  ]),
                 ]),
               ),
               action,

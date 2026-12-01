@@ -206,6 +206,29 @@ void main() {
           unknownPid: unknownPid,
         );
 
+    testWidgets('같은 Compose 파일의 Docker 항목은 한 묶음, 카드에 Docker · 포트 (#178)', (tester) async {
+      projects = FakeProjectRepository(projects: [
+        Project(
+          id: 'docs',
+          name: 'docs',
+          folderPath: '/p/docs',
+          registeredAt: DateTime(2026, 12, 1),
+          config: const ProjectConfig(name: 'docs', services: [
+            ComposeService(id: 'db', file: './docker-compose.yml', services: ['db']),
+            ComposeService(id: 'api', file: './docker-compose.yml', services: ['api'], ports: [8000], dependsOn: ['db']),
+            ProcessService(id: 'web', cwd: '.', command: ['npm', 'run', 'dev'], ports: [5173], dependsOn: ['api']),
+          ]),
+        ),
+      ]);
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), id: 'docs'));
+      expect(find.text('Docker Compose · docker-compose.yml'), findsOneWidget);
+      final group = find.byKey(const ValueKey('docker-group-db'));
+      expect(find.descendant(of: group, matching: find.byKey(const ValueKey('flow-api'))), findsOneWidget);
+      expect(find.descendant(of: group, matching: find.byKey(const ValueKey('flow-web'))), findsNothing);
+      expect(find.text('Docker · 8000'), findsOneWidget);
+      expect(find.text('프로세스 · 5173'), findsOneWidget);
+    });
+
     testWidgets('머리에 프로젝트 요약 상태를 보여 주고, 전체 실행하면 실행 흐름 카드 상태가 바뀐다', (tester) async {
       await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
       for (final id in ['db', 'api', 'web', 'storage']) {
