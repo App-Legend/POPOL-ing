@@ -233,10 +233,7 @@ class GitAdapter {
     // 확인한 커밋과 받는 커밋이 같도록 번호로 고정한다. pull 을 다시 부르면 그사이 올라온 것이 섞인다.
     final target = (await _git(folder, ['rev-parse', '--verify', '@{upstream}^{commit}']))?.trim();
     if (target == null) return skip('연결된 원격 브랜치를 찾을 수 없어요.');
-    final config = await _git(folder, ['diff', '--no-ext-diff', '--no-renames', '--name-only', 'HEAD', target, '--', ':(icase)popoling.yaml']);
-    if (config == null) return skip('받을 내용을 확인하지 못했어요.');
-    // shortcut: 설정을 다시 읽는 기능(#35)이 없어 바뀐 명령을 확인받을 수 없다. 생기면 확인 창으로 바꾼다.
-    if (config.trim().isNotEmpty) return skip('최신 코드에서 popoling.yaml 이 바뀌었어요. 실행 명령을 확인한 뒤 직접 받아 주세요.');
+    // popoling.yaml 이 바뀌어도 받는다. 실행기가 받은 뒤 설정을 다시 읽고, 실행 명령이 바뀌었으면 확인 창을 거친 뒤에만 띄운다(#103).
     if (vetoed() case final skipped?) return skipped;
     // 파일을 바꾸는 도중에 멈추면 저장소가 깨지니 시간 제한을 두지 않는다.
     final merged = await _gitWithin(folder, ['merge', '--ff-only', '--no-autostash', '--quiet', target], null);
