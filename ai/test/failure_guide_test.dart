@@ -119,6 +119,33 @@ void main() {
   });
 
   group('FailureGuideCard', () {
+    testWidgets('.env 없음·도구 없음은 [환경 점검 탭 열기]로 같은 화면의 환경 점검 탭을 연다', (tester) async {
+      for (final cause in const [EnvFileMissing('api/.env'), ToolMissing('java')]) {
+        final opened = <String>[];
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(MaterialApp(
+          theme: buildTheme(),
+          home: Scaffold(
+            body: ProjectTabOpener(
+              open: opened.add,
+              child: SingleChildScrollView(child: FailureGuideCard(item: failed(cause), runner: RecordingRunner())),
+            ),
+          ),
+        ));
+        await tester.tap(btn('환경 점검 탭 열기'));
+        await tester.pumpAndSettle();
+        expect(opened, ['env'], reason: '$cause');
+      }
+    });
+
+    testWidgets('탭을 열 수 없는 곳이면 [환경 점검 탭 열기]를 두지 않는다', (tester) async {
+      await show(tester, const EnvFileMissing('api/.env'), RecordingRunner());
+      expect(btn('환경 점검 탭 열기'), findsNothing);
+      expect(find.textContaining('[예시 파일 복사해서 만들기]'), findsOneWidget);
+    });
+
     testWidgets('API 키 없이도 무슨 일·근거·이렇게 해 보세요가 보인다', (tester) async {
       await show(tester, const ToolMissing('java'), RecordingRunner());
       expect(find.text('java 명령을 찾지 못해 web을 시작하지 못했어요.'), findsOneWidget);
