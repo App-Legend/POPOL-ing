@@ -12,6 +12,37 @@ String summarizeCommands(List<ServiceConfig> services) {
   return lines.join('\n');
 }
 
+/// 명령 확인 창용 상세 요약. 작업 폴더, .env 파일을 항목별로 보여준다(FR-13, #93).
+String summarizeCommandsDetailed(List<ServiceConfig> services) {
+  if (services.isEmpty) return '실행할 항목이 없어요.';
+  final lines = <String>[];
+  for (final s in services) {
+    lines.add('[ ${s.id} ]');
+    lines.add('  명령: ${_commandLine(s)}');
+    if (s is ProcessService) {
+      if (s.cwd != '.') lines.add('  작업 폴더: ${s.cwd}');
+      if (s.envFile != null) lines.add('  비밀값 파일: ${s.envFile}');
+      if (s.env.isNotEmpty) lines.add('  환경변수: ${s.env.keys.join(", ")}');
+    }
+    lines.add('');
+  }
+  return lines.join('\n').trimRight();
+}
+
+String _commandLine(ServiceConfig s) {
+  if (s is ProcessService) {
+    return s.command.map(_quoteArgument).join(' ');
+  }
+  if (s is ComposeService) {
+    final serviceList = s.services.isNotEmpty ? ' (${s.services.join(", ")})' : '';
+    return 'docker compose -f ${s.file}$serviceList';
+  }
+  if (s is RemoteService) {
+    return '원격 연결 확인';
+  }
+  return '실행 준비 중';
+}
+
 String _oneLine(ServiceConfig s) {
   if (s is ProcessService) {
     return _processOneLine(s);

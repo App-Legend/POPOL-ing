@@ -13,6 +13,9 @@ class ProjectHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final memo = project.about.memo;
+    final repoLink = project.about.links['repo'];
+    final memoLength = memo?.trim().length ?? 0;
+
     return Panel(
       title: project.name,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
@@ -20,8 +23,18 @@ class ProjectHeader extends StatelessWidget {
           const Text('등록일: ', style: TextStyle(fontSize: 13, color: C.muted)),
           Text(_formatDate(project.registeredAt), style: const TextStyle(fontSize: 13)),
         ]),
+        if (repoLink != null && repoLink.isNotEmpty)
+          Row(children: [
+            const Text('저장소: ', style: TextStyle(fontSize: 13, color: C.muted)),
+            Expanded(
+              child: Text(repoLink, style: const TextStyle(fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ]),
         if (memo != null && memo.isNotEmpty) ...[
-          const Text('메모: ', style: TextStyle(fontSize: 13, color: C.muted)),
+          Row(children: [
+            const Text('메모: ', style: TextStyle(fontSize: 13, color: C.muted)),
+            Text('($memoLength자)', style: const TextStyle(fontSize: 13, color: C.muted)),
+          ]),
           Text(memo, style: const TextStyle(fontSize: 13), maxLines: 2, overflow: TextOverflow.ellipsis),
         ] else ...[
           Notice(
