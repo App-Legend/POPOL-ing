@@ -4,8 +4,8 @@ import 'folder_reader.dart';
 import 'found_collector.dart';
 import 'parts_rule.dart';
 
-/// Compose 파일 이름. 프로젝트 루트와 부분 폴더에서 찾는다.
-const composeFiles = ['docker-compose.yml', 'docker-compose.yaml', 'compose.yaml'];
+/// Compose 파일 이름. Docker 가 고르는 순서다(한 폴더에 여럿이면 앞의 것만 읽는다).
+const composeFiles = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'];
 
 /// 종류를 모르는 DB 를 쓸 때 이름.
 const unknownDatabase = 'DB 사용(종류 모름)';
@@ -23,12 +23,19 @@ const _drivers = {
 /// DB 를 쓴다는 것만 알려 주는 라이브러리(ORM).
 const _orms = ['prisma', 'typeorm', 'sequelize', 'spring-boot-starter-data-jpa', 'sqlalchemy'];
 
-/// 이 폴더와 부분 폴더의 Compose 파일 상대 경로들.
-Future<List<String>> findComposeFiles(FolderReader r, List<ProjectPart> parts) async => [
-      for (final dir in {'.', ...parts.map((p) => p.path)})
-        for (final f in composeFiles)
-          if (await r.exists(inPart(dir, f))) inPart(dir, f),
-    ];
+/// 이 폴더와 부분 폴더의 Compose 파일 상대 경로들. 폴더마다 Docker 가 읽는 첫 파일 하나.
+Future<List<String>> findComposeFiles(FolderReader r, List<ProjectPart> parts) async {
+  final found = <String>[];
+  for (final dir in {'.', ...parts.map((p) => p.path)}) {
+    for (final f in composeFiles) {
+      if (await r.exists(inPart(dir, f))) {
+        found.add(inPart(dir, f));
+        break;
+      }
+    }
+  }
+  return found;
+}
 
 /// Compose 이미지와 의존성으로 DB 를 찾는다. 같은 DB 는 하나로 합친다.
 Future<List<FoundThing>> findDatabases(FolderReader r, List<ProjectPart> parts) async {

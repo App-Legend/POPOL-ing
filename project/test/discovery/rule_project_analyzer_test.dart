@@ -62,6 +62,30 @@ void main() {
     expect([db.ready, be.ready, fe.ready], everyElement(isA<ComposeHealthyReady>()));
   });
 
+  test('끝나는 서비스(service_completed_successfully)와 profiles 서비스는 항목으로 만들지 않는다 (#181 리뷰)', () async {
+    await writeFiles(dir, {
+      'compose.yml': 'services:\n'
+          '  db:\n    image: postgres:16\n'
+          '  migrate:\n    image: flyway/flyway\n    depends_on: [db]\n'
+          '  api:\n    image: my/api\n    ports: ["8080:8080"]\n'
+          '    depends_on:\n      db:\n        condition: service_healthy\n      migrate:\n        condition: service_completed_successfully\n'
+          '  adminer:\n    image: adminer\n    profiles: [tools]\n    depends_on: [db]\n',
+    });
+    final a = await analyze();
+    expect(a.services.map((s) => s.id), ['db', 'api'], reason: 'migrate 는 api 를 띄울 때 Compose 가 알아서 돌리고, adminer 는 프로필을 켜야 뜬다');
+    expect(compose(a, 'api').dependsOn, ['db'], reason: '만들지 않은 항목은 기다리지 않는다');
+    expect(compose(a, 'api').file, './compose.yml');
+  });
+
+  test('한 폴더에 Compose 파일이 여럿이면 Docker 가 읽는 첫 파일 하나만 쓴다', () async {
+    await writeFiles(dir, {
+      'compose.yaml': 'services:\n  db:\n    image: mysql:8\n',
+      'docker-compose.yml': 'services:\n  old:\n    image: mysql:5\n',
+    });
+    final a = await analyze();
+    expect(a.services.map((s) => s.id), ['db']);
+  });
+
   test('Compose 에 없는 폴더만 로컬 명령, 로컬 항목은 Compose 항목들을 기다린다', () async {
     await writeFiles(dir, {
       ...at38Files,
