@@ -96,6 +96,62 @@ void main() {
     expect(find.text('9번째 줄: api와 web이 서로를 먼저 시작하라고 되어 있어요.'), findsOneWidget);
     expect(find.text('메모 저장'), findsNothing, reason: '읽지 못한 설정 위에 저장하면 원래 내용이 지워진다');
   });
+
+  testWidgets('명령 확인과 설정 오류가 함께 있으면 둘 다 보여 준다 (#120)', (tester) async {
+    final repo = FakeProjectRepository(projects: [
+      Project(
+        id: 'both',
+        name: 'both',
+        folderPath: '/projects/both',
+        registeredAt: DateTime(2026),
+        config: ProjectConfig(services: [ProcessService(id: 'api', command: const ['npm', 'start'])]),
+        configIssues: const [
+          ConfigIssue.unconfirmedCommands,
+          ConfigIssue(path: 'services[0].ports', message: '포트 번호가 잘못됐어요.', line: 5),
+        ],
+      ),
+    ]);
+    await pump(tester, 'both', repo: repo);
+    expect(find.textContaining('명령을 확인'), findsOneWidget);
+    expect(find.text('설정 파일에 고칠 곳이 1개 있어요'), findsOneWidget);
+    expect(find.text('5번째 줄: 포트 번호가 잘못됐어요.'), findsOneWidget);
+  });
+
+  testWidgets('unconfirmedCommands만 있으면 오류 상자는 안 보인다 (#120)', (tester) async {
+    final repo = FakeProjectRepository(projects: [
+      Project(
+        id: 'only-unconfirmed',
+        name: 'only-unconfirmed',
+        folderPath: '/projects/only-unconfirmed',
+        registeredAt: DateTime(2026),
+        config: ProjectConfig(services: [ProcessService(id: 'web', command: const ['python', '-m', 'http.server'])]),
+        configIssues: const [ConfigIssue.unconfirmedCommands],
+      ),
+    ]);
+    await pump(tester, 'only-unconfirmed', repo: repo);
+    expect(find.textContaining('명령을 확인'), findsOneWidget);
+    expect(find.textContaining('설정 파일에 고칠 곳이'), findsNothing);
+    expect(find.textContaining('0개 있어요'), findsNothing);
+  });
+
+  testWidgets('명령 확인 창은 상세 요약을 보여 준다 (#93)', (tester) async {
+    final repo = FakeProjectRepository(projects: [
+      Project(
+        id: 'with-envfile',
+        name: 'with-envfile',
+        folderPath: '/projects/with-envfile',
+        registeredAt: DateTime(2026),
+        config: ProjectConfig(services: [
+          ProcessService(id: 'api', command: const ['npm', 'start'], cwd: './backend', envFile: './backend/.env'),
+        ]),
+        configIssues: const [ConfigIssue.unconfirmedCommands],
+      ),
+    ]);
+    await pump(tester, 'with-envfile', repo: repo);
+    expect(find.textContaining('[ api ]'), findsOneWidget);
+    expect(find.textContaining('작업 폴더: ./backend'), findsOneWidget);
+    expect(find.textContaining('비밀값 파일: ./backend/.env'), findsOneWidget);
+  });
 }
 
 class _FakeSync implements ConfigFileSync {

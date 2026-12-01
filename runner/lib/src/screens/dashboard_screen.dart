@@ -363,8 +363,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               if (_services.isEmpty) ?widget.setupPanels.setup?.call(context, p),
               Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 if (about?.summary case final summary?) Text(summary, style: muted),
-                if (repo != null) ...[const Text('·', style: muted), const Text('저장소', style: TextStyle(fontSize: 13, color: C.primary))],
-                if (about?.memo != null) ...[const Text('·', style: muted), const Text('메모 1', style: TextStyle(fontSize: 13, color: C.primary))],
+                if (repo != null) ...[const Text('·', style: muted), Text('저장소: $repo', style: muted)],
+                if (about?.memo case final memo?) ...[const Text('·', style: muted), Text('메모 ${memo.trim().length}자', style: muted)],
                 if (_summary case final s? when s.items.isNotEmpty) ...[const Text('·', style: muted), Text(_counts(s), style: muted)],
               ]),
             ]),

@@ -27,7 +27,7 @@ class ProjectHeader extends StatelessWidget {
           Row(children: [
             const Text('저장소: ', style: TextStyle(fontSize: 13, color: C.muted)),
             Expanded(
-              child: Text(repoLink, style: const TextStyle(fontSize: 13, color: C.primary), maxLines: 1, overflow: TextOverflow.ellipsis),
+              child: Text(repoLink, style: const TextStyle(fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
           ]),
         if (memo != null && memo.isNotEmpty) ...[
