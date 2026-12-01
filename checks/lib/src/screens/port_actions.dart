@@ -48,6 +48,9 @@ PortAction? portActionFor({
   return switch (usage) {
     PortInUse() when owner != null && owner.projectId == projectId => StopMine(owner),
     PortInUse() when owner != null => OtherProject(owner: owner, mine: mine),
+    // 이 항목이 켜져 있는데 주인을 모르면, 방금 띄운 내 프로그램을 아직 내 것으로 못 본 것일 수 있다
+    // (시작 직후, 앱을 다시 켜고 실행 기록을 되찾기 전). 남의 것으로 알고 끄지 않게 [중지]만 준다.
+    PortInUse() when mineUp => StopMine(mine),
     // PID 를 모르면 끄는 버튼을 두지 않는다(이름만 보여 준다).
     final PortInUse u when u.pid != null => EndExternal(usage: u, mine: mine),
     PortFree() when !mineUp => StartMine(mine),

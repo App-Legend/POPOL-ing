@@ -132,6 +132,12 @@ void main() {
     expect(find.textContaining('이동'), findsNothing);
   });
 
+  testWidgets('이 항목이 켜져 있으면 주인을 몰라도 [종료하고 시작] 대신 [중지](내 프로그램을 끄지 않게)', (tester) async {
+    await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5173, pid: 99, processName: 'node')]), runner: _Starting(projects)));
+    expect(find.textContaining('종료하고'), findsNothing);
+    expect(find.text('web 중지'), findsOneWidget);
+  });
+
   testWidgets('외부 프로그램인데 PID 를 모르면 버튼 없이 이름만', (tester) async {
     await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5173, processName: 'java')])));
     expect(find.textContaining('종료하고'), findsNothing);
