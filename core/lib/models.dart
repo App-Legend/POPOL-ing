@@ -2,6 +2,7 @@
 library;
 
 export 'models/check_config.dart';
+export 'models/command_text.dart';
 export 'models/config_issue.dart';
 export 'models/discovered_project.dart';
 export 'models/docker_blocked.dart';

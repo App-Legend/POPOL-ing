@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
-import '../command_summary.dart';
+import '../confirm_commands_dialog.dart';
 import '../discovery/setup_controller.dart';
 import '../discovery/widgets/candidate_list.dart';
 import '../file_project_repository.dart';
@@ -142,26 +142,13 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
     }
   }
 
-  Future<bool> _confirm(List<ServiceConfig> services) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (c) => Dialog(
-          child: DialogBody('이 폴더의 명령을 확인해 주세요', maxWidth: 560, [
-            const Text('[전체 실행]을 누르면 아래 명령이 실행돼요. 직접 만든 설정이 아니면 내용을 꼭 확인해 주세요.',
-                style: TextStyle(fontSize: 14, color: C.text2, height: 1.6)),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: C.headBg, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(8)),
-              child: SelectableText(summarizeCommands(services), style: mono.copyWith(fontSize: 12.5, color: C.text, height: 1.6)),
-            ),
-            Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [
-              OutlinedButton(autofocus: true, onPressed: () => closeDialog(c, false), child: const Text('취소')),
-              FilledButton(onPressed: () => closeDialog(c, true), child: const Text('확인하고 등록')),
-            ]),
-          ]),
-        ),
-      ) ??
-      false;
+  Future<bool> _confirm(List<ServiceConfig> services) => confirmCommandsDialog(
+        context,
+        title: '이 폴더의 명령을 확인해 주세요',
+        message: '[전체 실행]을 누르면 아래 명령이 실행돼요. 직접 만든 설정이 아니면 내용을 꼭 확인해 주세요.',
+        services: services,
+        confirmLabel: '확인하고 등록',
+      );
 
   @override
   Widget build(BuildContext context) {

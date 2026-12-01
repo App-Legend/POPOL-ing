@@ -31,6 +31,13 @@ String kindOf(ServiceConfig s) => switch (s) {
       RemoteService() => '원격 연결',
     };
 
+/// 카드·사용량 줄의 유형 한 줄. 예: `Docker · 8000`, `프로세스 · 5173`, `원격 · 연결만 확인`.
+String kindLine(ServiceConfig s) => switch (s) {
+      ProcessService(:final ports) || ComposeService(:final ports) when ports.isNotEmpty => '${kindOf(s)} · ${ports.join(', ')}',
+      RemoteService() => '원격 · 연결만 확인',
+      _ => kindOf(s),
+    };
+
 /// 준비 조건을 한 줄로.
 String readyText(ReadyCondition r) => switch (r) {
       PortReady(:final host, :final port) => '포트 ${host ?? 'localhost'}:$port 열림',
