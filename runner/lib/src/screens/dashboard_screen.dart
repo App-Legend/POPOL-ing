@@ -6,10 +6,12 @@ import 'package:popoling_core/ui.dart';
 
 import '../git/git_adapter.dart';
 import '../log/log_store.dart';
+import '../usage/usage_tracker.dart';
 import 'health_section.dart';
 import 'item_log_view.dart';
 import 'item_status.dart';
 import 'project_summary.dart';
+import 'usage_panel.dart';
 
 /// 3. 프로젝트 화면(목업 v2): 머리·알림 줄·실행 흐름·탭. 카탈로그의 [열기]가 `arguments` 로 프로젝트 ID 를 넘긴다.
 ///
@@ -31,6 +33,9 @@ class DashboardScreen extends StatefulWidget {
     this.panels = const ProjectPanels(),
     this.setupPanels = const ProjectSetupPanels(),
     this.qa,
+    this.usage,
+    this.forget,
+    this.unknownPid,
   });
 
   final String projectId;
@@ -58,6 +63,15 @@ class DashboardScreen extends StatefulWidget {
   /// 로그 탭 아래 헬스체크. 없으면 숨긴다.
   final QaRunner? qa;
 
+  /// 머리의 사용량 패널(FR-21). 없으면 [사용량] 버튼을 숨긴다.
+  final UsageTracker? usage;
+
+  /// `확인 불가` 항목의 실행 기록만 지운다(프로세스는 건드리지 않는다). 없으면 [기록 지우고 다시 시작]을 숨긴다.
+  final Future<void> Function(ItemRef item)? forget;
+
+  /// `확인 불가` 항목의 기록에 남은 PID. 사용자가 직접 찾아보게 알려 준다.
+  final int? Function(ItemRef item)? unknownPid;
+
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
@@ -68,6 +82,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   RunSummary? _summary;
   GitStatus? _git;
   final _reasons = <ItemRef, String?>{};
+
+  /// 실패한 항목 → 로그 파일 위치.
+  final _logFiles = <ItemRef, String>{};
 
   /// 포트 사용 중인 항목 → 그 포트를 쓰는 내 다른 항목.
   final _owners = <ItemRef, (int, ItemRef)>{};
@@ -87,6 +104,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// 0 은 로그 탭, 그 뒤는 [DashboardScreen.tabs] 순서.
   var _tab = 0;
+
+  /// 머리의 사용량 패널을 열었다.
+  var _usageOpen = false;
 
   /// 탭 배지. 그릴 때마다 다시 점검하지 않게 한 번만 만든다.
   late final Map<String, Stream<int>> _badges = {
@@ -128,6 +148,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (state.isFailure) _picked = item.serviceId;
         });
         if (state == ItemState.portBusy) unawaited(_findOwner(item));
+        if (state.isFailure) unawaited(_findLogFile(item));
         if (state != ItemState.portBusy) {
           _owners.remove(item);
           _outsiders.remove(item);
@@ -214,6 +235,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final r = await widget.runner.stop(_ref(s));
         setState(() => _reasons[r.item] = r.reason);
       });
+
+  /// `확인 불가` 기록을 지우고 다시 켠다. 예전 프로그램이 아직 포트를 쓰면 포트 충돌 안내로 이어진다.
+  Future<void> _forgetAndStart(Future<void> Function(ItemRef) forget, ServiceConfig s) => _run(s.id, () async {
+        await forget(_ref(s));
+        final r = await widget.runner.start(_ref(s));
+        setState(() => _reasons[r.item] = r.reason);
+        if (widget.runner.stateOf(r.item) == ItemState.portBusy) await _findOwner(r.item);
+      });
+
+  /// 준비 시간을 넘겨 켜져 있는 항목을 끄고 다시 켠다.
+  Future<void> _restart(ServiceConfig s) => _run(s.id, () async {
+        final stopped = await widget.runner.stop(_ref(s));
+        if (stopped.outcome != ItemOutcome.ok) throw StateError(stopped.reason ?? '끄지 못했어요.');
+        final r = await widget.runner.start(_ref(s));
+        setState(() => _reasons[r.item] = r.reason);
+      });
+
+  /// 실패한 프로세스 항목의 로그 파일 위치를 알림에 보여 주려고 찾아 둔다.
+  Future<void> _findLogFile(ItemRef item) async {
+    if (_services.where((s) => s.id == item.serviceId).firstOrNull is! ProcessService) return; // Compose 로그는 파일이 아니다
+    final file = await widget.logs?.fileOf(item);
+    if (file != null && mounted) setState(() => _logFiles[item] = file.path);
+  }
 
   /// 포트를 쓰는 내 다른 항목을 멈춘다(AT-17). 멈추면 바로 이 항목을 시작할 수 있다.
   Future<void> _stopOwner(ItemRef item, ItemRef owner) async {
@@ -376,7 +420,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 [전체 종료]는 테두리형으로(목업 v2 3b).
           if (anyUp || allBusy)
             _bigButton('전체 종료', Icons.stop, _busy.contains('stopAll') || _services.isEmpty ? null : _stopAll, quiet: summary.tone == C.bad),
+          if (widget.usage != null && _services.isNotEmpty)
+            _bigButton(_usageOpen ? '사용량 닫기' : '사용량', Icons.speed, () => setState(() => _usageOpen = !_usageOpen), quiet: true),
         ]),
+        if (_usageOpen && widget.usage != null) UsagePanel(projectId: _id, services: _services, usage: widget.usage!),
         _tabBar(),
       ]),
     );
@@ -465,12 +512,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Btn('${portOwnerName(usage)} 종료하고 ${s.id} 시작', small: true, onPressed: busy ? null : () => _endOutsider(s, usage)),
       ]);
     }
+    if (state == ItemState.unknown) {
+      // 남의 프로세스일 수 있으니 끄는 버튼은 주지 않는다(AT-07). 화면에 OS 분기를 두지 않으려고 두 도구 이름을 함께 쓴다.
+      final pid = widget.unknownPid?.call(item);
+      final where = pid == null ? '활동 모니터나 작업 관리자에서' : '활동 모니터나 작업 관리자에서 PID $pid 를 찾아';
+      return _notice(C.idle, [
+        '${s.id} · 확인 불가 · 앱을 다시 켜기 전에 띄운 프로그램이 포폴링이 띄운 것인지 확인할 수 없어요.',
+        '다른 프로그램일 수도 있어서 끄지 않았어요.',
+        '$where 직접 확인해 주세요. 내 프로젝트가 맞으면 거기서 끈 뒤 [기록 지우고 다시 시작]을 눌러 주세요.',
+      ].join('\n'), [
+        if (widget.forget case final forget?) Btn('기록 지우고 다시 시작', small: true, onPressed: busy ? null : () => _forgetAndStart(forget, s)),
+      ]);
+    }
     if (state == ItemState.readyTimeout) {
       // 전체 실행에서 넘긴 것도 보이게 마지막 요약의 이유를 쓴다
       final why = reason ?? _summary?.items.where((r) => r.item == item).firstOrNull?.reason ?? '준비 시간을 넘겼어요.';
+      final settings = widget.tabs.indexWhere((t) => t.id == 'settings');
       return _notice(C.bad, '${s.id} · $why', [
         if (_control case final control?) Btn('더 기다리기', small: true, onPressed: busy ? null : () => _waitLonger(control, s)),
+        if (settings >= 0) Btn('준비 조건 바꾸기', small: true, onPressed: () => setState(() => _tab = settings + 1)),
+        Btn('다시 시작', small: true, onPressed: busy ? null : () => _restart(s)),
         Btn('끄기', small: true, onPressed: busy ? null : () => _stop(s)),
+      ]);
+    }
+    if (state == ItemState.crashed || state == ItemState.startFailed) {
+      final cause = widget.runner.causeOf(item);
+      final code = switch (cause) {
+        Crashed(:final exitCode) || CommandFailed(:final exitCode) => exitCode,
+        _ => null,
+      };
+      final lines = [
+        '${s.id} · ${stateChip(state).label} · ${code != null ? '종료 코드 $code' : reason ?? '이유를 알 수 없어요.'}',
+        if (cause?.evidence.lastOrNull case final last?) '마지막 로그: $last', // 실행기가 비밀값을 가린 줄이다
+        if (_logFiles[item] case final path?) '로그 파일: $path',
+      ];
+      return _notice(C.bad, lines.join('\n'), [
+        Btn('다시 켜기', small: true, onPressed: busy ? null : () => _start(s)),
       ]);
     }
     if (reason != null && !isUp(state)) return _notice(state == ItemState.portBusy ? C.port : C.bad, reason, const []);
@@ -543,7 +620,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               action,
             ]),
             const SizedBox(height: 2),
-            _dotLabel(skipped ? const StatusChip('건너뜀', C.idle) : stateChip(state)),
+            if (state == ItemState.unknown)
+              Tooltip(message: '포폴링이 띄운 프로그램인지 확인할 수 없어 끄지 않았어요. 위 안내를 봐 주세요.', child: _dotLabel(stateChip(state)))
+            else
+              _dotLabel(skipped ? const StatusChip('건너뜀', C.idle) : stateChip(state)),
           ]),
         ),
       ),

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'posix_process_launcher.dart';
 import 'shell_path.dart';
+import 'windows_job.dart';
 import 'windows_process_launcher.dart';
 
 /// 실행 항목 프로세스를 띄우는 부품. OS별 구현이 프로세스 트리를 통째로 멈출 수 있게 띄운다.
@@ -30,6 +31,12 @@ abstract interface class ProcessLauncher {
   /// 그 프로세스가 내가 띄운 중계라고 증명될 때만 [Attached] 다. 예외를 던지지 않는다.
   Future<AttachResult> attach({required int pid, required DateTime startedAt, String? jobName});
 }
+
+/// 프로세스 묶음(그룹·Job) 하나의 사용량. [cpu] 는 지금까지 쓴 CPU 시간 합, [memory] 는 지금 메모리(바이트).
+typedef GroupUsage = ({Duration cpu, int memory});
+
+/// 이 컴퓨터의 실제 메모리(바이트). 읽지 못하면 null.
+Future<int?> totalMemory() async => Platform.isWindows ? windowsTotalMemory() : posixTotalMemory();
 
 /// 도구(git 과 그 도우미 등)를 찾을 환경 변수. macOS 에서 아이콘으로 켠 앱은 PATH 가 짧다.
 Future<Map<String, String>> toolEnvironment() async => Platform.isWindows ? const {} : {'PATH': await loginShellPath()};
@@ -92,6 +99,9 @@ abstract interface class RunningProcess {
   /// [pid] 가 지금 이 그룹(Windows 는 Job)에 든 프로세스다. 포트 주인이 내 항목인지 판단할 때 쓴다.
   /// 확인할 수 없으면 false 다(내 것이라고 하지 않는다).
   Future<bool> contains(int pid);
+
+  /// 그룹(Windows 는 Job) 전체의 사용량(FR-21). 이미 끝났거나 읽지 못하면 null.
+  Future<GroupUsage?> usage();
 
   /// 그룹 전체에 종료 신호를 보내고 [timeout] 동안 기다린다. 그래도 남아 있으면 강제 종료한다.
   /// 이미 끝났으면 아무것도 하지 않는다.
@@ -166,6 +176,9 @@ class RefusedProcess implements RunningProcess {
 
   @override
   Future<bool> contains(int pid) async => false;
+
+  @override
+  Future<GroupUsage?> usage() async => null;
 
   @override
   Future<StopResult> stop(Duration timeout) async => const StopResult(forced: false);

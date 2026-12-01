@@ -86,6 +86,63 @@ class _WaitLongerOrchestrator extends FakeOrchestrator {
   }
 }
 
+/// [crash] 로 준비 완료였던 항목을 실행 중에 멈추게 한다(AT-25). 멈춘 항목을 다시 켜면 지운다.
+class _CrashOrchestrator extends FakeOrchestrator {
+  _CrashOrchestrator(super.projects);
+
+  final _extra = StreamController<RunEvent>.broadcast();
+  final _crashed = <ItemRef, Crashed>{};
+  final stopped = <ItemRef>[];
+
+  void crash(ItemRef item, Crashed cause) {
+    _crashed[item] = cause;
+    _extra.add(ItemStateChanged(item, ItemState.crashed, reason: '실행 중에 종료됐어요 (종료 코드 ${cause.exitCode}).', exitCode: cause.exitCode, cause: cause));
+  }
+
+  @override
+  Stream<RunEvent> get events {
+    final out = StreamController<RunEvent>();
+    final subs = [super.events.listen(out.add), _extra.stream.listen(out.add)];
+    out.onCancel = () => Future.wait([for (final s in subs) s.cancel()]);
+    return out.stream;
+  }
+
+  @override
+  ItemState stateOf(ItemRef item) => _crashed.containsKey(item) ? ItemState.crashed : super.stateOf(item);
+
+  @override
+  FailureCause? causeOf(ItemRef item) => _crashed[item] ?? super.causeOf(item);
+
+  @override
+  Future<ItemResult> start(ItemRef item) {
+    _crashed.remove(item);
+    return super.start(item);
+  }
+
+  @override
+  Future<ItemResult> stop(ItemRef item) {
+    stopped.add(item);
+    return super.stop(item);
+  }
+}
+
+/// [unknown] 에 든 항목은 `확인 불가`. 멈추면 실패한다(남의 프로세스일 수 있다).
+class _UnknownOrchestrator extends FakeOrchestrator {
+  _UnknownOrchestrator(super.projects, this.unknown);
+
+  final Set<ItemRef> unknown;
+  final stops = <ItemRef>[];
+
+  @override
+  ItemState stateOf(ItemRef item) => unknown.contains(item) ? ItemState.unknown : super.stateOf(item);
+
+  @override
+  Future<ItemResult> stop(ItemRef item) async {
+    stops.add(item);
+    return super.stop(item);
+  }
+}
+
 /// fetch 하면 [remote] 로 바뀌는 Git 상태.
 class _FakeGit extends GitAdapter {
   _FakeGit(this.current, {this.remote});
@@ -129,7 +186,7 @@ void main() {
     setUp(() => projects = FakeProjectRepository.withSamples());
 
     DashboardScreen dashboard(Orchestrator runner,
-            {PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
+            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
         DashboardScreen(
           projectId: id,
           projects: projects,
@@ -143,6 +200,8 @@ void main() {
           panels: panels,
           setupPanels: setupPanels,
           qa: qa,
+          forget: forget,
+          unknownPid: unknownPid,
         );
 
     testWidgets('머리에 프로젝트 요약 상태를 보여 주고, 전체 실행하면 실행 흐름 카드 상태가 바뀐다', (tester) async {
@@ -315,6 +374,87 @@ void main() {
       expect(runner.waited, [api]);
       expect(find.text('더 기다리기'), findsNothing);
       expect(runner.stateOf(const ItemRef(projectId: 'my-team-project', serviceId: 'web')), ItemState.ready);
+    });
+
+    testWidgets('준비 시간 초과면 [준비 조건 바꾸기]로 설정 탭을 열고 [다시 시작]으로 끈 뒤 다시 켠다', (tester) async {
+      const api = ItemRef(projectId: 'my-team-project', serviceId: 'api');
+      final runner = _WaitLongerOrchestrator(projects, failing: {api}, causes: {api: const ReadyTimeout(Duration(seconds: 120))});
+      await pumpScreen(
+        tester,
+        dashboard(runner, tabs: [ProjectTab(id: 'settings', label: '설정', order: 30, build: (_, _) => const Text('설정 탭 내용'))]),
+      );
+      await tester.tap(find.text('전체 실행'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('준비 조건 바꾸기'));
+      await tester.pumpAndSettle();
+      expect(find.text('설정 탭 내용'), findsOneWidget);
+
+      runner.failing.remove(api);
+      await tester.tap(find.text('다시 시작'));
+      await tester.pumpAndSettle();
+      expect(runner.stateOf(api), ItemState.ready);
+      expect(find.text('다시 시작'), findsNothing);
+    });
+
+    testWidgets('준비 완료였던 web 이 종료 코드 134로 멈추면 종료 코드·마지막 로그 줄·로그 위치와 [다시 켜기]를 보여 준다 (AT-25)', (tester) async {
+      final runner = _CrashOrchestrator(projects);
+      await pumpScreen(tester, dashboard(runner));
+      await runner.start(_web);
+      runner.crash(_web, const Crashed(exitCode: 134, evidence: ['GET / 200', 'Abort trap: 6']));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('web · 멈춤 · 종료 코드 134'), findsOneWidget);
+      expect(find.textContaining('마지막 로그: Abort trap: 6'), findsOneWidget);
+      expect(find.textContaining('my-team-project${Platform.pathSeparator}web.log'), findsOneWidget);
+
+      await tester.tap(find.text('다시 켜기'));
+      await tester.pumpAndSettle();
+      expect(runner.stateOf(_web), ItemState.ready);
+      expect(find.text('다시 켜기'), findsNothing);
+    });
+
+    testWidgets('시작 실패면 종료 코드 대신 이유를 보여 주고 [다시 켜기]를 준다', (tester) async {
+      final runner = FakeOrchestrator(projects, failing: {_web}, causes: {_web: const ToolMissing('node')});
+      await pumpScreen(tester, dashboard(runner));
+      await tester.tap(find.text('전체 실행'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('web · 시작 실패 · 실패했어요.'), findsOneWidget);
+      runner.failing.remove(_web);
+      await tester.tap(find.text('다시 켜기'));
+      await tester.pumpAndSettle();
+      expect(runner.stateOf(_web), ItemState.ready);
+    });
+
+    testWidgets('확인 불가면 뜻·PID·직접 확인 방법을 보여 주고, 끄는 버튼 없이 [기록 지우고 다시 시작]만 준다 (AT-07, #102)', (tester) async {
+      final runner = _UnknownOrchestrator(projects, {_web});
+      final forgotten = <ItemRef>[];
+      await pumpScreen(
+        tester,
+        dashboard(runner, unknownPid: (item) => item == _web ? 4242 : null, forget: (item) async {
+          forgotten.add(item);
+          runner.unknown.remove(item);
+        }),
+      );
+      expect(find.textContaining('web · 확인 불가'), findsOneWidget);
+      expect(find.textContaining('끄지 않았어요'), findsOneWidget);
+      expect(find.textContaining('PID 4242'), findsOneWidget);
+      expect(find.text('끄기'), findsNothing);
+      expect(find.widgetWithText(OutlinedButton, '끄기'), findsNothing, reason: '그 프로세스를 끄는 버튼은 없다');
+
+      await tester.tap(find.text('기록 지우고 다시 시작'));
+      await tester.pumpAndSettle();
+      expect(forgotten, [_web]);
+      expect(runner.stateOf(_web), ItemState.ready);
+      expect(runner.stops, isEmpty);
+      expect(find.text('기록 지우고 다시 시작'), findsNothing);
+    });
+
+    testWidgets('기록을 지울 수 없는 실행기면 [기록 지우고 다시 시작] 없이 안내만 보여 준다', (tester) async {
+      await pumpScreen(tester, dashboard(_UnknownOrchestrator(projects, {_web})));
+      expect(find.textContaining('web · 확인 불가'), findsOneWidget);
+      expect(find.text('기록 지우고 다시 시작'), findsNothing);
     });
 
     testWidgets('포트 주인이 내 다른 항목이면 그 항목 중지 버튼을 보여 준다 (AT-17)', (tester) async {

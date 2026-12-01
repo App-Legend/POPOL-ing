@@ -92,6 +92,52 @@ Future<bool> _inGroup(int pid, int pgid) async {
   return r.exitCode == 0 && int.tryParse((r.stdout as String).trim()) == pgid;
 }
 
+/// [pgid] 그룹에 든 프로세스의 누적 CPU 시간과 메모리(RSS) 합(FR-21). 그룹이 비었거나 읽지 못하면 null.
+Future<GroupUsage?> posixGroupUsage(int pgid) async {
+  final r = await Process.run('ps', ['-A', '-o', 'pgid=,time=,rss=']);
+  return r.exitCode == 0 ? parsePsUsage(r.stdout as String, pgid) : null;
+}
+
+/// `ps -A -o pgid=,time=,rss=` 출력에서 [pgid] 줄만 더한다. 그 그룹 줄이 없으면 null.
+GroupUsage? parsePsUsage(String out, int pgid) {
+  var cpu = Duration.zero;
+  var memory = 0;
+  var found = false;
+  for (final line in out.split('\n')) {
+    final cols = line.trim().split(RegExp(r'\s+'));
+    if (cols.length < 3 || int.tryParse(cols[0]) != pgid) continue;
+    final time = parsePsTime(cols[1]);
+    final rss = int.tryParse(cols[2]);
+    if (time == null || rss == null) continue;
+    found = true;
+    cpu += time;
+    memory += rss * 1024; // ps 의 rss 는 KB
+  }
+  return found ? (cpu: cpu, memory: memory) : null;
+}
+
+/// `ps` 의 누적 CPU 시간. `0:01.23`(분:초), `1:02:03.45`(시:분:초), `2-01:02:03`(일-시:분:초).
+Duration? parsePsTime(String s) {
+  final dash = s.indexOf('-');
+  final days = dash < 0 ? 0 : int.tryParse(s.substring(0, dash));
+  final parts = s.substring(dash + 1).split(':');
+  final seconds = double.tryParse(parts.last);
+  if (days == null || seconds == null || parts.length > 3) return null;
+  var total = seconds;
+  for (final (i, p) in parts.reversed.skip(1).indexed) {
+    final n = int.tryParse(p);
+    if (n == null) return null;
+    total += n * (i == 0 ? 60 : 3600);
+  }
+  return Duration(microseconds: ((total + days * 86400) * 1e6).round());
+}
+
+/// `sysctl hw.memsize`(바이트). 읽지 못하면 null.
+Future<int?> posixTotalMemory() async {
+  final r = await Process.run('sysctl', ['-n', 'hw.memsize']);
+  return r.exitCode == 0 ? int.tryParse((r.stdout as String).trim()) : null;
+}
+
 /// 그룹 전체에 TERM 을 보내고 [timeout] 동안 기다린 뒤, 남아 있으면 KILL 한다.
 Future<StopResult> _stopGroup(int pgid, Duration timeout, Future<bool> Function() alive) async {
   if (!await alive()) return const StopResult(forced: false);
@@ -158,6 +204,9 @@ class _PosixProcess implements RunningProcess {
 
   @override
   Future<bool> contains(int pid) async => await groupAlive && await _inGroup(pid, pgid);
+
+  @override
+  Future<GroupUsage?> usage() async => _gone ? null : posixGroupUsage(pgid);
 }
 
 /// 앱을 다시 켜기 전에 띄운 중계. 내 자식이 아니라 종료 코드를 받을 수 없어 그룹이 빌 때까지 지켜본다.
@@ -203,6 +252,9 @@ class _AttachedProcess implements RunningProcess {
 
   @override
   Future<bool> contains(int pid) async => await groupAlive && await _inGroup(pid, pgid);
+
+  @override
+  Future<GroupUsage?> usage() async => _gone ? null : posixGroupUsage(pgid);
 
   @override
   Future<StopResult> stop(Duration timeout) => _stopGroup(pgid, timeout, () => groupAlive);
