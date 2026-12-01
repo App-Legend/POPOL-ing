@@ -316,6 +316,26 @@ void main() {
       expect(built.last, 'my-team-project');
     });
 
+    testWidgets('탭 안의 위젯이 ProjectTabOpener 로 다른 탭을 연다', (tester) async {
+      await pumpScreen(
+        tester,
+        dashboard(FakeOrchestrator(projects), tabs: [
+          ProjectTab(
+            id: 'env',
+            label: '환경 점검',
+            order: 10,
+            build: (_, _) => Builder(builder: (c) => TextButton(onPressed: () => ProjectTabOpener.maybeOf(c)!.open('git'), child: const Text('Git 열기'))),
+          ),
+          ProjectTab(id: 'git', label: 'Git', order: 20, build: (_, _) => const Text('Git 내용')),
+        ]),
+      );
+      await tester.tap(find.text('환경 점검'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Git 열기'));
+      await tester.pumpAndSettle();
+      expect(find.text('Git 내용'), findsOneWidget);
+    });
+
     testWidgets('tab badge shows problem count', (tester) async {
       await pumpScreen(tester, dashboard(FakeOrchestrator(projects), tabs: [
         ProjectTab(id: 'env', label: '환경 점검', order: 10, build: (_, _) => const SizedBox(), badge: (_) => Stream.value(3)),

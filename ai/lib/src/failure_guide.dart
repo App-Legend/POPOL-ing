@@ -23,6 +23,9 @@ enum GuideAction {
 
   /// 이 항목만 끈다.
   stop,
+
+  /// 같은 프로젝트 화면의 환경 점검 탭(`env`)을 연다. 도구 설치·예시 파일 복사는 그 탭(C)에 있다.
+  openEnvTab,
 }
 
 /// 실패 안내 한 장: 무슨 일 / 근거 / 이렇게 해 보세요 / 조치 버튼.
@@ -58,11 +61,13 @@ FailureGuide failureGuide(ItemResult result) {
         what: '$tool 명령을 찾지 못해 $id을 시작하지 못했어요.',
         evidence: ['필요한 도구: $tool', ...logs],
         tryThis: '$tool을 설치하거나, 이미 설치했다면 PATH 에 들어 있는지 확인해 주세요. 필요한 버전은 환경 점검 탭에서 볼 수 있어요.',
+        actions: const [(GuideAction.openEnvTab, '환경 점검 탭 열기')],
       ),
     EnvFileMissing(:final path) => FailureGuide(
         what: '$path 파일이 없어 $id을 시작하지 못했어요.',
         evidence: ['필요한 파일: $path', ...logs],
-        tryThis: '같은 폴더에 예시 파일(.env.example 등)이 있으면 복사해서 $path 를 만들고, 값은 팀원에게 따로 받아 채워 주세요.',
+        tryThis: '환경 점검 탭의 [예시 파일 복사해서 만들기]로 예시 파일(.env.example 등)을 복사해 $path 를 만들고, 값은 팀원에게 따로 받아 채워 주세요.',
+        actions: const [(GuideAction.openEnvTab, '환경 점검 탭 열기')],
       ),
     PortBusy(:final usage, owner: final mine?) => FailureGuide(
         what: '${usage.port} 포트를 ${mine.projectId} / ${mine.serviceId}이 쓰고 있어서 $id을 시작하지 않았어요.',
@@ -127,6 +132,10 @@ class _FailureGuideCardState extends State<FailureGuideCard> {
       PortBusy(:final owner?) => owner,
       _ => null,
     };
+    if (action == GuideAction.openEnvTab) {
+      ProjectTabOpener.maybeOf(context)?.open('env');
+      return;
+    }
     if (action == GuideAction.openOwner) {
       await Navigator.pushNamed(context, '/dashboard', arguments: owner!.projectId);
       return;
@@ -147,7 +156,7 @@ class _FailureGuideCardState extends State<FailureGuideCard> {
         GuideAction.stopOwnerAndStart => await widget.runner.stop(owner!).then((r) => r.outcome == ItemOutcome.ok ? widget.runner.start(item) : Future.value(r)),
         GuideAction.start || GuideAction.endOwnerAndStart => await widget.runner.start(item),
         GuideAction.stop => await widget.runner.stop(item),
-        GuideAction.openOwner => throw StateError('위에서 처리'),
+        GuideAction.openOwner || GuideAction.openEnvTab => throw StateError('위에서 처리'),
       };
       if (result.outcome != ItemOutcome.ok) problem = result.reason ?? '${result.item.serviceId}을 처리하지 못했어요.';
     } on PopolingException catch (e) {
@@ -170,7 +179,12 @@ class _FailureGuideCardState extends State<FailureGuideCard> {
       return reason == null ? const SizedBox.shrink() : Text(reason, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: C.text));
     }
     final guide = failureGuide(widget.item);
-    final actions = [for (final a in guide.actions) if (a.$1 != GuideAction.endOwnerAndStart || widget.ports != null) a];
+    // 끌 곳(ports)이나 탭을 열 곳이 없으면 그 버튼은 두지 않는다.
+    final canOpenTab = ProjectTabOpener.maybeOf(context) != null;
+    final actions = [
+      for (final a in guide.actions)
+        if ((a.$1 != GuideAction.endOwnerAndStart || widget.ports != null) && (a.$1 != GuideAction.openEnvTab || canOpenTab)) a,
+    ];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
       Text(guide.what, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: C.text)),
       if (guide.evidence.isNotEmpty) ...[
