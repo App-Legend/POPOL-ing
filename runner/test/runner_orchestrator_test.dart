@@ -449,6 +449,17 @@ void main() {
     expect((await o.runAll('demo')).succeeded, isTrue);
   });
 
+  test('앱을 다시 켜도 마지막 전체 실행이 Docker 꺼짐으로 막혔으면 그대로 알린다 (AT-08)', () async {
+    final store = tempStore();
+    final project = demo(tempProject());
+    final before = orchestrator(project, env: FakeEnvChecker(dockerRunning: false), store: store);
+    await before.runAll('demo');
+    final after = orchestrator(project, store: store);
+    expect(after.dockerDown('demo'), isFalse);
+    await after.recover();
+    expect(after.dockerDown('demo'), isTrue);
+  });
+
   group('프로세스 항목', () {
     Future<(RunnerOrchestrator, ItemRef)> setUpItem(ProcessService service, {PortProbe? ports, RuntimeQuery? runtime}) async {
       final o = orchestrator(demo(tempProject(), extra: [service]), ports: ports, runtime: runtime);

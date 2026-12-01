@@ -167,6 +167,21 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
       }
     }
     await _recoverCompose();
+    await _recoverDockerDown();
+  }
+
+  /// 앱을 다시 켜도 마지막 [전체 실행]이 Docker 꺼짐으로 막혔으면 그대로 알린다(AT-08). 못 읽으면 알리지 않는다.
+  Future<void> _recoverDockerDown() async {
+    final note = dockerBlockedNotes(const [ComposeService(id: 'x', file: '')])['x'];
+    try {
+      for (final p in await projects().listProjects()) {
+        final last = await store.lastRun(p.id);
+        if (last == null || last.items.isEmpty) continue;
+        if (last.items.every((r) => r.outcome == ItemOutcome.skipped) && last.items.any((r) => r.reason == note)) _dockerDown.add(p.id);
+      }
+    } on Object {
+      return;
+    }
   }
 
   Future<void> _adopt(ProcessRecord r, RunningProcess process) async {

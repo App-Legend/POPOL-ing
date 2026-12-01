@@ -9,6 +9,7 @@ import 'package:popoling_core/fakes.dart';
 import 'package:popoling_runner/src/git/git_adapter.dart';
 import 'package:popoling_runner/src/log/log_store.dart';
 import 'package:popoling_runner/src/screens/dashboard_screen.dart';
+import 'package:popoling_runner/src/screens/usage_button.dart';
 import 'package:popoling_runner/src/screens/item_log_view.dart';
 import 'package:popoling_runner/src/usage/usage_tracker.dart';
 import 'package:popoling_core/ui.dart';
@@ -604,7 +605,7 @@ void main() {
       expect(find.text('기록 지우고 다시 시작'), findsNothing);
     });
 
-    testWidgets('제목 줄 사용량 아이콘을 누르면 사용량 카드가 떠서 열리고, 다시 누르면 닫힌다 (FR-21)', (tester) async {
+    testWidgets('제목 줄 [사용량]은 어느 화면에서든 전체 사용량 카드를 띄우고, 다시 누르거나 바깥을 누르면 닫힌다 (FR-21)', (tester) async {
       final usage = UsageTracker(
         events: const Stream.empty(),
         processes: () => const [],
@@ -619,7 +620,13 @@ void main() {
       final nav = GlobalKey<NavigatorState>();
       await tester.pumpWidget(MaterialApp(
         navigatorKey: nav,
-        builder: (_, child) => AppShell(navigatorKey: nav, observer: ShellObserver(), showMenu: (_) => false, titleBar: const TitleBarStyle(), child: child!),
+        builder: (_, child) => AppShell(
+          navigatorKey: nav,
+          observer: ShellObserver(),
+          showMenu: (_) => false,
+          titleBar: const TitleBarStyle(),
+          child: UsageTitle(usage: usage, projects: projects, navigatorKey: nav, child: child!),
+        ),
         home: DashboardScreen(
           projectId: 'my-team-project',
           projects: projects,
@@ -632,16 +639,24 @@ void main() {
       await tester.pumpAndSettle();
       final icon = find.descendant(of: find.byKey(const ValueKey('title-bar')), matching: find.byKey(const ValueKey('usage-icon')));
       expect(icon, findsOneWidget, reason: '아이콘은 제목 줄에 있다');
+      expect(find.descendant(of: icon, matching: find.text('사용량')), findsOneWidget, reason: '아이콘 옆에 글자');
       expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
 
       await tester.tap(icon);
       await tester.pumpAndSettle();
-      expect(find.text('팀 프로젝트 사용량'.replaceFirst('팀 프로젝트', (await projects.getProject('my-team-project')).name)), findsOneWidget);
-      expect(find.byKey(const ValueKey('flow-web')), findsOneWidget, reason: '카드는 화면을 밀지 않고 위에 뜬다');
+      expect(find.text('포폴링 사용량'), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('usage-project-my-team-project')), matching: find.text('지금 보는 프로젝트')), findsOneWidget,
+          reason: '지금 보는 프로젝트를 맨 위에');
 
       await tester.tap(icon);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
+
+      await tester.tap(icon);
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(200, 800));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('usage-panel')), findsNothing, reason: '바깥을 누르면 닫힌다');
     });
 
     group('pull 뒤 바뀐 명령 확인 창 (#103)', () {

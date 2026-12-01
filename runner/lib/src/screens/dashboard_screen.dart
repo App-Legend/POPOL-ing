@@ -13,7 +13,6 @@ import 'health_section.dart';
 import 'item_log_view.dart';
 import 'item_status.dart';
 import 'project_summary.dart';
-import 'usage_panel.dart';
 
 /// 3. 프로젝트 화면(목업 v2): 머리·알림 줄·실행 흐름·탭. 카탈로그의 [열기]가 `arguments` 로 프로젝트 ID 를 넘긴다.
 ///
@@ -118,9 +117,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// 0 은 로그 탭, 그 뒤는 [DashboardScreen.tabs] 순서.
   var _tab = 0;
 
-  /// 사용량 카드를 열었다(제목 줄 아이콘으로 여닫는다).
-  final _usageOpen = ValueNotifier(false);
-
   /// 머리 접기: 접으면 이름·요약 상태·버튼만.
   var _folded = false;
 
@@ -128,10 +124,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final _recheck = ValueNotifier(0);
 
   bool get _dockerDown => widget.dockerDown?.call(_id) ?? false;
-
-  /// 제목 줄 오른쪽에 넣은 사용량 아이콘. 제목 줄이 없는 조립이면 머리에 둔다.
-  TitleBarScope? _titleBar;
-  Widget? _titleIcon;
 
   /// 탭 배지. 그릴 때마다 다시 점검하지 않게 한 번만 만든다.
   late final Map<String, Stream<int>> _badges = {
@@ -155,6 +147,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    widget.usage?.current.value = _id; // 제목 줄 사용량 카드가 이 프로젝트를 맨 위에 둔다
     _projectSub = widget.projects.watchProjects().listen((all) {
       final p = all.where((p) => p.id == _id).firstOrNull;
       if (p != null && !p.configIssues.any((i) => i.isUnconfirmedCommands)) _confirmedConfig = p.config;
@@ -189,29 +182,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (widget.usage == null || _titleIcon != null) return;
-    _titleBar = TitleBarScope.of(context);
-    final icon = _titleIcon = _UsageIcon(open: _usageOpen);
-    // 그리는 중에 제목 줄을 바꾸면 안 되니 다음 프레임에 넣는다
-    if (_titleBar case final bar?) WidgetsBinding.instance.addPostFrameCallback((_) => bar.action.value = icon);
-  }
-
-  @override
   void dispose() {
     _projectSub.cancel();
     _eventSub.cancel();
     _recheck.dispose();
-    final bar = _titleBar;
-    final icon = _titleIcon;
-    // 다른 화면이 그새 자기 아이콘을 넣었으면 건드리지 않는다
-    if (bar != null) {
+    // 다른 프로젝트 화면이 그새 자기를 알렸으면 건드리지 않는다. 그리는 중에 알리지 않게 다음 프레임에
+    if (widget.usage case final usage?) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (identical(bar.action.value, icon)) bar.action.value = null;
+        if (usage.current.value == _id) usage.current.value = null;
       });
     }
-    _usageOpen.dispose();
     super.dispose();
   }
 
@@ -409,23 +389,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           widget.tabs[_tab - 1].build(context, _id),
       ],
     );
-    final usage = widget.usage;
-    if (usage == null) return _shortcuts(page, allBusy);
-    // 목업 v2: 제목 줄 아래 오른쪽에 떠 있는 카드. 화면을 밀지 않는다. 카드를 누른 뒤에도 단축키가 듣게 함께 감싼다
-    return _shortcuts(Stack(children: [
-      page,
-      ValueListenableBuilder(
-        valueListenable: _usageOpen,
-        builder: (_, open, _) => !open
-            ? const SizedBox.shrink()
-            : Positioned(
-                top: 6,
-                right: 12,
-                width: 400,
-                child: UsagePanel(projectId: _id, title: p.name, services: _services, usage: usage),
-              ),
-      ),
-    ]), allBusy);
+    return _shortcuts(page, allBusy);
   }
 
   /// 단축키(§9 공통 틀, AT-36): 전체 실행·전체 종료·헬스체크 다시 검사. macOS 는 Cmd, Windows 는 Ctrl.
@@ -514,8 +478,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
           // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 [전체 종료]는 테두리형으로(목업 v2 3b).
           if (anyUp || allBusy)
             _bigButton('전체 종료', Icons.stop, _busy.contains('stopAll') || _services.isEmpty ? null : _stopAll, quiet: summary.tone == C.bad, hint: _key('.')),
-          // 제목 줄이 없는 조립(화면 테스트 등)에서는 여기서 연다
-          if (_titleIcon != null && _titleBar == null) _UsageIcon(open: _usageOpen, dark: false),
           IconButton(
             key: const ValueKey('fold-head'),
             tooltip: _folded ? '머리 펼치기' : '머리 접기',
@@ -935,38 +897,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
 }
 
 /// 제목 줄의 사용량 아이콘(목업 v2 `.w.uicon`). 누르면 사용량 카드를 여닫는다.
-class _UsageIcon extends StatelessWidget {
-  const _UsageIcon({required this.open, this.dark = true});
-
-  final ValueNotifier<bool> open;
-
-  /// 어두운 제목 줄 위에 있다.
-  final bool dark;
-
-  // 제목 줄은 Navigator 밖이라 Overlay 가 필요한 Tooltip 을 쓸 수 없다. 이름은 Semantics 로 알린다.
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-        valueListenable: open,
-        builder: (_, on, _) => Semantics(
-          label: on ? '사용량 닫기' : '사용량 보기',
-          button: true,
-          selected: on,
-          child: InkWell(
-            key: const ValueKey('usage-icon'),
-            onTap: () => open.value = !on,
-            child: Container(
-              width: 46,
-              height: 32,
-              decoration: BoxDecoration(
-                color: on ? (dark ? C.navActive : C.primarySoft) : Colors.transparent,
-                borderRadius: dark ? null : BorderRadius.circular(8),
-              ),
-              child: Icon(Icons.speed, size: 18, color: dark ? (on ? Colors.white : C.navText) : (on ? C.primary : C.text2)),
-            ),
-          ),
-        ),
-      );
-}
 
 /// 목업 v2 실행 흐름 카드의 켜기·끄기 스위치. 도움말(시작·중지)로 무엇을 하는지 알린다.
 class _Toggle extends StatelessWidget {
