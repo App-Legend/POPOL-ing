@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:popoling_core/models.dart';
 import 'package:popoling_core/ui.dart';
 
-/// 포트 표 한 줄의 동작(FR-06·AT-17). 버튼은 포폴링이 띄운 내 항목에만 준다. 외부 프로그램은 경고만 한다.
+/// 포트 표 한 줄의 동작(FR-06·AT-03·AT-17). 내 항목은 [중지]/[시작], 외부 프로그램은 PID 를 알 때만 확인 후 [종료하고 시작].
 sealed class PortAction {
   const PortAction();
 }
 
-/// 이 프로젝트 항목이 쓰고 있다: [중지]
+/// 이 프로젝트 항목이 쓰고 있거나 켜져 있다: [중지]
 final class StopMine extends PortAction {
   const StopMine(this.item);
   final ItemRef item;
@@ -26,7 +26,14 @@ final class OtherProject extends PortAction {
   final ItemRef mine;
 }
 
-/// 포트 한 줄의 동작. 버튼이 없으면 null(외부 프로그램, 확인하지 못함, 이미 켜져 있음 등).
+/// 포폴링이 띄우지 않은 외부 프로그램이 쓰고 있고 PID 를 안다: [java (PID 4321) 종료하고 api 시작](FR-06 v1.6)
+final class EndExternal extends PortAction {
+  const EndExternal({required this.usage, required this.mine});
+  final PortInUse usage;
+  final ItemRef mine;
+}
+
+/// 포트 한 줄의 동작. 버튼이 없으면 null(PID 를 모르는 외부 프로그램, 확인하지 못함 등).
 ///
 /// [usage] 가 null 이면 확인하지 못한 것이다. [owner] 는 포폴링이 띄운 항목이면 그 항목.
 /// [mineUp] 은 이 줄의 이 프로젝트 항목이 켜져 있는가.
@@ -41,7 +48,14 @@ PortAction? portActionFor({
   return switch (usage) {
     PortInUse() when owner != null && owner.projectId == projectId => StopMine(owner),
     PortInUse() when owner != null => OtherProject(owner: owner, mine: mine),
+    // 이 항목이 켜져 있는데 주인을 모르면, 방금 띄운 내 프로그램을 아직 내 것으로 못 본 것일 수 있다
+    // (시작 직후, 앱을 다시 켜고 실행 기록을 되찾기 전). 남의 것으로 알고 끄지 않게 [중지]만 준다.
+    PortInUse() when mineUp => StopMine(mine),
+    // PID 를 모르면 끄는 버튼을 두지 않는다(이름만 보여 준다).
+    final PortInUse u when u.pid != null => EndExternal(usage: u, mine: mine),
     PortFree() when !mineUp => StartMine(mine),
+    // 켜져 있지만 아직 포트를 잡기 전(시작 직후 등): 버튼이 사라지지 않게 [중지]를 그대로 준다.
+    PortFree() => StopMine(mine),
     _ => null,
   };
 }
