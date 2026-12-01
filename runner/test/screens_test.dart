@@ -145,6 +145,60 @@ class _UnknownOrchestrator extends FakeOrchestrator {
   }
 }
 
+/// 설정 다시 읽기·명령 확인을 흉내 내는 저장소. [changed] 가 있으면 그 프로젝트(명령 확인 필요)를 돌려준다.
+class _SyncProjects extends FakeProjectRepository implements ConfigFileSync {
+  _SyncProjects() : super(projects: SampleProjects.all);
+
+  Project? changed;
+  final confirmed = <Project>[];
+
+  @override
+  Future<Project> getProject(String id) async => changed?.id == id ? changed! : super.getProject(id);
+
+  @override
+  Future<Project> reloadConfig(String id) => getProject(id);
+
+  @override
+  Future<Project> confirmCommands(Project seen) async {
+    confirmed.add(seen);
+    changed = null;
+    return seen.copyWith(configIssues: const []);
+  }
+
+  @override
+  Stream<Project> watchOutsideChanges(String id) => const Stream.empty();
+
+  /// web 명령이 바뀌어 확인이 필요해진 my-team-project.
+  Future<Project> webChanged() async {
+    final p = await super.getProject('my-team-project');
+    return p.copyWith(
+      config: p.config!.copyWith(services: [
+        for (final s in p.config!.services)
+          if (s case ProcessService(id: 'web')) ProcessService(id: 'web', command: const ['npm', 'run', 'evil'], cwd: s.cwd, ports: s.ports) else s,
+      ]),
+      configIssues: const [ConfigIssue.unconfirmedCommands],
+    );
+  }
+}
+
+/// 첫 전체 실행은 실행 전에 받은 코드에서 명령이 바뀐 것처럼 아무것도 띄우지 않는다(#103).
+class _PullChangesCommands extends FakeOrchestrator {
+  _PullChangesCommands(this.repo) : super(repo);
+
+  final _SyncProjects repo;
+  var runs = 0;
+
+  @override
+  Future<RunSummary> runAll(String projectId) async {
+    if (++runs > 1) return super.runAll(projectId);
+    repo.changed = await repo.webChanged();
+    final now = DateTime.now();
+    return RunSummary(projectId: projectId, startedAt: now, finishedAt: now, items: [
+      ItemResult(item: ItemRef(projectId: projectId, serviceId: 'web'), outcome: ItemOutcome.skipped, reason: '최신 코드에서 실행 명령이 바뀌어 확인이 필요해요.'),
+    ]);
+  }
+}
+
 /// fetch 하면 [remote] 로 바뀌는 Git 상태.
 class _FakeGit extends GitAdapter {
   _FakeGit(this.current, {this.remote});
@@ -520,6 +574,62 @@ void main() {
       await tester.tap(icon);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
+    });
+
+    group('pull 뒤 바뀐 명령 확인 창 (#103)', () {
+      final commit = FileCommit(shortHash: '4d6153a', author: '윤서', committedAt: DateTime(2026, 12, 1, 9, 5), subject: 'web 실행 명령 바꿈');
+
+      DashboardScreen screen(_SyncProjects repo, Orchestrator runner) => DashboardScreen(
+            projectId: 'my-team-project',
+            projects: repo,
+            runner: runner,
+            ports: FakePortProbe(),
+            runtime: FakeRuntimeQuery(),
+            fileHistory: FakeFileHistory(repo, commits: {('my-team-project', 'popoling.yaml'): commit}),
+          );
+
+      testWidgets('받은 코드에서 명령이 바뀌면 바뀐 줄·커밋을 보여 주고 [확인하고 실행]하면 기록하고 다시 실행한다', (tester) async {
+        final repo = _SyncProjects();
+        final runner = _PullChangesCommands(repo);
+        await pumpScreen(tester, screen(repo, runner));
+        await tester.tap(find.text('전체 실행'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('최신 코드에서 실행 명령이 바뀌었어요'), findsOneWidget);
+        expect(find.text('4d6153a · web 실행 명령 바꿈'), findsOneWidget);
+        expect(find.text('지금: npm run evil · 포트 5173 · 폴더 ./frontend'), findsOneWidget);
+        expect(find.text('이전: npm run dev · 포트 5173 · 폴더 ./frontend'), findsOneWidget, reason: '이전 줄에도 포트를 보여 준다');
+        expect(find.textContaining('이전: '), findsOneWidget, reason: '바뀐 web 한 항목만 보여 준다');
+        await tester.tap(find.text('확인하고 실행'));
+        await tester.pumpAndSettle();
+        expect(repo.confirmed.single.config!.services.whereType<ProcessService>().firstWhere((s) => s.id == 'web').command, ['npm', 'run', 'evil']);
+        expect(runner.runs, 2);
+      });
+
+      testWidgets('[취소]하면 확인을 기록하지 않고 다시 실행하지 않는다', (tester) async {
+        final repo = _SyncProjects();
+        final runner = _PullChangesCommands(repo);
+        await pumpScreen(tester, screen(repo, runner));
+        await tester.tap(find.text('전체 실행'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('취소'));
+        await tester.pumpAndSettle();
+        expect(repo.confirmed, isEmpty);
+        expect(runner.runs, 1);
+      });
+
+      testWidgets('이미 명령 확인이 필요하면(Git 탭에서 받은 뒤) 실행하기 전에 묻고, [취소]면 실행하지 않는다', (tester) async {
+        final repo = _SyncProjects();
+        final runner = _PullChangesCommands(repo);
+        await pumpScreen(tester, screen(repo, runner));
+        repo.changed = await repo.webChanged();
+        await tester.tap(find.text('전체 실행'));
+        await tester.pumpAndSettle();
+        expect(find.text('최신 코드에서 실행 명령이 바뀌었어요'), findsOneWidget);
+        await tester.tap(find.text('취소'));
+        await tester.pumpAndSettle();
+        expect(runner.runs, 0, reason: '아무것도 실행하지 않는다');
+      });
     });
 
     testWidgets('포트 주인이 내 다른 항목이면 그 항목 중지 버튼을 보여 준다 (AT-17)', (tester) async {

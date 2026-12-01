@@ -66,7 +66,8 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
     launcher: () => app.read<ItemLauncher>(),
   ));
   app.provide<LogExcerpt>(RunnerLogExcerpt(projects: () => app.read<ProjectRepository>(), logs: logs));
-  app.provide<FileHistory>(RunnerFileHistory(projects: () => app.read<ProjectRepository>(), git: git));
+  final history = RunnerFileHistory(projects: () => app.read<ProjectRepository>(), git: git);
+  app.provide<FileHistory>(history);
   app.provide<GitHubCi>(RunnerGitHubCi(git: git, tokens: SecureTokenStore()));
 
   Object? args(BuildContext context) => ModalRoute.of(context)?.settings.arguments;
@@ -85,6 +86,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
             panels: _tryRead<ProjectPanels>(app) ?? const ProjectPanels(),
             setupPanels: _tryRead<ProjectSetupPanels>(app) ?? const ProjectSetupPanels(),
             qa: _tryRead<QaRunner>(app),
+            fileHistory: history,
             // 데모 모드처럼 가짜 실행기면 잴 프로세스가 없으니 숨긴다
             usage: identical(app.read<Orchestrator>(), orchestrator) ? usage : null,
             forget: identical(app.read<Orchestrator>(), orchestrator) ? orchestrator.forget : null,
