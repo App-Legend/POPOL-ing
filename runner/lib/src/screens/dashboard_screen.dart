@@ -123,6 +123,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// `F5` 를 누를 때마다 알린다. 헬스체크가 듣고 다시 검사한다.
   final _recheck = ValueNotifier(0);
 
+  /// 이 화면이 맨 앞이면 이 프로젝트. 위에 다른 화면이 떠 있으면 null.
+  String? _viewing() => mounted && (ModalRoute.of(context)?.isCurrent ?? true) ? _id : null;
+
   bool get _dockerDown => widget.dockerDown?.call(_id) ?? false;
 
   /// 탭 배지. 그릴 때마다 다시 점검하지 않게 한 번만 만든다.
@@ -147,7 +150,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
-    widget.usage?.current.value = _id; // 제목 줄 사용량 카드가 이 프로젝트를 맨 위에 둔다
+    widget.usage?.viewing = _viewing; // 제목 줄 사용량 카드가 이 프로젝트를 맨 위에 둔다
     _projectSub = widget.projects.watchProjects().listen((all) {
       final p = all.where((p) => p.id == _id).firstOrNull;
       if (p != null && !p.configIssues.any((i) => i.isUnconfirmedCommands)) _confirmedConfig = p.config;
@@ -186,12 +189,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _projectSub.cancel();
     _eventSub.cancel();
     _recheck.dispose();
-    // 다른 프로젝트 화면이 그새 자기를 알렸으면 건드리지 않는다. 그리는 중에 알리지 않게 다음 프레임에
-    if (widget.usage case final usage?) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (usage.current.value == _id) usage.current.value = null;
-      });
-    }
+    // 다른 프로젝트 화면이 그새 자기를 넣었으면 건드리지 않는다
+    if (widget.usage case final usage? when usage.viewing == _viewing) usage.viewing = null;
     super.dispose();
   }
 
@@ -895,8 +894,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ]),
       );
 }
-
-/// 제목 줄의 사용량 아이콘(목업 v2 `.w.uicon`). 누르면 사용량 카드를 여닫는다.
 
 /// 목업 v2 실행 흐름 카드의 켜기·끄기 스위치. 도움말(시작·중지)로 무엇을 하는지 알린다.
 class _Toggle extends StatelessWidget {

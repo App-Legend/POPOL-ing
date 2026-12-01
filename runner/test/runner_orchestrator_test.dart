@@ -456,8 +456,12 @@ void main() {
     await before.runAll('demo');
     final after = orchestrator(project, store: store);
     expect(after.dockerDown('demo'), isFalse);
+    final events = <RunEvent>[];
+    after.events.listen(events.add);
     await after.recover();
+    await Future<void>.delayed(Duration.zero);
     expect(after.dockerDown('demo'), isTrue);
+    expect(events.whereType<ItemStateChanged>().where((e) => e.item.projectId == 'demo'), isNotEmpty, reason: '열린 화면이 다시 그리게 알린다');
   });
 
   group('프로세스 항목', () {

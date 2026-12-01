@@ -26,8 +26,8 @@ class _UsageTitleState extends State<UsageTitle> {
   TitleBarScope? _bar;
   Widget? _button;
 
-  /// 떠 있는 카드의 context. 다시 누르면 이걸로 닫는다.
-  BuildContext? _card;
+  /// 떠 있는 카드. 화면을 막지 않게 창(dialog)이 아니라 Navigator 의 Overlay 맨 위에 얹는다.
+  OverlayEntry? _card;
 
   @override
   void didChangeDependencies() {
@@ -35,7 +35,7 @@ class _UsageTitleState extends State<UsageTitle> {
     if (_button != null) return;
     final bar = _bar = TitleBarScope.of(context);
     if (bar == null) return;
-    final button = _button = _UsageButton(open: _open, onTap: _toggle);
+    final button = _button = TapRegion(groupId: _UsageTitleState, child: _UsageButton(open: _open, onTap: _toggle));
     // 그리는 중에 제목 줄을 바꾸면 안 되니 다음 프레임에 넣는다
     WidgetsBinding.instance.addPostFrameCallback((_) => bar.action.value = button);
   }
@@ -49,38 +49,41 @@ class _UsageTitleState extends State<UsageTitle> {
         if (identical(bar.action.value, button)) bar.action.value = null;
       });
     }
+    _close();
     _open.dispose();
     super.dispose();
   }
 
-  Future<void> _toggle() async {
-    if (_card case final card? when card.mounted) {
-      Navigator.pop(card);
-      return;
-    }
-    final nav = widget.navigatorKey.currentState;
-    if (nav == null) return;
-    _open.value = true;
-    await showGeneralDialog<void>(
-      context: nav.context,
-      barrierDismissible: true,
-      barrierLabel: '사용량 닫기',
-      barrierColor: Colors.transparent,
-      transitionDuration: Duration.zero,
-      pageBuilder: (context, _, _) {
-        _card = context;
-        // 목업 v2: 제목 줄 바로 아래 오른쪽에 뜬다. 바깥을 누르면 닫힌다
-        return Align(
-          alignment: Alignment.topRight,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 12, 16),
-            child: SizedBox(width: 400, child: UsagePanel(usage: widget.usage, projects: widget.projects, current: widget.usage.current.value)),
-          ),
-        );
-      },
-    );
+  void _close() {
+    _card?.remove();
     _card = null;
-    if (mounted) _open.value = false;
+    _open.value = false;
+  }
+
+  void _toggle() {
+    // 누르는 즉시 열림을 기록해 두 번 눌러도 카드가 한 장만 뜬다
+    if (_open.value) return _close();
+    final overlay = widget.navigatorKey.currentState?.overlay;
+    if (overlay == null) return;
+    _open.value = true;
+    final current = widget.usage.viewing?.call();
+    final card = _card = OverlayEntry(
+      // 목업 v2: 제목 줄 바로 아래 오른쪽에 뜬다. 화면은 그대로 누를 수 있고, 카드 바깥을 누르면 닫힌다
+      builder: (_) => Positioned(
+        top: 6,
+        right: 12,
+        width: 400,
+        child: TapRegion(
+          groupId: _UsageTitleState,
+          onTapOutside: (_) => _close(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height - 80),
+            child: UsagePanel(usage: widget.usage, projects: widget.projects, current: current),
+          ),
+        ),
+      ),
+    );
+    overlay.insert(card);
   }
 
   @override

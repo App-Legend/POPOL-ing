@@ -605,7 +605,7 @@ void main() {
       expect(find.text('기록 지우고 다시 시작'), findsNothing);
     });
 
-    testWidgets('제목 줄 [사용량]은 어느 화면에서든 전체 사용량 카드를 띄우고, 다시 누르거나 바깥을 누르면 닫힌다 (FR-21)', (tester) async {
+    testWidgets('제목 줄 [사용량]은 화면을 막지 않는 전체 사용량 카드를 띄우고, 다시 누르거나 바깥을 누르면 닫힌다 (FR-21)', (tester) async {
       final usage = UsageTracker(
         events: const Stream.empty(),
         processes: () => const [],
@@ -648,15 +648,37 @@ void main() {
       expect(find.descendant(of: find.byKey(const ValueKey('usage-project-my-team-project')), matching: find.text('지금 보는 프로젝트')), findsOneWidget,
           reason: '지금 보는 프로젝트를 맨 위에');
 
+      // 카드가 떠 있어도 화면을 막지 않는다: 단축키가 듣는다
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('준비 완료'), findsWidgets);
+      expect(find.byKey(const ValueKey('usage-panel')), findsOneWidget);
+
+      await tester.tap(icon);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('usage-panel')), findsNothing, reason: '다시 누르면 닫힌다');
+
+      // 빠르게 두 번 눌러도 카드가 겹쳐 뜨지 않는다(열기 → 닫기)
+      await tester.tap(icon);
       await tester.tap(icon);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
 
+      // 카드 바깥(화면)을 누르면 닫힌다
       await tester.tap(icon);
       await tester.pumpAndSettle();
-      await tester.tapAt(const Offset(200, 800));
+      await tester.tap(find.byKey(const ValueKey('flow-api')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('usage-panel')), findsNothing, reason: '바깥을 누르면 닫힌다');
+
+      // 프로젝트 화면 위에 다른 화면이 떠 있으면 '지금 보는 프로젝트'가 아니다
+      nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('다른 화면'))));
+      await tester.pumpAndSettle();
+      await tester.tap(icon);
+      await tester.pumpAndSettle();
+      expect(find.text('지금 보는 프로젝트'), findsNothing);
     });
 
     group('pull 뒤 바뀐 명령 확인 창 (#103)', () {

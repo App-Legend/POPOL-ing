@@ -46,7 +46,7 @@ class _UsagePanelState extends State<UsagePanel> {
     double cpuOf(String id) => all[id]!.values.fold(0.0, (sum, u) => sum + u.cpu);
     final others = [for (final id in all.keys) if (id != widget.current) id]..sort((a, b) => cpuOf(b).compareTo(cpuOf(a)));
     final current = widget.current;
-    final order = [if (current != null && byId.containsKey(current)) current, ...others];
+    final order = [if (current != null && (byId.containsKey(current) || all.containsKey(current))) current, ...others];
     // 화면 위에 떠 있어 바탕 Material 이 없으니 직접 깐다(버튼 물결 효과용).
     return DecoratedBox(
       key: const ValueKey('usage-panel'),

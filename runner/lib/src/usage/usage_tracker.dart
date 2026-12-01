@@ -84,8 +84,8 @@ class UsageTracker extends ChangeNotifier {
     return [...byAt.values];
   }
 
-  /// 지금 보고 있는 프로젝트(프로젝트 화면이 알려 준다). 사용량 카드가 맨 위에 둔다.
-  final current = ValueNotifier<String?>(null);
+  /// 지금 맨 앞에 보이는 프로젝트를 알려 주는 곳(프로젝트 화면이 넣는다). 사용량 카드가 열 때 물어 그 프로젝트를 맨 위에 둔다.
+  String? Function()? viewing;
 
   void _wake() {
     if (_timer != null) return;
@@ -166,7 +166,6 @@ class UsageTracker extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    current.dispose();
     _timer?.cancel();
     unawaited(_events.cancel());
     super.dispose();

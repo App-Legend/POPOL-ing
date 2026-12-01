@@ -127,7 +127,6 @@ Widget githubIntro(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widg
   );
 }
 
-/// [child] 를 감싸, 앱을 닫을 때 실행 중인 항목이 있으면 묻는다(FR-12). 가짜 구현이면 그대로 둔다.
 /// 제목 줄의 [사용량](FR-21). 어느 화면에서든 포폴링 전체 사용량 카드를 연다.
 /// 데모 모드처럼 실행기가 가짜면 잴 프로세스가 없으니 붙이지 않는다.
 Widget usageTitle(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widget child) => switch (app.read<Orchestrator>()) {
@@ -135,6 +134,7 @@ Widget usageTitle(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widge
       _ => child,
     };
 
+/// [child] 를 감싸, 앱을 닫을 때 실행 중인 항목이 있으면 묻는다(FR-12). 가짜 구현이면 그대로 둔다.
 Widget exitGuard(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widget child) =>
     switch (app.read<Orchestrator>()) {
       final RunnerOrchestrator o =>

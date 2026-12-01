@@ -120,6 +120,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
   bool dockerDown(String projectId) => _dockerDown.contains(projectId);
   final _dockerDown = <String>{};
 
+  /// 이번에 앱을 켠 뒤 [전체 실행]이 Docker 를 본 프로젝트. 복구가 늦게 끝나도 새 결과를 덮지 않게.
+  final _dockerChecked = <String>{};
+
   /// 확인할 수 없으면 꺼졌다고 보지 않는다(항목별 시작이 원인을 알려 준다).
   Future<bool> _dockerOff() async {
     if (env == null) return false;
@@ -172,15 +175,26 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
 
   /// 앱을 다시 켜도 마지막 [전체 실행]이 Docker 꺼짐으로 막혔으면 그대로 알린다(AT-08). 못 읽으면 알리지 않는다.
   Future<void> _recoverDockerDown() async {
+    // shortcut: 실행 기록의 문구로 알아본다. C 의 dockerBlockedNotes 문구에 항목 이름이 들어가게 되면 기록에 따로 표시를 남긴다.
     final note = dockerBlockedNotes(const [ComposeService(id: 'x', file: '')])['x'];
+    final List<Project> all;
     try {
-      for (final p in await projects().listProjects()) {
-        final last = await store.lastRun(p.id);
-        if (last == null || last.items.isEmpty) continue;
-        if (last.items.every((r) => r.outcome == ItemOutcome.skipped) && last.items.any((r) => r.reason == note)) _dockerDown.add(p.id);
-      }
+      all = await projects().listProjects();
     } on Object {
       return;
+    }
+    for (final p in all) {
+      try {
+        final last = await store.lastRun(p.id);
+        if (last == null || last.items.isEmpty || _dockerChecked.contains(p.id)) continue;
+        if (!last.items.every((r) => r.outcome == ItemOutcome.skipped) || !last.items.any((r) => r.reason == note)) continue;
+        _dockerDown.add(p.id);
+        // 이미 열린 프로젝트 화면이 다시 그려 안내를 띄우게 알린다(상태는 그대로)
+        final item = last.items.first.item;
+        _events.add(ItemStateChanged(item, stateOf(item)));
+      } on Object {
+        continue; // 한 프로젝트를 못 읽어도 나머지는 본다
+      }
     }
   }
 
@@ -280,6 +294,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
     final results = <String, ItemResult>{};
     final order = inStartOrder(_services(project));
     // Docker 가 꺼져 있으면 하나도 띄우지 않는다. 일부만 뜨면 Docker 를 켠 뒤 다시 실행할 때 헷갈린다(§6, AT-08)
+    if (order.any((s) => s is ComposeService)) _dockerChecked.add(projectId);
     if (order.any((s) => s is ComposeService) && await _dockerOff()) {
       _dockerDown.add(projectId);
       final notes = dockerBlockedNotes(order);
