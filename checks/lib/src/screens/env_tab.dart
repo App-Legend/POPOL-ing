@@ -4,14 +4,18 @@ import 'package:flutter/material.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
+import '../env/cli_location.dart';
 import '../env/env_file.dart';
+import '../fix/fix_recipe.dart';
+import '../fix/fix_runner.dart';
 import 'env_change_view.dart';
 import 'env_file_panel.dart';
+import 'fix_dialogs.dart';
 import 'port_actions.dart';
 
 /// 프로젝트 화면 환경 점검 탭(FR-06·07·16, 목업 v2 4번): 포트, 도구 버전, 마지막 성공 때와 달라진 것.
 ///
-/// 고치기 버튼(설치·버전 바꾸기)은 아직 없다(#88). 포트 표 버튼([port_actions.dart]): 내 항목은 [중지]/[시작],
+/// 도구 버전 표의 [설치하기]·[버전 바꾸기](#88, FR-07)는 [fixFor] 가 정한 대로 확인 창을 거쳐 실행하거나 안내 창을 띄운다. 포트 표 버튼([port_actions.dart]): 내 항목은 [중지]/[시작],
 /// 외부 프로그램은 PID 를 알 때만 확인 창을 거쳐 [종료하고 시작](FR-06 v1.6), 모르면 이름만 보여 준다.
 class EnvTab extends StatefulWidget {
   const EnvTab({
@@ -25,7 +29,12 @@ class EnvTab extends StatefulWidget {
     this.diff,
     this.envFiles = const EnvFileOps(),
     this.onProblems,
+    this.fixRunner = runFixCommands,
+    this.hasCli = _hasCli,
+    this.fixOs,
   });
+
+  static bool _hasCli(String cli) => locateCliForPlatform(cli) != null;
 
   final String projectId;
   final ProjectRepository projects;
@@ -42,6 +51,15 @@ class EnvTab extends StatefulWidget {
 
   /// 다시 점검할 때마다 문제 수를 알린다. 탭 배지가 처음 숫자에 멈춰 있지 않게.
   final void Function(int problems)? onProblems;
+
+  /// [설치하기]·[버전 바꾸기] 명령을 실행한다.
+  final FixRunner fixRunner;
+
+  /// 도구 관리자(brew·winget·nvm)가 있는지. 버튼을 누를 때 본다.
+  final bool Function(String cli) hasCli;
+
+  /// 명령표를 고를 OS. null 이면 이 컴퓨터.
+  final FixOs? fixOs;
 
   @override
   State<EnvTab> createState() => _EnvTabState();
@@ -70,6 +88,10 @@ class _EnvTabState extends State<EnvTab> {
   /// 버튼을 누른 뒤 끝날 때까지 다시 못 누르게. 값은 그동안 버튼에 쓸 글자("중지하는 중…").
   final _working = <ItemRef, String>{};
   StreamSubscription<RunEvent>? _events;
+  /// 도구 이름 → 설치·바꾸는 중 버튼 글자.
+  final _fixing = <String, String>{};
+  /// 도구 이름 → 고치기가 실패했거나 끝났는데 아직 못 찾을 때 그 줄에 보여 줄 말.
+  final _fixNotes = <String, String>{};
   var _refreshingPorts = false;
 
   @override
@@ -430,6 +452,7 @@ class _EnvTabState extends State<EnvTab> {
                         Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [
                           _statusChip(t.status),
                           if (t.message != null) Text(t.message!, style: const TextStyle(fontSize: 12, color: C.muted)),
+                          ..._fixCell(t),
                         ]),
                         t.installPath == null
                             ? const Text('—', style: TextStyle(color: C.muted))
@@ -441,6 +464,68 @@ class _EnvTabState extends State<EnvTab> {
                   ],
                 ),
     );
+  }
+
+  static String _toolName(EnvCheckResult t) => switch (t.requirement) { CliRequirement(:final cli) => cli, DockerRequirement() => 'docker' };
+
+  /// 결과 칸 아래 [설치하기]·[버전 바꾸기](#88). 표에 없는 도구는 직접 설치 안내 한 줄.
+  List<Widget> _fixCell(EnvCheckResult t) {
+    final tool = _toolName(t);
+    final note = _fixNotes[tool];
+    final fixable = t.status == EnvStatus.notInstalled || t.status == EnvStatus.versionMismatch;
+    final noteText = note == null ? null : Text(note, style: TextStyle(fontSize: 12, color: C.bad.$2));
+    if (!fixable) return [?noteText];
+    final known = fixFor(t, os: widget.fixOs ?? currentFixOs, has: (_) => true) != null;
+    if (!known) return [const Text('직접 설치해 주세요', style: TextStyle(fontSize: 12, color: C.muted))];
+    final install = t.status == EnvStatus.notInstalled;
+    return [
+      ?noteText,
+      Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: _fixing.containsKey(tool)
+            ? _doing(_fixing[tool]!)
+            : Btn(install ? '설치하기' : '버전 바꾸기',
+                icon: install ? Icons.download_rounded : Icons.swap_horiz_rounded,
+                small: true,
+                onPressed: _loading || _fixing.isNotEmpty ? null : () => _fix(t)),
+      ),
+    ];
+  }
+
+  /// 누른 순간 도구 관리자가 있는지 보고 실행할 일을 정한다. 실행은 확인 창에서 [설치하기]·[바꾸기]를 눌렀을 때만.
+  Future<void> _fix(EnvCheckResult t) async {
+    final plan = fixFor(t, os: widget.fixOs ?? currentFixOs, has: widget.hasCli);
+    switch (plan) {
+      case null:
+        return;
+      case GuideFix():
+        if (await showFixGuide(context, plan) && mounted) await _recheck();
+      case RunFix(:final tool, :final install):
+        if (!await confirmFix(context, plan) || !mounted) return;
+        setState(() {
+          _fixing[tool] = install ? '설치하는 중…' : '바꾸는 중…';
+          _fixNotes.remove(tool);
+        });
+        FixRunResult r;
+        try {
+          r = await widget.fixRunner(plan.commands);
+        } catch (e) {
+          r = FixRunResult.failed(plan.commands.first, '$e');
+        }
+        await _load();
+        if (!mounted) return;
+        final still = _tools?.where((x) => _toolName(x) == tool).firstOrNull?.status;
+        setState(() {
+          _fixing.remove(tool);
+          if (!r.ok) {
+            _fixNotes[tool] = '${commandLine(r.failed!)} 이(가) 실패했어요${r.output.isEmpty ? '.' : ': ${r.output}'}';
+          } else if (install && still == EnvStatus.notInstalled) {
+            // Windows 는 설치로 바뀐 PATH 가 이미 떠 있는 앱에는 적용되지 않는다.
+            _fixNotes[tool] = '설치는 끝났어요. 포폴링을 다시 켜야 찾을 수 있어요.';
+          }
+        });
+        if (r.ok) _say(install ? '$tool을(를) 설치했어요' : '$tool 버전을 바꿨어요');
+    }
   }
 
   /// '이 컴퓨터' 칸: 버전, Docker 는 켜짐·꺼짐을 붙인다(목업 v2 "27.1 · 켜짐").
