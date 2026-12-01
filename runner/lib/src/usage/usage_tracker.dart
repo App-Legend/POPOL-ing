@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:math';
 
@@ -69,6 +70,22 @@ class UsageTracker extends ChangeNotifier {
 
   /// [projectId] 합계의 최근 30분 흐름(오래된 점이 앞).
   List<UsagePoint> historyOf(String projectId) => _history[projectId] ?? const [];
+
+  /// 지금 켜진 항목이 있는 프로젝트들.
+  Iterable<String> get projectIds => _items.keys;
+
+  /// 모든 프로젝트를 더한 최근 30분 흐름. 한 번 잴 때 모든 프로젝트가 같은 시각을 쓰니 시각끼리 더한다.
+  List<UsagePoint> get totalHistory {
+    final byAt = SplayTreeMap<DateTime, UsagePoint>();
+    for (final p in _history.values.expand((h) => h)) {
+      final o = byAt[p.at];
+      byAt[p.at] = o == null ? p : (at: p.at, cpu: o.cpu + p.cpu, memory: o.memory + p.memory);
+    }
+    return [...byAt.values];
+  }
+
+  /// 지금 맨 앞에 보이는 프로젝트를 알려 주는 곳(프로젝트 화면이 넣는다). 사용량 카드가 열 때 물어 그 프로젝트를 맨 위에 둔다.
+  String? Function()? viewing;
 
   void _wake() {
     if (_timer != null) return;

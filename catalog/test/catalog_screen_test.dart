@@ -333,6 +333,14 @@ void main() {
     expect(opened.arguments, 'popoling');
   });
 
+  testWidgets('카드의 빈 곳을 눌러도 [열기]처럼 대시보드로', (tester) async {
+    final opened = await open(tester);
+    await tester.tap(find.byKey(const ValueKey('catalog-card-popoling')));
+    await tester.pumpAndSettle();
+    expect(opened.route, '/dashboard');
+    expect(opened.arguments, 'popoling');
+  });
+
   testWidgets('실행 정보가 바뀌면 카드가 바로 바뀐다', (tester) async {
     final runs = FakeRunInfoSource.samples(clock: () => now);
     await open(tester, runs: runs);

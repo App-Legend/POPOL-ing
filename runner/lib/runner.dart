@@ -24,6 +24,7 @@ import 'src/screens/dashboard_screen.dart';
 import 'src/screens/exit_guard.dart';
 import 'src/screens/git_tab.dart';
 import 'src/screens/github_connect.dart';
+import 'src/screens/usage_button.dart';
 import 'src/usage/compose_usage.dart';
 import 'src/usage/usage_tracker.dart';
 
@@ -46,6 +47,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
     logs: logs,
     store: RuntimeStore(() async => File('${await data()}${Platform.pathSeparator}runtime.json')),
     git: git,
+    env: () => app.read<EnvChecker>(),
   );
   app.provide<Orchestrator>(orchestrator);
   // 사용량 패널(FR-21). 항목이 켜져 있는 동안 2초마다 잰다.
@@ -56,6 +58,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
     readCompose: (projectId) async => readComposeUsage(projectId, environment: await toolEnvironment()),
     totalMemory: totalMemory,
   );
+  app.provide<UsageTracker>(usage);
   // 앱을 다시 켜기 전에 띄운 항목을 되살린다(FR-11). 다른 기능이 모두 등록된 뒤 돈다.
   // 데모 모드처럼 Orchestrator 가 가짜로 바뀌었으면 실제 runtime.json 을 건드리지 않는다.
   scheduleMicrotask(() {
@@ -91,6 +94,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
             usage: identical(app.read<Orchestrator>(), orchestrator) ? usage : null,
             forget: identical(app.read<Orchestrator>(), orchestrator) ? orchestrator.forget : null,
             unknownPid: identical(app.read<Orchestrator>(), orchestrator) ? orchestrator.unknownPid : null,
+            dockerDown: identical(app.read<Orchestrator>(), orchestrator) ? orchestrator.dockerDown : null,
           ));
   app.tab(ProjectTab(
     id: 'git',
@@ -122,6 +126,13 @@ Widget githubIntro(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widg
     child: child,
   );
 }
+
+/// 제목 줄의 [사용량](FR-21). 어느 화면에서든 포폴링 전체 사용량 카드를 연다.
+/// 데모 모드처럼 실행기가 가짜면 잴 프로세스가 없으니 붙이지 않는다.
+Widget usageTitle(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widget child) => switch (app.read<Orchestrator>()) {
+      RunnerOrchestrator() => UsageTitle(usage: app.read<UsageTracker>(), projects: app.read<ProjectRepository>(), navigatorKey: navigatorKey, child: child),
+      _ => child,
+    };
 
 /// [child] 를 감싸, 앱을 닫을 때 실행 중인 항목이 있으면 묻는다(FR-12). 가짜 구현이면 그대로 둔다.
 Widget exitGuard(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widget child) =>

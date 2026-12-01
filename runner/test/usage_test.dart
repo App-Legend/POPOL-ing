@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/contracts.dart';
+import 'package:popoling_core/fakes.dart';
 import 'package:popoling_runner/src/orchestrator/runner_orchestrator.dart';
 import 'package:popoling_runner/src/process/posix_process_launcher.dart';
 import 'package:popoling_runner/src/process/process_launcher.dart';
@@ -138,31 +139,39 @@ void main() {
       expect(tracker.historyOf('p'), hasLength(1));
     });
 
-    testWidgets('패널: 합계·항목별 사용량(많이 쓰는 순)·원격은 재지 않아요', (tester) async {
+    testWidgets('패널: 전체 합계, 프로젝트별 묶음(지금 보는 프로젝트가 먼저)·항목별 많이 쓰는 순·원격은 재지 않아요', (tester) async {
+      const other = ItemRef(projectId: 'q', serviceId: 'worker');
       final web = _Proc()..now = (cpu: Duration.zero, memory: 300 * 1024 * 1024);
       final api = _Proc()..now = (cpu: Duration.zero, memory: 100 * 1024 * 1024);
-      live.addAll([(item: _web, service: _webService, process: web), (item: _api, service: _webService, process: api)]);
+      final worker = _Proc()..now = (cpu: Duration.zero, memory: 100 * 1024 * 1024);
+      live.addAll([
+        (item: _web, service: _webService, process: web),
+        (item: _api, service: _webService, process: api),
+        (item: other, service: _webService, process: worker),
+      ]);
       await tester.runAsync(tracker.tick);
       clock = clock.add(const Duration(seconds: 2));
       web.now = (cpu: const Duration(seconds: 1), memory: 300 * 1024 * 1024);
       api.now = (cpu: const Duration(seconds: 2), memory: 100 * 1024 * 1024);
+      worker.now = (cpu: const Duration(seconds: 5), memory: 100 * 1024 * 1024); // 다른 프로젝트가 더 많이 써도 지금 보는 프로젝트가 위
       await tester.runAsync(tracker.tick);
 
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: UsagePanel(
-            projectId: 'p',
-            title: '내 프로젝트',
-            services: const [_webService, RemoteService(id: 'prod', ready: HttpReady(url: 'https://example.com'))],
-            usage: tracker,
-          ),
-        ),
-      ));
-      expect(find.text('내 프로젝트 사용량'), findsOneWidget);
-      expect(find.text('CPU 38%', findRichText: true), findsOneWidget); // (1+2)초 / (2초 × 4코어) = 37.5%
-      expect(find.text('메모리 400MB', findRichText: true), findsOneWidget);
+      Project project(String id, String name, List<ServiceConfig> services) =>
+          Project(id: id, name: name, folderPath: '/$id', registeredAt: DateTime(2026, 12, 1), config: ProjectConfig(services: services));
+      final projects = FakeProjectRepository(projects: [
+        project('p', '내 프로젝트', const [_webService, RemoteService(id: 'prod', ready: HttpReady(url: 'https://example.com'))]),
+        project('q', '다른 프로젝트', const [ProcessService(id: 'worker', command: ['node', 'w.js'])]),
+      ]);
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: UsagePanel(usage: tracker, projects: projects, current: 'p'))));
+      await tester.pumpAndSettle();
+      expect(find.text('포폴링 사용량'), findsOneWidget);
+      expect(find.text('CPU 100%', findRichText: true), findsOneWidget); // (1+2+5)초 / (2초 × 4코어)
+      expect(find.text('메모리 500MB', findRichText: true), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('usage-project-p')), matching: find.text('지금 보는 프로젝트')), findsOneWidget);
+      final mine = tester.getTopLeft(find.byKey(const ValueKey('usage-project-p'))).dy;
+      final theirs = tester.getTopLeft(find.byKey(const ValueKey('usage-project-q'))).dy;
+      expect(mine, lessThan(theirs));
       expect(find.text('prod는 원격이라 사용량을 재지 않아요.'), findsOneWidget);
-      expect(find.textContaining('가장 많이 써요', findRichText: true), findsOneWidget, reason: '맨 위 항목에만 붙는다');
       final names = tester.widgetList<Text>(find.textContaining(RegExp(r'^(web|api)$'))).map((t) => t.data).toList();
       expect(names, ['api', 'web']);
     });

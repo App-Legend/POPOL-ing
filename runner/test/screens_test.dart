@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_runner/src/git/git_adapter.dart';
 import 'package:popoling_runner/src/log/log_store.dart';
 import 'package:popoling_runner/src/screens/dashboard_screen.dart';
+import 'package:popoling_runner/src/screens/usage_button.dart';
 import 'package:popoling_runner/src/screens/item_log_view.dart';
 import 'package:popoling_runner/src/usage/usage_tracker.dart';
 import 'package:popoling_core/ui.dart';
@@ -45,6 +47,19 @@ class _PortBusyOrchestrator extends FakeOrchestrator {
   Future<ItemResult> stop(ItemRef item) async {
     stopped.add(item);
     return super.stop(item);
+  }
+}
+
+/// 다시 검사한 횟수를 센다.
+class _CountingQa extends FakeQaRunner {
+  _CountingQa(super.projects);
+
+  var checks = 0;
+
+  @override
+  Future<QaRun> runChecks(String projectId, {QaTrigger trigger = QaTrigger.manual}) {
+    checks++;
+    return super.runChecks(projectId, trigger: trigger);
   }
 }
 
@@ -242,7 +257,7 @@ void main() {
     setUp(() => projects = FakeProjectRepository.withSamples());
 
     DashboardScreen dashboard(Orchestrator runner,
-            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
+            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
         DashboardScreen(
           projectId: id,
           projects: projects,
@@ -258,7 +273,84 @@ void main() {
           qa: qa,
           forget: forget,
           unknownPid: unknownPid,
+          dockerDown: dockerDown,
         );
+
+    testWidgets('단축키: Cmd R 전체 실행, Cmd . 전체 종료, 확인 창이 떠 있으면 동작하지 않는다 (AT-36)', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
+      Future<void> press(LogicalKeyboardKey key) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(key);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+      }
+
+      showDialog<void>(context: tester.element(find.byType(DashboardScreen)), builder: (_) => const AlertDialog(content: Text('확인 창')));
+      await tester.pumpAndSettle();
+      await press(LogicalKeyboardKey.keyR);
+      expect(find.text('준비 완료'), findsNothing, reason: '확인 창이 떠 있으면 실행하지 않는다');
+      Navigator.of(tester.element(find.text('확인 창'))).pop();
+      await tester.pumpAndSettle();
+
+      await press(LogicalKeyboardKey.keyR);
+      expect(find.text('준비 완료'), findsWidgets);
+      await press(LogicalKeyboardKey.period);
+      expect(find.text('준비 완료'), findsNothing);
+    });
+
+    testWidgets('다른 탭에서 F5 를 누르면 로그 탭으로 와서 헬스체크를 다시 한다', (tester) async {
+      final qa = _CountingQa(projects);
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), qa: qa, tabs: [ProjectTab(id: 'x', label: '다른 탭', order: 1, build: (_, _) => const Text('다른 탭 내용'))]));
+      await tester.tap(find.text('다른 탭'));
+      await tester.pumpAndSettle();
+      expect(find.text('다른 탭 내용'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f5);
+      await tester.pumpAndSettle();
+      expect(find.text('다른 탭 내용'), findsNothing);
+      expect(qa.checks, 1);
+    });
+
+    testWidgets('머리를 접으면 이름·요약 상태·버튼만 남는다', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
+      expect(find.text('Spring Boot'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('fold-head')));
+      await tester.pumpAndSettle();
+      expect(find.text('Spring Boot'), findsNothing);
+      expect(find.text('동아리 행사 예약 웹서비스 (2025 캡스톤)'), findsNothing);
+      expect(find.text('my-team-project'), findsOneWidget);
+      expect(find.text('중지'), findsWidgets);
+      expect(find.textContaining('전체 실행'), findsOneWidget);
+    });
+
+    testWidgets('Docker 가 꺼져 전체 실행을 막았으면 안내와 요약 확인 필요 (AT-08)', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), dockerDown: (_) => true));
+      expect(find.textContaining('Docker Desktop 을 켠 뒤'), findsOneWidget);
+      expect(find.text('확인 필요'), findsOneWidget);
+      expect(find.text('확인 필요 · Docker 가 꺼져 있어 아무 항목도 시작하지 않았어요'), findsOneWidget);
+    });
+
+    testWidgets('같은 Compose 파일의 Docker 항목은 한 묶음, 카드에 Docker · 포트 (#178)', (tester) async {
+      projects = FakeProjectRepository(projects: [
+        Project(
+          id: 'docs',
+          name: 'docs',
+          folderPath: '/p/docs',
+          registeredAt: DateTime(2026, 12, 1),
+          config: const ProjectConfig(name: 'docs', services: [
+            ComposeService(id: 'db', file: './docker-compose.yml', services: ['db']),
+            ComposeService(id: 'api', file: './docker-compose.yml', services: ['api'], ports: [8000], dependsOn: ['db']),
+            ProcessService(id: 'web', cwd: '.', command: ['npm', 'run', 'dev'], ports: [5173], dependsOn: ['api']),
+          ]),
+        ),
+      ]);
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), id: 'docs'));
+      expect(find.text('Docker Compose · docker-compose.yml'), findsOneWidget);
+      final group = find.byKey(const ValueKey('docker-group-db'));
+      expect(find.descendant(of: group, matching: find.byKey(const ValueKey('flow-api'))), findsOneWidget);
+      expect(find.descendant(of: group, matching: find.byKey(const ValueKey('flow-web'))), findsNothing);
+      expect(find.text('Docker · 8000'), findsOneWidget);
+      expect(find.text('프로세스 · 5173'), findsOneWidget);
+    });
 
     testWidgets('머리에 프로젝트 요약 상태를 보여 주고, 전체 실행하면 실행 흐름 카드 상태가 바뀐다', (tester) async {
       await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
@@ -533,7 +625,7 @@ void main() {
       expect(find.text('기록 지우고 다시 시작'), findsNothing);
     });
 
-    testWidgets('제목 줄 사용량 아이콘을 누르면 사용량 카드가 떠서 열리고, 다시 누르면 닫힌다 (FR-21)', (tester) async {
+    testWidgets('제목 줄 [사용량]은 화면을 막지 않는 전체 사용량 카드를 띄우고, 다시 누르거나 바깥을 누르면 닫힌다 (FR-21)', (tester) async {
       final usage = UsageTracker(
         events: const Stream.empty(),
         processes: () => const [],
@@ -548,7 +640,13 @@ void main() {
       final nav = GlobalKey<NavigatorState>();
       await tester.pumpWidget(MaterialApp(
         navigatorKey: nav,
-        builder: (_, child) => AppShell(navigatorKey: nav, observer: ShellObserver(), showMenu: (_) => false, titleBar: const TitleBarStyle(), child: child!),
+        builder: (_, child) => AppShell(
+          navigatorKey: nav,
+          observer: ShellObserver(),
+          showMenu: (_) => false,
+          titleBar: const TitleBarStyle(),
+          child: UsageTitle(usage: usage, projects: projects, navigatorKey: nav, child: child!),
+        ),
         home: DashboardScreen(
           projectId: 'my-team-project',
           projects: projects,
@@ -561,16 +659,46 @@ void main() {
       await tester.pumpAndSettle();
       final icon = find.descendant(of: find.byKey(const ValueKey('title-bar')), matching: find.byKey(const ValueKey('usage-icon')));
       expect(icon, findsOneWidget, reason: '아이콘은 제목 줄에 있다');
+      expect(find.descendant(of: icon, matching: find.text('사용량')), findsOneWidget, reason: '아이콘 옆에 글자');
       expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
 
       await tester.tap(icon);
       await tester.pumpAndSettle();
-      expect(find.text('팀 프로젝트 사용량'.replaceFirst('팀 프로젝트', (await projects.getProject('my-team-project')).name)), findsOneWidget);
-      expect(find.byKey(const ValueKey('flow-web')), findsOneWidget, reason: '카드는 화면을 밀지 않고 위에 뜬다');
+      expect(find.text('포폴링 사용량'), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('usage-project-my-team-project')), matching: find.text('지금 보는 프로젝트')), findsOneWidget,
+          reason: '지금 보는 프로젝트를 맨 위에');
+
+      // 카드가 떠 있어도 화면을 막지 않는다: 단축키가 듣는다
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('준비 완료'), findsWidgets);
+      expect(find.byKey(const ValueKey('usage-panel')), findsOneWidget);
 
       await tester.tap(icon);
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('usage-panel')), findsNothing, reason: '다시 누르면 닫힌다');
+
+      // 빠르게 두 번 눌러도 카드가 겹쳐 뜨지 않는다(열기 → 닫기)
+      await tester.tap(icon);
+      await tester.tap(icon);
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
+
+      // 카드 바깥(화면)을 누르면 닫힌다
+      await tester.tap(icon);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('flow-api')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('usage-panel')), findsNothing, reason: '바깥을 누르면 닫힌다');
+
+      // 프로젝트 화면 위에 다른 화면이 떠 있으면 '지금 보는 프로젝트'가 아니다
+      nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('다른 화면'))));
+      await tester.pumpAndSettle();
+      await tester.tap(icon);
+      await tester.pumpAndSettle();
+      expect(find.text('지금 보는 프로젝트'), findsNothing);
     });
 
     group('pull 뒤 바뀐 명령 확인 창 (#103)', () {

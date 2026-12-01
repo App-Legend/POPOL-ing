@@ -162,7 +162,7 @@ class PopolingApp extends StatelessWidget {
               observer: _shell,
               showMenu: (r) => r != null && r != '/',
               titleBar: _titleBar,
-              child: runner.githubIntro(registry, _navigator, runner.exitGuard(registry, _navigator, child!)),
+              child: runner.usageTitle(registry, _navigator, runner.githubIntro(registry, _navigator, runner.exitGuard(registry, _navigator, child!))),
             ),
           );
           if (!splash) return shell;

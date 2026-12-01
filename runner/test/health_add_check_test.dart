@@ -22,7 +22,7 @@ void main() {
 
   Future<void> openAndCheck(WidgetTester tester) async {
     await _pump(tester, HealthSection(projectId: _id, qa: FakeQaRunner(projects), projects: projects));
-    await tester.tap(find.text('다시 검사'));
+    await tester.tap(find.text('다시 검사 · F5'));
     await tester.pumpAndSettle();
   }
 
