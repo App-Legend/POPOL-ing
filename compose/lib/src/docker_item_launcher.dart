@@ -52,6 +52,32 @@ class DockerItemLauncher implements ItemLauncher {
   }
 
   @override
+  Future<bool> needsBuild(String projectId, ComposeService service) async {
+    final project = await _projects().getProject(projectId);
+    final c = await _compose(project, service);
+    final config = await c.run(['config', '--format', 'json'], action: '읽지');
+    final Map<String, String> images;
+    try {
+      images = buildImages('${config.stdout}', c.base[2], service.services);
+    } on FormatException {
+      throw const PopolingException('compose 설정을 읽지 못해 이미지를 만들어야 하는지 알 수 없어요.');
+    }
+    for (final image in images.values) {
+      final r = await _docker.run(['image', 'inspect', image]);
+      if (r.exitCode != 0) return true;
+    }
+    return false;
+  }
+
+  @override
+  Future<LaunchStatus> rebuildAndStart(String projectId, ComposeService service) async {
+    final project = await _projects().getProject(projectId);
+    final c = await _compose(project, service);
+    await c.run(['up', '-d', '--build', ...service.services], action: '시작하지');
+    return _status(c);
+  }
+
+  @override
   Future<void> stop(String projectId, ServiceConfig service) async {
     _rejectProcess(service);
     final project = await _projects().getProject(projectId);
@@ -227,11 +253,20 @@ class _Compose {
     if (r.exitCode != 0) {
       final lines = '${r.stderr}'.trim().split('\n');
       final tail = lines.length > DockerItemLauncher._outputLines ? lines.length - DockerItemLauncher._outputLines : 0;
-      throw ComposeCommandException(
-        action: action,
-        exitCode: r.exitCode,
-        output: maskSecrets(lines.skip(tail).join('\n'), secrets),
-      );
+      final output = maskSecrets(lines.skip(tail).join('\n'), secrets);
+      // 시작(up)할 때만 이미지 빌드·받기 실패를 나눈다(기획서 v1.8 §8). 멈출 때 등은 그대로 둔다.
+      if (args.first == 'up') {
+        final f = classifyUpFailure('${r.stderr}');
+        if (f.build) {
+          throw ImageBuildException(
+            exitCode: r.exitCode,
+            output: output,
+            errorLines: [for (final l in f.errorLines) maskSecrets(l, secrets)],
+          );
+        }
+        if (f.pull) throw ImagePullException(exitCode: r.exitCode, output: output);
+      }
+      throw ComposeCommandException(action: action, exitCode: r.exitCode, output: output);
     }
     return r;
   }
