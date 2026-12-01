@@ -250,7 +250,7 @@ class _SettingsTabState extends State<SettingsTab> {
     final open = _open == s.id;
     final (kind, command, port) = switch (s) {
       ProcessService(:final command, :final ports) => ('프로세스', command.join(' '), ports.isEmpty ? '—' : ports.join(', ')),
-      ComposeService(:final file, :final services) => ('Compose', [file, ...services].join(' · '), '—'),
+      ComposeService(:final file, :final services, :final ports) => ('Docker', [file, ...services].join(' · '), ports.isEmpty ? '—' : ports.join(', ')),
       RemoteService(:final ready) => ('원격', _readyTarget(ready), '—'),
     };
     final order = s is RemoteService

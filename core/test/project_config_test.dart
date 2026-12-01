@@ -23,6 +23,7 @@ Map<String, Object?> planExample() => {
           'type': 'compose',
           'file': './docker-compose.yml',
           'services': ['mysql'],
+          'ports': [3306],
           'ready': {'type': 'compose-healthy', 'timeout': 90},
         },
         {
@@ -96,7 +97,7 @@ void main() {
 
     test('실행 항목 4개를 종류에 맞게 읽는다', () {
       final [db, api, web, storage] = config.services;
-      expect(db, isA<ComposeService>().having((s) => s.services, 'services', ['mysql']));
+      expect(db, isA<ComposeService>().having((s) => s.services, 'services', ['mysql']).having((s) => s.ports, 'ports', [3306]));
       expect(db.ready, isA<ComposeHealthyReady>().having((r) => r.timeout, 'timeout', const Duration(seconds: 90)));
 
       api as ProcessService;
@@ -325,6 +326,7 @@ void main() {
             'type': 'compose',
             'file': './c2.yml',
             'services': ['db', 'cache'],
+            'ports': [5432, 6379],
             'ready': {'type': 'compose-healthy', 'interval': 2},
           },
           {

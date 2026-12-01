@@ -97,6 +97,7 @@ final class ProcessService extends ServiceConfig {
 ///   type: compose
 ///   file: ./docker-compose.yml
 ///   services: [mysql]     # 비우면 파일 전체
+///   ports: [3306]         # 내 컴퓨터에 여는 포트(Compose ports 의 왼쪽)
 /// ```
 final class ComposeService extends ServiceConfig {
   const ComposeService({
@@ -105,6 +106,7 @@ final class ComposeService extends ServiceConfig {
     super.dependsOn,
     super.ready,
     this.services = const [],
+    this.ports = const [],
   });
 
   /// compose 파일. 프로젝트 폴더 기준 상대 경로.
@@ -113,11 +115,15 @@ final class ComposeService extends ServiceConfig {
   /// 띄울 compose 서비스 이름. 비어 있으면 파일 전체.
   final List<String> services;
 
+  /// 내 컴퓨터에 여는 포트. Compose `ports` 의 왼쪽 숫자.
+  final List<int> ports;
+
   @override
   Map<String, Object?> toMap() => {
         ..._common('compose'),
         'file': file,
         if (services.isNotEmpty) 'services': List<String>.of(services),
+        if (ports.isNotEmpty) 'ports': List<int>.of(ports),
       };
 }
 

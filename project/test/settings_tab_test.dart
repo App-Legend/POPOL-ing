@@ -25,6 +25,17 @@ void main() {
     expect(find.text('동아리 행사 예약 웹서비스 (2025 캡스톤)'), findsOneWidget);
   });
 
+  testWidgets('Docker 항목은 유형을 Docker 로, 포트를 함께 보여 준다', (tester) async {
+    final repo = FakeProjectRepository.withSamples();
+    final p = await repo.getProject('my-team-project');
+    await repo.updateProject(p.copyWith(
+      config: p.config!.copyWith(services: [const ComposeService(id: 'db', file: './docker-compose.yml', services: ['mysql'], ports: [3306])]),
+    ));
+    await pump(tester, 'my-team-project', repo: repo);
+    expect(find.text('Compose'), findsNothing);
+    expect(find.text('3306'), findsOneWidget);
+  });
+
   testWidgets('실행 항목은 아직 고칠 수 없다', (tester) async {
     await pump(tester, 'my-team-project');
     expect(find.text('항목 추가'), findsNothing);

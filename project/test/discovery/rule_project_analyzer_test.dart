@@ -39,6 +39,80 @@ void main() {
     expect(a.sources, {AnalysisSource.rules});
   });
 
+  ComposeService compose(ProjectAnalysis a, String id) => a.services.whereType<ComposeService>().firstWhere((s) => s.id == id);
+
+  test('AT-41: Compose 로 전부 띄우면 서비스마다 Docker 항목, build 폴더는 로컬 항목 없음', () async {
+    await writeFiles(dir, {
+      ...at38Files,
+      'docker-compose.yml': 'services:\n'
+          '  db:\n    image: mysql:8\n    healthcheck:\n      test: ["CMD", "mysqladmin", "ping"]\n'
+          '  backend:\n    build: ./backend\n    ports: ["8080:8080"]\n    depends_on: [db]\n'
+          '  frontend:\n    build:\n      context: ./frontend/\n    ports: ["127.0.0.1:5173:5173/tcp"]\n'
+          '    depends_on:\n      backend:\n        condition: service_started\n',
+    });
+    final a = await analyze();
+    expect(a.services.map((s) => s.id), ['db', 'backend', 'frontend']);
+    expect(a.services.whereType<ProcessService>(), isEmpty);
+    final db = compose(a, 'db'), be = compose(a, 'backend'), fe = compose(a, 'frontend');
+    expect([db.services, be.services, fe.services], [['db'], ['backend'], ['frontend']]);
+    expect([db.file, be.file], ['./docker-compose.yml', './docker-compose.yml']);
+    expect([db.dependsOn, be.dependsOn, fe.dependsOn], [<String>[], ['db'], ['backend']]);
+    expect([db.ports, be.ports, fe.ports], [<int>[], [8080], [5173]]);
+    // Docker 는 컨테이너가 뜨자마자 내 컴퓨터 쪽 포트를 열어 두므로, 포트 열림이 아니라 healthcheck 로 본다
+    expect([db.ready, be.ready, fe.ready], everyElement(isA<ComposeHealthyReady>()));
+  });
+
+  test('끝나는 서비스(service_completed_successfully)와 profiles 서비스는 항목으로 만들지 않는다 (#181 리뷰)', () async {
+    await writeFiles(dir, {
+      'compose.yml': 'services:\n'
+          '  db:\n    image: postgres:16\n'
+          '  migrate:\n    image: flyway/flyway\n    depends_on: [db]\n'
+          '  api:\n    image: my/api\n    ports: ["8080:8080"]\n'
+          '    depends_on:\n      db:\n        condition: service_healthy\n      migrate:\n        condition: service_completed_successfully\n'
+          '  adminer:\n    image: adminer\n    profiles: [tools]\n    depends_on: [db]\n',
+    });
+    final a = await analyze();
+    expect(a.services.map((s) => s.id), ['db', 'api'], reason: 'migrate 는 api 를 띄울 때 Compose 가 알아서 돌리고, adminer 는 프로필을 켜야 뜬다');
+    expect(compose(a, 'api').dependsOn, ['db'], reason: '만들지 않은 항목은 기다리지 않는다');
+    expect(compose(a, 'api').file, './compose.yml');
+  });
+
+  test('한 폴더에 Compose 파일이 여럿이면 Docker 가 읽는 첫 파일 하나만 쓴다', () async {
+    await writeFiles(dir, {
+      'compose.yaml': 'services:\n  db:\n    image: mysql:8\n',
+      'docker-compose.yml': 'services:\n  old:\n    image: mysql:5\n',
+    });
+    final a = await analyze();
+    expect(a.services.map((s) => s.id), ['db']);
+  });
+
+  test('Compose 에 없는 폴더만 로컬 명령, 로컬 항목은 Compose 항목들을 기다린다', () async {
+    await writeFiles(dir, {
+      ...at38Files,
+      'docker-compose.yml': 'services:\n  db:\n    image: mysql:8\n  backend:\n    build: backend\n    depends_on: [db]\n',
+    });
+    final a = await analyze();
+    expect(a.services.map((s) => s.id), ['db', 'backend', 'frontend']);
+    expect(compose(a, 'backend').ready, isA<ComposeHealthyReady>());
+    final fe = proc(a, 'frontend');
+    expect(fe.command, ['npm', 'run', 'dev']);
+    expect(fe.dependsOn, ['db', 'backend']);
+  });
+
+  test('부분 폴더의 Compose 는 그 폴더 기준으로 build 를 보고, 쓸 수 없는 이름·확실하지 않은 포트는 고친다·뺀다', () async {
+    await writeFiles(dir, {
+      ...at38Files,
+      'docker-compose.yml': 'services:\n  db:\n    image: mysql:8\n',
+      'backend/docker-compose.yml': 'services:\n  my.api:\n    build: .\n    ports: ["3000", 9000, "\${PORT}:80", "8000-8001:8000-8001", {published: 8443, target: 443}]\n',
+    });
+    final a = await analyze();
+    expect(a.services.map((s) => s.id), ['db', 'my-api', 'frontend']);
+    final api = compose(a, 'my-api');
+    expect(api.file, './backend/docker-compose.yml');
+    expect(api.services, ['my.api']);
+    expect(api.ports, [8443]);
+  });
+
   test('pnpm-lock.yaml 이 있으면 pnpm, scripts 에 dev 가 없고 start 만 있으면 [pm, start]', () async {
     await writeFiles(dir, {'package.json': '{"scripts":{"start":"node a.js"},"dependencies":{"express":"4"}}', 'pnpm-lock.yaml': ''});
     final s = (await analyze()).services.single as ProcessService;
