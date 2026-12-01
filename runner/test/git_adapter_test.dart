@@ -118,20 +118,11 @@ void main() {
     expect(git(at('remote.git'), ['rev-parse', 'main']), isNot(head), reason: 'push 하지 않는다');
   });
 
-  test('popoling.yaml 이 바뀌는 pull 은 건너뛴다', () async {
+  test('popoling.yaml 이 바뀌어도 받는다(바뀐 명령은 실행기가 다시 읽어 확인받는다, #103)', () async {
     teammate('version: 1', name: 'popoling.yaml');
     final r = (await adapter.pull(mine))!;
-    expect(r.outcome, ItemOutcome.skipped);
-    expect(r.message, contains('popoling.yaml'));
-    expect(File('$mine${Platform.pathSeparator}popoling.yaml').existsSync(), isFalse);
-  });
-
-  test('하위 폴더 프로젝트도 자기 popoling.yaml 을 본다', () async {
-    Directory('${at('other')}/app').createSync();
-    teammate('x', name: 'app/x.txt');
-    await adapter.pull(mine);
-    teammate('version: 1', name: 'app/popoling.yaml');
-    expect((await adapter.pull('$mine/app'))!.message, contains('popoling.yaml'));
+    expect(r.outcome, ItemOutcome.ok);
+    expect(File('$mine${Platform.pathSeparator}popoling.yaml').readAsStringSync(), contains('version: 1'));
   });
 
   test('연결된 원격 브랜치가 없거나 브랜치가 아니면 건너뛴다', () async {

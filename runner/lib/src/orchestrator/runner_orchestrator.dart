@@ -221,7 +221,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
   Future<RunSummary> _runAll(String projectId, Completer<void> cancel) async {
     final stopAlls = _stopAlls[projectId] ?? 0; // 첫 await 전에 읽어야 그 사이 누른 전체 종료를 놓치지 않는다
     await _pullNows[projectId]?.then((_) {}, onError: (_) {}); // 받는 도중에 띄우면 반쯤 바뀐 코드로 실행된다. 실패는 Git 탭이 보여 준다
-    final project = await _project(projectId);
+    var project = await _project(projectId);
     final startedAt = DateTime.now();
     const cancelled = PullResult(outcome: ItemOutcome.skipped, message: '시작 취소를 눌러서 최신 코드를 받지 않았어요.');
     final pulling = project.config?.git.pullBeforeRun ?? false
@@ -229,6 +229,21 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
         : null;
     // 받기가 느려도 시작 취소하면 바로 끝낸다. 뒤에서 마저 도는 받기는 veto 가 반영을 막는다.
     final pull = pulling == null ? null : await Future.any<PullResult?>([pulling, cancel.future.then((_) => cancelled)]);
+    // 받은 코드의 popoling.yaml 로 띄운다. 받기 전에 읽은 설정으로 띄우면 새 코드를 예전 명령으로 실행한다(#103).
+    if (pull?.outcome == ItemOutcome.ok && !cancel.isCompleted) {
+      final fresh = await _reload(projectId) ?? project;
+      if (fresh.configIssues.isNotEmpty) {
+        final why = fresh.configIssues.any((i) => i.isUnconfirmedCommands)
+            ? '최신 코드에서 실행 명령이 바뀌어 확인이 필요해요. 확인하기 전에는 아무것도 띄우지 않았어요.'
+            : '최신 코드의 popoling.yaml 에 문제가 있어 아무것도 띄우지 않았어요: ${fresh.configIssues.first.message}';
+        final summary = RunSummary(projectId: projectId, startedAt: startedAt, finishedAt: DateTime.now(), pull: pull, items: [
+          for (final s in inStartOrder(_services(project))) ItemResult(item: _ref(project, s), outcome: ItemOutcome.skipped, reason: why),
+        ]);
+        await store.saveRun(summary);
+        return summary;
+      }
+      project = fresh;
+    }
     final results = <String, ItemResult>{};
     final order = inStartOrder(_services(project));
     for (final s in order) {
@@ -307,7 +322,10 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
     if (git == null) return null;
     if (_runAlls.containsKey(projectId) || _busy(projectId)) return const PullResult(outcome: ItemOutcome.skipped, message: busy);
     final project = await _project(projectId, checkConfig: false);
-    return git.pull(project.folderPath, veto: veto, beforeRun: false);
+    final pull = await git.pull(project.folderPath, veto: veto, beforeRun: false);
+    // 받은 popoling.yaml 을 목록에 반영한다. 실행 명령이 바뀌었으면 `명령 확인 필요` 가 붙어 다음 실행 전에 묻는다(#103).
+    if (pull?.outcome == ItemOutcome.ok) await _reload(projectId);
+    return pull;
   }
 
   @override
@@ -833,6 +851,19 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
     } on Object {
       return const [];
     }
+  }
+
+  /// popoling.yaml 을 다시 읽는다. 저장소가 다시 읽기를 못 하면(데모 모드의 가짜) null.
+  /// 읽다 실패해도 실행을 막지 않고 null(받기 결과는 Git 탭이 보여 준다).
+  Future<Project?> _reload(String projectId) async {
+    if (projects() case final ConfigFileSync sync) {
+      try {
+        return await sync.reloadConfig(projectId);
+      } on Exception {
+        return null;
+      }
+    }
+    return null;
   }
 
   /// 멈출 때는 설정이 깨져 있어도 띄운 것을 멈출 수 있게 [checkConfig] 를 끈다.

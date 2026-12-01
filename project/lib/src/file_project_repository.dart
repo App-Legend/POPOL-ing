@@ -8,18 +8,7 @@ import 'package:yaml_edit/yaml_edit.dart';
 
 import 'schema_config_validator.dart';
 
-/// popoling.yaml 동기화(FR-13)와 실행할 명령 확인(§8). 설정 탭이 쓴다.
-abstract interface class ConfigFileSync {
-  /// 앱 밖에서 popoling.yaml 이 바뀌어 지금 불러온 설정과 달라지면, 새로 읽은 프로젝트를 알린다.
-  Stream<Project> watchOutsideChanges(String id);
-
-  /// popoling.yaml 을 다시 읽어 목록에 반영한다. 실행 중인 항목은 다음 시작 때부터 새 설정을 쓴다.
-  Future<Project> reloadConfig(String id);
-
-  /// 사용자가 [seen] 의 명령을 보고 확인했다고 기록한다. 명령이 바뀌기 전까지 다시 묻지 않는다.
-  /// 그사이 명령이 바뀌었으면 기록하지 않고 [PopolingException].
-  Future<Project> confirmCommands(Project seen);
-}
+// ConfigFileSync 계약은 A 의 pull 뒤 바뀐 명령 확인(#103)도 쓰게 core 로 옮겼다(core/contracts/config_file_sync.dart).
 
 /// 명령을 확인받지 않았을 때 [Project.configIssues] 에 담는 문제. 실행기는 설정 문제가 있으면 실행하지 않는다.
 const unconfirmedCommands = ConfigIssue.unconfirmedCommands; // 카탈로그 카드도 알아보게 core 에 둔다

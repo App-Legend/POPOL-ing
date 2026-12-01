@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
-import 'package:popoling_project/src/file_project_repository.dart';
 import 'package:popoling_project/src/screens/settings_tab.dart';
 
 void main() {
