@@ -152,14 +152,17 @@ void main() {
         home: Scaffold(
           body: UsagePanel(
             projectId: 'p',
+            title: '내 프로젝트',
             services: const [_webService, RemoteService(id: 'prod', ready: HttpReady(url: 'https://example.com'))],
             usage: tracker,
           ),
         ),
       ));
-      expect(find.text('CPU 37.5%'), findsOneWidget); // (1+2)초 / (2초 × 4코어)
-      expect(find.text('메모리 400 MB'), findsOneWidget);
-      expect(find.text('원격 · 재지 않아요'), findsOneWidget);
+      expect(find.text('내 프로젝트 사용량'), findsOneWidget);
+      expect(find.text('CPU 38%', findRichText: true), findsOneWidget); // (1+2)초 / (2초 × 4코어) = 37.5%
+      expect(find.text('메모리 400MB', findRichText: true), findsOneWidget);
+      expect(find.text('prod는 원격이라 사용량을 재지 않아요.'), findsOneWidget);
+      expect(find.textContaining('가장 많이 써요', findRichText: true), findsOneWidget, reason: '맨 위 항목에만 붙는다');
       final names = tester.widgetList<Text>(find.textContaining(RegExp(r'^(web|api)$'))).map((t) => t.data).toList();
       expect(names, ['api', 'web']);
     });

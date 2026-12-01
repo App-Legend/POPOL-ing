@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/ui.dart';
@@ -119,6 +120,21 @@ const _demoLogLines = {
   ],
 };
 
+/// 앱이 그리는 제목 줄(목업 v2). macOS 는 기본 제목 줄을 투명하게 해 그 자리에 그리고 신호등 단추만큼 비운다.
+/// Windows 는 기본 제목 줄 아래에 그린다(창 옮기기는 기본 제목 줄이 한다).
+final TitleBarStyle? _titleBar = Platform.isMacOS
+    ? TitleBarStyle(
+        height: 32,
+        inset: 70,
+        onDrag: () => _window.invokeMethod<void>('drag'),
+        onDoubleTap: () => _window.invokeMethod<void>('zoom'),
+      )
+    : Platform.isWindows
+        ? const TitleBarStyle()
+        : null;
+
+const _window = MethodChannel('popoling/window');
+
 class PopolingApp extends StatelessWidget {
   PopolingApp({super.key, required this.registry, this.splash = true});
 
@@ -145,6 +161,7 @@ class PopolingApp extends StatelessWidget {
               navigatorKey: _navigator,
               observer: _shell,
               showMenu: (r) => r != null && r != '/',
+              titleBar: _titleBar,
               child: runner.githubIntro(registry, _navigator, runner.exitGuard(registry, _navigator, child!)),
             ),
           );
