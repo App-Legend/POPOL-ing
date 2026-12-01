@@ -389,13 +389,13 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final ok = await showDialog<bool>(
           context: context,
           builder: (c) => Dialog(
-            child: DialogBody('${p.name}을 목록에서 뺄까요?', [
-              const Text('포폴링 목록에서만 빠져요. 프로젝트 폴더와 popoling.yaml, 실행 기록 파일은 지우지 않아요.',
+            child: DialogBody('${p.name}을 목록에서 뺄까요?', maxWidth: 520, [
+              const Text('포폴링 목록에서만 빠져요. 폴더·설정 파일·실행 기록은 지우지 않아요.',
                   style: TextStyle(fontSize: 14, color: C.text2, height: 1.6)),
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(color: C.headBg, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(8)),
-                child: Text('${p.folderPath}  · 폴더는 그대로 남아요', style: mono.copyWith(fontSize: 12.5, color: C.text2)),
+                child: SelectableText(p.folderPath, style: mono.copyWith(fontSize: 12.5, color: C.text)),
               ),
               const Text('다시 넣고 싶으면 [프로젝트 추가]에서 같은 폴더를 고르면 돼요.', style: TextStyle(fontSize: 13, color: C.muted)),
               Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [
