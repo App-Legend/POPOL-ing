@@ -132,7 +132,8 @@ RunnerOrchestrator orchestrator(Project project,
     RuntimeStore? store,
     RuntimeQuery? runtime,
     ProcessLauncher? processes,
-    GitAdapter? git}) {
+    GitAdapter? git,
+    EnvChecker? env}) {
   final repo = FakeProjectRepository(projects: [project]);
   final launcher0 = launcher?.call(repo) ?? FakeItemLauncher(repo, reachable: {'storage'});
   final ports0 = ports ?? FakePortProbe();
@@ -148,6 +149,7 @@ RunnerOrchestrator orchestrator(Project project,
     logs: logs ?? tempLogs(),
     store: store ?? tempStore(),
     git: git,
+    env: env == null ? null : () => env,
   );
 }
 
@@ -424,6 +426,26 @@ void main() {
       expect(r.cause, isA<Crashed>().having((c) => c.exitCode, 'exitCode', 3));
       expect(o.stateOf(a), ItemState.crashed);
     });
+  });
+
+  test('Docker 가 꺼져 있으면 전체 실행은 아무 항목도 시작하지 않고, 켜면 다시 실행된다 (AT-08)', () async {
+    final env = FakeEnvChecker(dockerRunning: false);
+    final o = orchestrator(demo(tempProject()), env: env);
+    addTearDown(() => o.stopAll('demo'));
+    final s = await o.runAll('demo');
+    String? why(RunSummary s, String id) => s.items.firstWhere((r) => r.item.serviceId == id).reason;
+    expect(s.items.map((r) => r.outcome), everyElement(ItemOutcome.skipped));
+    expect(why(s, 'db'), '시작할 수 없음 · Docker 데몬 미실행');
+    expect(why(s, 'web'), 'db 항목을 먼저 시작해야 해요');
+    for (final id in ['db', 'api', 'web', 'storage']) {
+      expect(o.stateOf(ItemRef(projectId: 'demo', serviceId: id)), ItemState.stopped, reason: '$id 는 중지 그대로');
+    }
+    expect(o.dockerDown('demo'), isTrue);
+
+    env.dockerRunning = true;
+    expect((await o.start(const ItemRef(projectId: 'demo', serviceId: 'db'))).outcome, ItemOutcome.ok);
+    expect(o.dockerDown('demo'), isFalse, reason: 'Docker 를 켜고 db 만 켜도 풀린다');
+    expect((await o.runAll('demo')).succeeded, isTrue);
   });
 
   group('프로세스 항목', () {

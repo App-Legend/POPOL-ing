@@ -46,6 +46,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
     logs: logs,
     store: RuntimeStore(() async => File('${await data()}${Platform.pathSeparator}runtime.json')),
     git: git,
+    env: () => app.read<EnvChecker>(),
   );
   app.provide<Orchestrator>(orchestrator);
   // 사용량 패널(FR-21). 항목이 켜져 있는 동안 2초마다 잰다.
@@ -89,6 +90,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
             usage: identical(app.read<Orchestrator>(), orchestrator) ? usage : null,
             forget: identical(app.read<Orchestrator>(), orchestrator) ? orchestrator.forget : null,
             unknownPid: identical(app.read<Orchestrator>(), orchestrator) ? orchestrator.unknownPid : null,
+            dockerDown: identical(app.read<Orchestrator>(), orchestrator) ? orchestrator.dockerDown : null,
           ));
   app.tab(ProjectTab(
     id: 'git',

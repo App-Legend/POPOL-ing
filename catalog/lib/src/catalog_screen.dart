@@ -441,7 +441,13 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final problem = _problems[p.id];
     const small = TextStyle(fontSize: 13.5, color: C.text2);
 
-    return Container(
+    // 카드 어디를 눌러도 [열기]와 같다. 안쪽 버튼은 자기 동작이 먼저다
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _open('/dashboard', p.id),
+      child: Container(
       key: ValueKey('catalog-card-${p.id}'),
       padding: EdgeInsets.all(e.isRunning ? 15.5 : 16),
       decoration: BoxDecoration(
@@ -501,7 +507,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
             ),
         ]),
       ]),
-    );
+    )));
   }
 
   /// 떠 있으면 [전체 종료], 오래됐으면 [실행 점검], 아니면 [전체 실행]. 기다리는 동안은 눌리지 않는다.

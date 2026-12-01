@@ -34,7 +34,11 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
     required this.logs,
     required this.store,
     this.git,
+    this.env,
   });
+
+  /// 전체 실행 전에 Docker 가 켜져 있는지 본다(AT-08). 없으면 보지 않는다.
+  final EnvChecker Function()? env;
 
   final ProjectRepository Function() projects;
   final ItemLauncher Function() launcher;
@@ -111,6 +115,20 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
 
   /// `확인 불가` 항목의 기록에 남은 PID. 사용자가 활동 모니터·작업 관리자에서 직접 찾아보게 알려 준다(#102).
   int? unknownPid(ItemRef item) => stateOf(item) == ItemState.unknown ? _unknownPids[item] : null;
+
+  /// 마지막 [전체 실행]이 Docker 가 꺼져 있어 아무것도 띄우지 않았는지. Docker 항목이 뜨면 풀린다.
+  bool dockerDown(String projectId) => _dockerDown.contains(projectId);
+  final _dockerDown = <String>{};
+
+  /// 확인할 수 없으면 꺼졌다고 보지 않는다(항목별 시작이 원인을 알려 준다).
+  Future<bool> _dockerOff() async {
+    if (env == null) return false;
+    try {
+      return (await env!().check(const [DockerRequirement()])).single.status == EnvStatus.daemonNotRunning;
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// `확인 불가` 항목의 실행 기록만 지우고 `중지`로 둔다. 프로세스는 건드리지 않는다(남의 것일 수 있다).
   Future<void> forget(ItemRef item) async {
@@ -231,6 +249,18 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
     final pull = pulling == null ? null : await Future.any<PullResult?>([pulling, cancel.future.then((_) => cancelled)]);
     final results = <String, ItemResult>{};
     final order = inStartOrder(_services(project));
+    // Docker 가 꺼져 있으면 하나도 띄우지 않는다. 일부만 뜨면 Docker 를 켠 뒤 다시 실행할 때 헷갈린다(§6, AT-08)
+    if (order.any((s) => s is ComposeService) && await _dockerOff()) {
+      _dockerDown.add(projectId);
+      final notes = dockerBlockedNotes(order);
+      final summary = RunSummary(projectId: projectId, startedAt: startedAt, finishedAt: DateTime.now(), pull: pull, items: [
+        for (final s in order)
+          ItemResult(item: _ref(project, s), outcome: ItemOutcome.skipped, reason: notes[s.id] ?? 'Docker 가 꺼져 있어 시작하지 않았어요.'),
+      ]);
+      await store.saveRun(summary);
+      return summary;
+    }
+    _dockerDown.remove(projectId);
     for (final s in order) {
       final item = _ref(project, s);
       if (_waits(stateOf(item))) {
@@ -815,6 +845,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
 
   void _set(ItemRef item, ItemState state, {String? reason, int? exitCode, FailureCause? cause}) {
     _states[item] = state;
+    if (state == ItemState.ready && _launched[item] is ComposeService) _dockerDown.remove(item.projectId);
     if (cause == null) {
       _causes.remove(item);
     } else {

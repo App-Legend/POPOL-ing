@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
@@ -45,6 +46,19 @@ class _PortBusyOrchestrator extends FakeOrchestrator {
   Future<ItemResult> stop(ItemRef item) async {
     stopped.add(item);
     return super.stop(item);
+  }
+}
+
+/// 다시 검사한 횟수를 센다.
+class _CountingQa extends FakeQaRunner {
+  _CountingQa(super.projects);
+
+  var checks = 0;
+
+  @override
+  Future<QaRun> runChecks(String projectId, {QaTrigger trigger = QaTrigger.manual}) {
+    checks++;
+    return super.runChecks(projectId, trigger: trigger);
   }
 }
 
@@ -188,7 +202,7 @@ void main() {
     setUp(() => projects = FakeProjectRepository.withSamples());
 
     DashboardScreen dashboard(Orchestrator runner,
-            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
+            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
         DashboardScreen(
           projectId: id,
           projects: projects,
@@ -204,7 +218,61 @@ void main() {
           qa: qa,
           forget: forget,
           unknownPid: unknownPid,
+          dockerDown: dockerDown,
         );
+
+    testWidgets('단축키: Cmd R 전체 실행, Cmd . 전체 종료, 확인 창이 떠 있으면 동작하지 않는다 (AT-36)', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
+      Future<void> press(LogicalKeyboardKey key) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(key);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+      }
+
+      showDialog<void>(context: tester.element(find.byType(DashboardScreen)), builder: (_) => const AlertDialog(content: Text('확인 창')));
+      await tester.pumpAndSettle();
+      await press(LogicalKeyboardKey.keyR);
+      expect(find.text('준비 완료'), findsNothing, reason: '확인 창이 떠 있으면 실행하지 않는다');
+      Navigator.of(tester.element(find.text('확인 창'))).pop();
+      await tester.pumpAndSettle();
+
+      await press(LogicalKeyboardKey.keyR);
+      expect(find.text('준비 완료'), findsWidgets);
+      await press(LogicalKeyboardKey.period);
+      expect(find.text('준비 완료'), findsNothing);
+    });
+
+    testWidgets('다른 탭에서 F5 를 누르면 로그 탭으로 와서 헬스체크를 다시 한다', (tester) async {
+      final qa = _CountingQa(projects);
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), qa: qa, tabs: [ProjectTab(id: 'x', label: '다른 탭', order: 1, build: (_, _) => const Text('다른 탭 내용'))]));
+      await tester.tap(find.text('다른 탭'));
+      await tester.pumpAndSettle();
+      expect(find.text('다른 탭 내용'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f5);
+      await tester.pumpAndSettle();
+      expect(find.text('다른 탭 내용'), findsNothing);
+      expect(qa.checks, 1);
+    });
+
+    testWidgets('머리를 접으면 이름·요약 상태·버튼만 남는다', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
+      expect(find.text('Spring Boot'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('fold-head')));
+      await tester.pumpAndSettle();
+      expect(find.text('Spring Boot'), findsNothing);
+      expect(find.text('동아리 행사 예약 웹서비스 (2025 캡스톤)'), findsNothing);
+      expect(find.text('my-team-project'), findsOneWidget);
+      expect(find.text('중지'), findsWidgets);
+      expect(find.textContaining('전체 실행'), findsOneWidget);
+    });
+
+    testWidgets('Docker 가 꺼져 전체 실행을 막았으면 안내와 요약 확인 필요 (AT-08)', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), dockerDown: (_) => true));
+      expect(find.textContaining('Docker Desktop 을 켠 뒤'), findsOneWidget);
+      expect(find.text('확인 필요'), findsOneWidget);
+      expect(find.text('확인 필요 · Docker 가 꺼져 있어 아무 항목도 시작하지 않았어요'), findsOneWidget);
+    });
 
     testWidgets('같은 Compose 파일의 Docker 항목은 한 묶음, 카드에 Docker · 포트 (#178)', (tester) async {
       projects = FakeProjectRepository(projects: [
