@@ -132,14 +132,15 @@ RunnerOrchestrator orchestrator(Project project,
     RuntimeStore? store,
     RuntimeQuery? runtime,
     ProcessLauncher? processes,
-    GitAdapter? git}) {
-  final repo = FakeProjectRepository(projects: [project]);
-  final launcher0 = launcher?.call(repo) ?? FakeItemLauncher(repo, reachable: {'storage'});
+    GitAdapter? git,
+    FakeProjectRepository? repo}) {
+  final repo0 = repo ?? FakeProjectRepository(projects: [project]);
+  final launcher0 = launcher?.call(repo0) ?? FakeItemLauncher(repo0, reachable: {'storage'});
   final ports0 = ports ?? FakePortProbe();
   final http = FakeHttpProbe();
   final runtime0 = runtime ?? FakeRuntimeQuery();
   return RunnerOrchestrator(
-    projects: () => repo,
+    projects: () => repo0,
     launcher: () => launcher0,
     ports: () => ports0,
     http: () => http,
@@ -1029,6 +1030,43 @@ void main() {
       expect(git.calls, 1);
     });
 
+    test('받은 뒤 설정을 다시 읽고, 실행 명령이 바뀌어 확인이 필요하면 아무것도 띄우지 않는다 (#103)', () async {
+      final before = project();
+      final repo = _SyncRepo(before);
+      final o = orchestrator(before, repo: repo, git: _FakeGit(ok, () {
+        repo.onDisk = before.copyWith(
+          config: before.config!.copyWith(services: const [ProcessService(id: 'x', command: ['sleep', '31'])]),
+          configIssues: const [ConfigIssue.unconfirmedCommands],
+        );
+      }));
+      addTearDown(() => o.stopAll('demo'));
+      final s = await o.runAll('demo');
+      expect(repo.reloads, 1);
+      expect(o.liveProcesses, isEmpty);
+      expect(s.items.single.outcome, ItemOutcome.skipped);
+      expect(s.items.single.reason, contains('실행 명령이 바뀌어'));
+      expect(s.pull, ok, reason: '받은 결과는 그대로 남긴다');
+    });
+
+    test('받은 뒤 다시 읽은 설정이 확인된 것이면 새 설정으로 띄운다 (#103)', () async {
+      final before = project();
+      final repo = _SyncRepo(before);
+      final o = orchestrator(before, repo: repo, git: _FakeGit(ok, () {
+        repo.onDisk = before.copyWith(config: before.config!.copyWith(services: const [ProcessService(id: 'x', command: ['sleep', '31'])]));
+      }));
+      addTearDown(() => o.stopAll('demo'));
+      expect((await o.runAll('demo')).succeeded, isTrue);
+      expect(o.liveProcesses.single.service.command, ['sleep', '31'], reason: '받기 전에 읽은 예전 명령으로 띄우지 않는다');
+    });
+
+    test('Git 탭 [최신 코드 받기]도 받은 뒤 설정을 다시 읽는다 (#103)', () async {
+      final before = project(pull: false);
+      final repo = _SyncRepo(before);
+      final o = orchestrator(before, repo: repo, git: _FakeGit(ok));
+      await o.pullNow('demo');
+      expect(repo.reloads, 1);
+    });
+
     test('Git 탭에서 받는 중에 누른 전체 실행은 받기가 끝난 뒤 띄운다 (#84)', () async {
       final git = _SlowGit();
       final o = orchestrator(project(pull: false), git: git);
@@ -1043,6 +1081,29 @@ void main() {
       expect((await running).succeeded, isTrue);
     });
   });
+}
+
+/// popoling.yaml 다시 읽기를 흉내 낸다. 다시 읽으면 [onDisk] 가 목록에 들어간다.
+class _SyncRepo extends FakeProjectRepository implements ConfigFileSync {
+  _SyncRepo(Project p) : onDisk = p, super(projects: [p]);
+
+  Project onDisk;
+  var reloads = 0;
+
+  @override
+  Future<Project> getProject(String id) async => reloads > 0 ? onDisk : super.getProject(id);
+
+  @override
+  Future<Project> reloadConfig(String id) async {
+    reloads++;
+    return onDisk;
+  }
+
+  @override
+  Future<Project> confirmCommands(Project seen) async => onDisk = seen.copyWith(configIssues: const []);
+
+  @override
+  Stream<Project> watchOutsideChanges(String id) => const Stream.empty();
 }
 
 /// pull 결과만 정해 준다.
