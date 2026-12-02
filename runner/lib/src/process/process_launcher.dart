@@ -34,6 +34,9 @@ abstract interface class ProcessLauncher {
   /// [workingDirectory] 에서 [command] 가 이미 돌고 있으면(터미널에서 켠 것 등) 그 PID. 못 찾거나 확인할 수 없으면 null.
   /// 포트가 없는 항목이 두 번 뜨지 않게 시작 전에 본다. 예외를 던지지 않는다.
   Future<int?> findRunning(List<String> command, {required String workingDirectory});
+
+  /// [findRunning] 으로 찾은 [pid] 가 든 프로세스 그룹(터미널이 명령마다 만든 묶음)의 사용량(FR-21). 못 읽으면 null. 예외를 던지지 않는다.
+  Future<GroupUsage?> usageOf(int pid);
 }
 
 /// 명령줄 [args] 가 [command] 를 띄운 것으로 보인다: 첫 칸의 이름이 들어 있고, 나머지 인자가 모두 순서대로 있다.

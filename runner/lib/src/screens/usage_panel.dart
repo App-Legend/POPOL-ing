@@ -70,7 +70,7 @@ class _UsagePanelState extends State<UsagePanel> {
             icon: Icons.memory,
             children: [
               _Value('CPU', percent(cpu)),
-              const Text('컴퓨터 전체 CPU 중 포폴링이 띄운 항목이 쓰는 몫', style: _note),
+              const Text('컴퓨터 전체 CPU 중 프로젝트 항목이 쓰는 몫', style: _note),
               const SizedBox(height: 2),
               SizedBox(
                 height: 36,
@@ -125,7 +125,7 @@ class _UsagePanelState extends State<UsagePanel> {
           Container(
             padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
             decoration: const BoxDecoration(color: C.headBg, border: Border(top: BorderSide(color: C.divider))),
-            child: const Text('포폴링이 띄운 항목만 보여요 · 2초마다 새로 읽어요', style: _note),
+            child: const Text('포폴링이 띄우거나 터미널에서 켠 항목만 보여요 · 2초마다 새로 읽어요', style: _note),
           ),
         ]),
       ),
@@ -170,6 +170,7 @@ class _UsagePanelState extends State<UsagePanel> {
                   Text.rich(
                     TextSpan(children: [
                       TextSpan(text: byId[item] == null ? '' : kindLine(byId[item]!)),
+                      if (widget.usage.isOutside(ItemRef(projectId: id, serviceId: item))) const TextSpan(text: ' · 터미널에서 켬'),
                       if (i == 0 && rows.length > 1) const TextSpan(text: ' · 가장 많이 써요', style: TextStyle(fontWeight: FontWeight.w700, color: C.text2)),
                     ]),
                     maxLines: 1,

@@ -24,10 +24,13 @@ typedef UsagePoint = ({DateTime at, double cpu, int memory});
 ///
 /// 항목이 켜지면(실행기 이벤트) 재기 시작하고, 켜진 항목이 하나도 없으면 멈춘다. 흐름은 메모리에만 둔다.
 /// 프로세스 항목은 띄운 묶음(macOS 그룹·Windows Job)만, Compose 항목은 `popoling-<프로젝트ID>` 컨테이너만 잰다.
+/// 터미널 등에서 켜 둔 항목([outside])은 그 PID 가 든 그룹을 잰다.
 class UsageTracker extends ChangeNotifier {
   UsageTracker({
     required Stream<RunEvent> events,
     required this.processes,
+    this.outside = _none,
+    this.outsideUsage = _unknown,
     required this.compose,
     required this.readCompose,
     required this.totalMemory,
@@ -42,6 +45,12 @@ class UsageTracker extends ChangeNotifier {
   }
 
   final Iterable<LiveProcess> Function() processes;
+
+  /// 포폴링 밖에서 켜 둔 항목과 그 PID, 그리고 그 PID 그룹을 재는 방법.
+  final Iterable<({ItemRef item, int pid})> Function() outside;
+  final Future<GroupUsage?> Function(int pid) outsideUsage;
+  static Iterable<({ItemRef item, int pid})> _none() => const [];
+  static Future<GroupUsage?> _unknown(int pid) async => null;
   final Iterable<({ItemRef item, ComposeService service})> Function() compose;
   final Future<Map<String, ContainerUsage>> Function(String projectId) readCompose;
   final Future<int?> Function() totalMemory;
@@ -64,7 +73,13 @@ class UsageTracker extends ChangeNotifier {
   final _history = <String, List<UsagePoint>>{};
 
   /// 프로세스마다 지난번 누적 CPU 시간과 잰 시각. 다시 시작하면 새 프로세스라 처음부터 잰다.
-  final _lastCpu = <RunningProcess, (Duration, DateTime)>{};
+  /// 키는 띄운 프로세스([RunningProcess]) 또는 밖에서 켠 PID(int).
+  final _lastCpu = <Object, (Duration, DateTime)>{};
+
+  final _outside = <ItemRef>{};
+
+  /// 지난번에 잰 [item] 이 터미널 등 포폴링 밖에서 켠 것인지.
+  bool isOutside(ItemRef item) => _outside.contains(item);
 
   /// 이 컴퓨터의 메모리(바이트). 아직 모르면 null.
   int? get memoryTotal => _memoryTotal;
@@ -105,19 +120,26 @@ class UsageTracker extends ChangeNotifier {
       _memoryTotal ??= await totalMemory();
       final at = _now();
       final items = <String, Map<String, ItemUsage>>{};
-      final seen = <RunningProcess>{};
-      for (final live in processes().toList()) {
-        final usage = await live.process.usage();
-        if (usage == null) continue;
-        seen.add(live.process);
-        final before = _lastCpu[live.process];
-        _lastCpu[live.process] = (usage.cpu, at);
+      final seen = <Object>{};
+      final terminal = <ItemRef>{};
+      final measured = [
+        for (final live in processes().toList()) (item: live.item, key: live.process as Object, read: live.process.usage),
+        for (final o in outside().toList()) (item: o.item, key: o.pid as Object, read: () => outsideUsage(o.pid)),
+      ];
+      for (final (:item, :key, :read) in measured) {
+        final usage = await read();
+        // 같은 PID 를 두 항목이 찾았으면 한 번만 센다(합계가 두 배가 되지 않게).
+        if (usage == null || seen.contains(key)) continue;
+        if (key is int) terminal.add(item);
+        seen.add(key);
+        final before = _lastCpu[key];
+        _lastCpu[key] = (usage.cpu, at);
         final seconds = before == null ? 0 : at.difference(before.$2).inMicroseconds / 1e6;
         // 그룹에서 끝난 자식의 CPU 시간은 macOS 합계에서 빠지니 음수는 0 으로 본다.
         final cpu = seconds <= 0 ? 0.0 : max(0, (usage.cpu - before!.$1).inMicroseconds / 1e6) / (seconds * cores);
-        (items[live.item.projectId] ??= {})[live.item.serviceId] = (cpu: cpu, memory: usage.memory);
+        (items[item.projectId] ??= {})[item.serviceId] = (cpu: cpu, memory: usage.memory);
       }
-      _lastCpu.removeWhere((process, _) => !seen.contains(process));
+      _lastCpu.removeWhere((key, _) => !seen.contains(key));
 
       final composeByProject = <String, List<({ItemRef item, ComposeService service})>>{};
       for (final c in compose()) {
@@ -154,6 +176,9 @@ class UsageTracker extends ChangeNotifier {
       _items
         ..clear()
         ..addAll(items);
+      _outside
+        ..clear()
+        ..addAll(terminal);
       if (items.isEmpty) {
         _timer?.cancel();
         _timer = null;

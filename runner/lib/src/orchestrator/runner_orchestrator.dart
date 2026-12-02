@@ -116,6 +116,11 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck {
           if (_launched[item] case final ProcessService service) (item: item, service: service, process: process),
       ];
 
+  /// 포폴링 밖(터미널 등)에서 켜 둔 항목과 그 PID. 사용량 패널이 함께 잰다.
+  Iterable<({ItemRef item, int pid})> get outsideProcesses => [
+        for (final MapEntry(key: item, value: pid) in _externalPids.entries) (item: item, pid: pid),
+      ];
+
   /// `확인 불가` 항목의 기록에 남은 PID. 사용자가 활동 모니터·작업 관리자에서 직접 찾아보게 알려 준다(#102).
   int? unknownPid(ItemRef item) => stateOf(item) == ItemState.unknown ? _unknownPids[item] : null;
 

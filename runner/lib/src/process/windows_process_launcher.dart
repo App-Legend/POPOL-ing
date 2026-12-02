@@ -23,6 +23,10 @@ class WindowsProcessLauncher implements ProcessLauncher {
   @override
   Future<int?> findRunning(List<String> command, {required String workingDirectory}) async => null;
 
+  /// [findRunning] 이 찾지 않으니 잴 것도 없다.
+  @override
+  Future<GroupUsage?> usageOf(int pid) async => null;
+
   @override
   Future<AttachResult> attach({required int pid, required DateTime startedAt, String? jobName}) async {
     try {

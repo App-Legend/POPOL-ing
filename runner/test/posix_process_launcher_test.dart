@@ -122,6 +122,14 @@ void main() {
     expect(await launcher.findRunning(['sleep', '418'], workingDirectory: tmp.path), isNull);
   });
 
+  test('usageOf: 터미널에서 켠 PID 가 든 그룹의 메모리를 읽고, 없는 PID 면 null', () async {
+    final p = await Process.start('sleep', ['419']);
+    addTearDown(p.kill);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect((await launcher.usageOf(p.pid))!.memory, greaterThan(0));
+    expect(await launcher.usageOf(999999), isNull);
+  });
+
   test('looksLike: flutter 처럼 실제 명령줄이 달라도 이름과 인자가 순서대로 있으면 같은 명령', () {
     const flutter = '/opt/flutter/bin/cache/dart-sdk/bin/dartvm --packages=x /opt/flutter/bin/cache/flutter_tools.snapshot run -d mac';
     expect(looksLike(flutter, ['flutter', 'run']), isTrue);

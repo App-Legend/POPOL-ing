@@ -324,10 +324,12 @@ void main() {
     const x = ItemRef(projectId: 'demo', serviceId: 'x');
     await o.recheckOutside();
     expect(o.externalPid(x), 778);
+    expect(o.outsideProcesses, contains((item: x, pid: 778)), reason: '사용량 패널이 이 PID 를 잰다');
     launcher.running = null;
     await o.checkExternal('demo');
     expect(o.stateOf(x), ItemState.stopped);
     expect(o.externalPid(x), isNull);
+    expect(o.outsideProcesses, isEmpty);
   });
 
   group('시작 취소·더 기다리기', () {
@@ -1237,6 +1239,9 @@ class _AttachOnly implements ProcessLauncher {
 
   @override
   Future<int?> findRunning(List<String> command, {required String workingDirectory}) async => running;
+
+  @override
+  Future<GroupUsage?> usageOf(int pid) async => null;
 
   @override
   Future<RunningProcess> start(List<String> command,

@@ -54,6 +54,8 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
   final usage = UsageTracker(
     events: orchestrator.events,
     processes: () => orchestrator.liveProcesses,
+    outside: () => orchestrator.outsideProcesses,
+    outsideUsage: orchestrator.processes.usageOf,
     compose: () => orchestrator.liveCompose,
     readCompose: (projectId) async => readComposeUsage(projectId, environment: await toolEnvironment()),
     totalMemory: totalMemory,

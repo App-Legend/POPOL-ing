@@ -89,6 +89,17 @@ class PosixProcessLauncher implements ProcessLauncher {
     } catch (_) {}
     return null;
   }
+
+  @override
+  Future<GroupUsage?> usageOf(int pid) async {
+    try {
+      final r = await Process.run('ps', ['-o', 'pgid=', '-p', '$pid']);
+      final pgid = r.exitCode == 0 ? int.tryParse((r.stdout as String).trim()) : null;
+      return pgid == null ? null : await posixGroupUsage(pgid);
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
