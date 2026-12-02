@@ -7,6 +7,7 @@ import 'package:popoling_core/ui.dart';
 
 import '../git/git_adapter.dart';
 import '../log/log_store.dart';
+import '../orchestrator/compose_rebuild.dart';
 import '../usage/usage_tracker.dart';
 import 'command_change_dialog.dart';
 import 'health_section.dart';
@@ -303,6 +304,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final r = await widget.runner.start(_ref(s));
         setState(() => _reasons[r.item] = r.reason);
         if (widget.runner.stateOf(r.item) == ItemState.portBusy) await _findOwner(r.item);
+      });
+
+  /// 코드를 고친 Docker 항목의 이미지를 다시 만들고 켠다(#178).
+  Future<void> _rebuild(ComposeRebuild control, ServiceConfig s) => _run(s.id, () async {
+        final r = await control.rebuildAndStart(_ref(s));
+        setState(() => _reasons[r.item] = r.reason);
       });
 
   /// 준비 시간을 넘겨 켜져 있는 항목을 끄고 다시 켠다.
@@ -820,6 +827,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             else
               _dotLabel(skipped ? const StatusChip('건너뜀', C.idle) : stateChip(state)),
             if (blocked != null) Text(blocked, style: TextStyle(fontSize: 12.5, color: C.warn.$2)),
+            // "이미지 만드는 중"·"api 와 함께 켜졌어요"(#178)
+            if (s is ComposeService && isUp(state) && _reasons[item] != null)
+              Text(_reasons[item]!, style: const TextStyle(fontSize: 12.5, color: C.muted)),
           ]),
         ),
       ),
@@ -890,6 +900,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final failure = widget.panels.failure;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
       if (failure != null && result != null && _summary != null && !isUp(widget.runner.stateOf(item))) failure(context, result, _summary!),
+      if ((s, widget.runner) case (ComposeService(), final ComposeRebuild control))
+        _notice(C.idle, '${s.id} 코드를 고쳤으면 이미지를 다시 만들어야 새 코드가 돌아요.', [
+          Btn('다시 빌드하고 시작', small: true, onPressed: _busy.contains(s.id) || widget.runner.stateOf(item) == ItemState.stopping ? null : () => _rebuild(control, s)),
+        ]),
       ItemLogView(key: ValueKey(item), item: item, service: s, runner: widget.runner, logs: logs, launcher: widget.launcher),
       ?health,
     ]);

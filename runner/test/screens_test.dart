@@ -8,6 +8,7 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_runner/src/git/git_adapter.dart';
 import 'package:popoling_runner/src/log/log_store.dart';
+import 'package:popoling_runner/src/orchestrator/compose_rebuild.dart';
 import 'package:popoling_runner/src/screens/dashboard_screen.dart';
 import 'package:popoling_runner/src/screens/usage_button.dart';
 import 'package:popoling_runner/src/screens/item_log_view.dart';
@@ -51,6 +52,19 @@ class _PortBusyOrchestrator extends FakeOrchestrator {
 }
 
 /// 다시 검사한 횟수를 센다.
+/// [다시 빌드하고 시작]을 부른 항목을 적어 둔다.
+class _RebuildOrchestrator extends FakeOrchestrator implements ComposeRebuild {
+  _RebuildOrchestrator(super.projects);
+
+  final rebuilt = <ItemRef>[];
+
+  @override
+  Future<ItemResult> rebuildAndStart(ItemRef item) async {
+    rebuilt.add(item);
+    return start(item);
+  }
+}
+
 class _CountingQa extends FakeQaRunner {
   _CountingQa(super.projects);
 
@@ -366,6 +380,20 @@ void main() {
       expect(find.descendant(of: group, matching: find.byKey(const ValueKey('flow-web'))), findsNothing);
       expect(find.text('Docker · 8000'), findsOneWidget);
       expect(find.text('프로세스 · 5173'), findsOneWidget);
+    });
+
+    testWidgets('Docker 항목을 고르면 [다시 빌드하고 시작]이 보이고, 누르면 그 항목을 다시 빌드한다 (#178)', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
+      expect(find.text('다시 빌드하고 시작'), findsNothing, reason: '다시 빌드를 못 하는 실행기면 숨긴다');
+
+      final runner = _RebuildOrchestrator(projects);
+      await pumpScreen(tester, dashboard(runner));
+      expect(find.text('다시 빌드하고 시작'), findsNothing, reason: '프로세스 항목에는 없다');
+      await tester.tap(find.byKey(const ValueKey('flow-db')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('다시 빌드하고 시작'));
+      await tester.pumpAndSettle();
+      expect(runner.rebuilt, [const ItemRef(projectId: 'my-team-project', serviceId: 'db')]);
     });
 
     testWidgets('머리에 프로젝트 요약 상태를 보여 주고, 전체 실행하면 실행 흐름 카드 상태가 바뀐다', (tester) async {

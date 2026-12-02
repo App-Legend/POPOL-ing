@@ -10,6 +10,7 @@ import '../log/runner_log_excerpt.dart';
 import '../process/process_launcher.dart';
 import '../ready/readiness.dart';
 import '../runtime/runtime_store.dart';
+import 'compose_rebuild.dart';
 import 'env_file.dart';
 import 'start_order.dart';
 
@@ -23,7 +24,7 @@ typedef LiveProcess = ({ItemRef item, ProcessService service, RunningProcess pro
 /// - 다른 기능의 구현은 함수로 받아 처음 쓸 때 꺼낸다(`AppRegistry` 약속: 등록이 다 끝난 뒤 꺼낸다).
 /// - 항목마다 시작은 한 번에 하나만 돈다. 시작하는 중에 멈추면 그 시작은 상태를 바꾸지 않고 끝난다.
 /// - 마지막 전체 실행 결과와 띄운 프로세스는 [store] 에 남긴다. 앱을 다시 켰을 때 되살리는 건 복구(FR-11)가 한다.
-class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck {
+class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, ComposeRebuild {
   RunnerOrchestrator({
     required this.projects,
     required this.launcher,
@@ -477,23 +478,28 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck {
       return ItemResult(item: item, outcome: ItemOutcome.failed, reason: '준비 시간을 넘긴 항목만 더 기다릴 수 있어요.');
     }
     if (_ups[item] case final up?) return up;
-    late final Future<ItemResult> up;
-    up = _waitOnce(item, service).whenComplete(() {
-      if (identical(_ups[item], up)) _ups.remove(item);
-    });
-    _inFlight.add(up);
-    unawaited(up.whenComplete(() => _inFlight.remove(up)));
-    final r = await (_ups[item] = up);
+    final r = await _waitTracked(item, service);
     if (r.outcome == ItemOutcome.ok) await _resumeSkipped(item.projectId);
     return r;
   }
 
-  /// 준비 시간을 넘긴 항목의 준비 확인을 같은 제한 시간으로 한 번 더 건다. 프로세스는 끄지 않는다.
-  Future<ItemResult> _waitOnce(ItemRef item, ServiceConfig service) async {
+  /// [_waitOnce] 를 [_ups]·[_inFlight] 에 건다. 같은 항목을 또 시작하면 이걸 같이 기다리고, 앱 종료는 끝까지 기다린다.
+  Future<ItemResult> _waitTracked(ItemRef item, ServiceConfig service, {String? reason}) {
+    late final Future<ItemResult> up;
+    up = _waitOnce(item, service, reason: reason).whenComplete(() {
+      if (identical(_ups[item], up)) _ups.remove(item);
+    });
+    _inFlight.add(up);
+    unawaited(up.whenComplete(() => _inFlight.remove(up)));
+    return _ups[item] = up;
+  }
+
+  /// 떠 있는 항목의 준비 확인을 건다([더 기다리기], 함께 켜진 Docker 항목). 프로세스는 끄지 않는다.
+  Future<ItemResult> _waitOnce(ItemRef item, ServiceConfig service, {String? reason}) async {
     final cancel = Completer<void>();
     _starting[item] = cancel; // 멈추면 기다림을 끊는다
     try {
-      _set(item, ItemState.running);
+      _set(item, ItemState.running, reason: reason);
       if (_lateReady.remove(item)) {
         _set(item, ItemState.ready);
         return ItemResult(item: item, outcome: ItemOutcome.ok);
@@ -559,6 +565,14 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck {
   }
 
   @override
+  Future<ItemResult> rebuildAndStart(ItemRef item) async {
+    final project = await _project(item.projectId);
+    final service = _service(project, item.serviceId);
+    if (service is! ComposeService) return _fail(item, 'Docker 항목만 다시 빌드할 수 있어요.');
+    return _up(project, service, rebuild: true);
+  }
+
+  @override
   Future<ItemResult> stop(ItemRef item) async {
     // 띄운 항목은 프로젝트를 목록에서 뺐어도 멈출 수 있게 프로젝트를 찾지 않는다
     final service = _launched[item] ?? _service(await _project(item.projectId, checkConfig: false), item.serviceId);
@@ -574,11 +588,11 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck {
 
   // ---- 띄우기 ----
 
-  Future<ItemResult> _up(Project project, ServiceConfig service) {
+  Future<ItemResult> _up(Project project, ServiceConfig service, {bool rebuild = false}) {
     final item = _ref(project, service);
     if (_ups[item] case final up?) return up;
     late final Future<ItemResult> up;
-    up = _upOnce(project, service, item).whenComplete(() {
+    up = _upOnce(project, service, item, rebuild: rebuild).whenComplete(() {
       if (identical(_ups[item], up)) _ups.remove(item);
     });
     if (service is! RemoteService) {
@@ -588,10 +602,10 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck {
     return _ups[item] = up;
   }
 
-  Future<ItemResult> _upOnce(Project project, ServiceConfig service, ItemRef item) async {
+  Future<ItemResult> _upOnce(Project project, ServiceConfig service, ItemRef item, {bool rebuild = false}) async {
     final state = stateOf(item);
     // 원격 항목(connected)은 그사이 끊겼을 수 있으니 매번 다시 확인한다.
-    if (state == ItemState.ready) return ItemResult(item: item, outcome: ItemOutcome.ok);
+    if (state == ItemState.ready && !rebuild) return ItemResult(item: item, outcome: ItemOutcome.ok);
     if (_stopping.contains(item)) {
       return ItemResult(item: item, outcome: ItemOutcome.failed, reason: '멈추는 중이에요. 다 멈춘 뒤 다시 시작해 주세요.');
     }
@@ -610,7 +624,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck {
     try {
       return await switch (service) {
         RemoteService() => _upRemote(project, service, item),
-        ComposeService() => _upCompose(project, service, item, cancel),
+        ComposeService() => _upCompose(project, service, item, cancel, rebuild: rebuild),
         ProcessService() => _upProcess(project, service, item, cancel),
       };
     } catch (e) {
@@ -642,10 +656,15 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck {
     return ItemResult(item: item, outcome: ItemOutcome.failed, reason: reason);
   }
 
-  Future<ItemResult> _upCompose(Project project, ComposeService service, ItemRef item, Completer<void> cancel) async {
+  Future<ItemResult> _upCompose(Project project, ComposeService service, ItemRef item, Completer<void> cancel, {bool rebuild = false}) async {
     final readiness = _readiness; // 띄우기 전에 꺼내야 구현이 없을 때 컨테이너를 남기지 않는다
-    _set(item, ItemState.starting);
-    await launcher().start(project.id, service);
+    _set(item, ItemState.starting, reason: rebuild ? _building : null);
+    if (rebuild) {
+      await launcher().rebuildAndStart(project.id, service);
+    } else {
+      if (await _needsBuild(project, service) && !cancel.isCompleted) _set(item, ItemState.starting, reason: _building);
+      await launcher().start(project.id, service);
+    }
     if (cancel.isCompleted) {
       // up 이 멈추기보다 늦게 끝났으면 컨테이너가 떠 있다. 그사이 새로 시작했으면 그 시작의 컨테이너라 두고 간다.
       final halted = stateOf(item) == ItemState.stopped || stateOf(item) == ItemState.stopping;
@@ -654,6 +673,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck {
     }
 
     _set(item, ItemState.running);
+    await _markCoStarted(project, service);
     final r = await readiness.wait(
       service.ready,
       lines: service.ready is LogReady ? launcher().logs(project.id, service) : null,
@@ -667,6 +687,33 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck {
     if (!r.ok) return _fail(item, r.reason!, cause: r.timedOut ? ReadyTimeout(service.ready.timeout) : const CommandFailed());
     _set(item, ItemState.ready);
     return ItemResult(item: item, outcome: ItemOutcome.ok);
+  }
+
+  static const _building = '이미지 만드는 중 · 처음엔 몇 분 걸릴 수 있어요';
+
+  /// 확인하지 못하면(Docker 응답 없음 등) 문구 없이 그냥 켠다. 켜다 실패하면 그때 알린다.
+  Future<bool> _needsBuild(Project project, ComposeService service) async {
+    try {
+      return await launcher().needsBuild(project.id, service);
+    } on Exception {
+      return false;
+    }
+  }
+
+  /// `depends_on` 으로 함께 켜진 같은 compose 파일의 항목을 `실행 중`으로 보이고 준비 확인을 건다. 포폴링에서 끌 수 있다.
+  Future<void> _markCoStarted(Project project, ComposeService started) async {
+    for (final s in _services(project).whereType<ComposeService>()) {
+      final item = _ref(project, s);
+      if (s.id == started.id || s.file != started.file || stateOf(item) != ItemState.stopped || _starting.containsKey(item)) continue;
+      try {
+        if (await launcher().status(project.id, s) case ComposeStatus(running: true) when stateOf(item) == ItemState.stopped) {
+          _launched[item] = s;
+          unawaited(_waitTracked(item, s, reason: '${started.id} 와 함께 켜졌어요'));
+        }
+      } on Exception {
+        // 확인하지 못하면 지금 상태 그대로 둔다
+      }
+    }
   }
 
   Future<ItemResult> _upProcess(Project project, ProcessService service, ItemRef item, Completer<void> cancel) async {
