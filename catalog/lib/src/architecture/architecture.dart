@@ -1,0 +1,350 @@
+/// 구조 탭(FR-24)의 그림 계산. 등록 분석 결과(`ProjectAnalysis`)와 `popoling.yaml` 만으로 상자와 화살표를 정한다.
+///
+/// 새로 분석하거나 AI 를 부르지 않는다. 화살표·라벨·묶음은 근거가 확실할 때만 붙인다(틀린 선보다 없는 선이 낫다).
+library;
+
+import 'package:popoling_core/models.dart';
+
+/// 줄 배치. 왼쪽에서 오른쪽으로 사용자 → 프론트엔드 → 백엔드 → DB·외부 연결.
+enum ArchColumn { entry, client, server, data }
+
+enum ArchKind { user, part, database, external }
+
+/// 어디서 도는지. 화면에서 점선 묶음으로 감싼다.
+enum ArchPlace {
+  /// 사용자 상자. 묶음 밖.
+  none,
+
+  /// 내 컴퓨터에서 직접 띄우는 것(또는 어디서 도는지 근거가 없는 것)
+  local,
+
+  /// Docker Compose 로 띄우는 것
+  docker,
+
+  /// 외부 서비스
+  cloud,
+}
+
+/// 기술 이름 → `assets/tech/<값>.png`. Simple Icons(CC0)에서 만들었다. 없는 기술은 글자 배지.
+const techLogos = {
+  'Spring Boot': 'springboot',
+  'NestJS': 'nestjs',
+  'Next.js': 'nextdotjs',
+  'Express': 'express',
+  'Django': 'django',
+  'FastAPI': 'fastapi',
+  'Flask': 'flask',
+  'React': 'react',
+  'Vue': 'vuedotjs',
+  'Flutter': 'flutter',
+  'Node.js': 'nodedotjs',
+  'Python': 'python',
+  'Java': 'openjdk',
+  'Dart': 'dart',
+  'Vite': 'vite',
+  'MySQL': 'mysql',
+  'MariaDB': 'mariadb',
+  'PostgreSQL': 'postgresql',
+  'MongoDB': 'mongodb',
+  'Redis': 'redis',
+  'SQLite': 'sqlite',
+  'Firebase': 'firebase',
+  'Supabase': 'supabase',
+  'Google Cloud': 'googlecloud',
+};
+
+/// 상자 하나.
+class ArchBox {
+  const ArchBox({
+    required this.id,
+    required this.kind,
+    required this.column,
+    required this.title,
+    this.place = ArchPlace.local,
+    this.path,
+    this.stack = const [],
+    this.logo,
+    this.evidence = const [],
+    this.serviceIds = const [],
+    this.ports = const [],
+  });
+
+  /// `user`·`part:<폴더>`·`db:<이름>`·`ext:<이름>`
+  final String id;
+  final ArchKind kind;
+  final ArchColumn column;
+  final String title;
+  final ArchPlace place;
+
+  /// 부분 상자의 폴더(프로젝트 기준). 그 밖은 null.
+  final String? path;
+  final List<String> stack;
+
+  /// [techLogos] 의 값. 없으면 글자 배지.
+  final String? logo;
+
+  /// 어느 파일에서 찾았는지. 상자를 누르면 보여 준다.
+  final List<Evidence> evidence;
+
+  /// 이 상자와 이어진 실행 항목 id. 상태 라벨을 붙인다.
+  final List<String> serviceIds;
+  final List<int> ports;
+}
+
+/// 화살표를 그은 근거.
+enum ArrowWhy {
+  /// 사용자가 화면을 연다
+  entry,
+
+  /// `popoling.yaml` 의 `dependsOn`
+  dependsOn,
+
+  /// DB·외부 연결의 근거 파일이 그 부분 폴더 안에 있다
+  evidence,
+}
+
+/// [from] 이 [to] 를 쓴다. [label] 은 연결 방식(예: `HTTP`·`JDBC`). 근거로 알 수 없으면 null.
+class ArchArrow {
+  const ArchArrow(this.from, this.to, this.why, [this.label]);
+  final String from;
+  final String to;
+  final ArrowWhy why;
+  final String? label;
+}
+
+class ArchDiagram {
+  const ArchDiagram({this.boxes = const [], this.arrows = const []});
+  final List<ArchBox> boxes;
+  final List<ArchArrow> arrows;
+
+  /// 분석에서 찾은 상자가 없다(사용자 상자만 있거나 아무것도 없음).
+  bool get isEmpty => boxes.every((b) => b.kind == ArchKind.user);
+}
+
+/// Compose 파일 이름. DB 를 정의할 뿐 쓰는 곳은 아니라 화살표 근거로 쓰지 않는다.
+const _composeFiles = {'compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'};
+
+/// 웹 요청(HTTP)을 받는 서버 프레임워크. 화면 → 이 백엔드는 `HTTP`.
+const _webServers = {'Spring Boot', 'Express', 'NestJS', 'FastAPI', 'Django', 'Flask', 'Next.js'};
+
+/// 브라우저에서 도는 화면. 사용자 → 이 화면은 `HTTP`.
+const _webClients = {'React', 'Vue', 'Next.js', 'Vite'};
+
+/// 의존성 이름에 들어 있으면 그 ORM 이름을 라벨로.
+const _orms = {
+  'jpa': 'JPA',
+  'prisma': 'Prisma',
+  'typeorm': 'TypeORM',
+  'sequelize': 'Sequelize',
+  'sqlalchemy': 'SQLAlchemy',
+  'mongoose': 'Mongoose',
+};
+
+const _sqlDatabases = {'MySQL', 'MariaDB', 'PostgreSQL', 'SQLite'};
+const _javaBuildFiles = {'build.gradle', 'build.gradle.kts', 'pom.xml'};
+
+ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
+  final parts = [
+    for (final p in analysis.parts) (path: _norm(p.path), part: p),
+  ];
+  final services = config?.services ?? const <ServiceConfig>[];
+
+  // 실행 항목 → 상자 id
+  final serviceBox = <String, String>{};
+  for (final s in services) {
+    if (_boxOfService(s, parts, analysis.databases) case final id?) serviceBox[s.id] = id;
+  }
+  final composeBoxes = {
+    for (final s in services)
+      if (s is ComposeService && serviceBox[s.id] != null) serviceBox[s.id]!,
+  };
+
+  List<String> idsFor(String boxId) => [for (final s in services) if (serviceBox[s.id] == boxId) s.id];
+  List<int> portsFor(String boxId) => {
+        for (final s in services)
+          if (serviceBox[s.id] == boxId) ...switch (s) {
+            ProcessService(:final ports) => ports,
+            ComposeService(:final ports) => ports,
+            RemoteService() => const <int>[],
+          },
+      }.toList();
+
+  final partBoxes = [
+    for (final (:path, :part) in parts)
+      ArchBox(
+        id: 'part:$path',
+        kind: ArchKind.part,
+        column: switch (part.role) {
+          PartRole.frontend || PartRole.app => ArchColumn.client,
+          PartRole.backend || PartRole.other => ArchColumn.server,
+        },
+        title: path == '.' ? '프로젝트 폴더' : path,
+        place: composeBoxes.contains('part:$path') ? ArchPlace.docker : ArchPlace.local,
+        path: path,
+        stack: part.stack,
+        logo: _logoOfStack(part.stack),
+        evidence: [part.evidence],
+        serviceIds: idsFor('part:$path'),
+        ports: portsFor('part:$path'),
+      ),
+  ];
+  final clients = partBoxes.where((b) => b.column == ArchColumn.client).toList();
+
+  final boxes = <ArchBox>[
+    if (clients.isNotEmpty)
+      ArchBox(
+        id: 'user',
+        kind: ArchKind.user,
+        column: ArchColumn.entry,
+        title: '사용자',
+        place: ArchPlace.none,
+      ),
+    ...partBoxes,
+    for (final db in analysis.databases)
+      ArchBox(
+        id: 'db:${db.name}',
+        kind: ArchKind.database,
+        column: ArchColumn.data,
+        title: db.name,
+        place: composeBoxes.contains('db:${db.name}') || db.evidence.any((e) => _isCompose(e.path)) ? ArchPlace.docker : ArchPlace.local,
+        logo: techLogos[db.name],
+        evidence: db.evidence,
+        serviceIds: idsFor('db:${db.name}'),
+        ports: portsFor('db:${db.name}'),
+      ),
+    for (final ext in analysis.externals)
+      ArchBox(
+        id: 'ext:${ext.name}',
+        kind: ArchKind.external,
+        column: ArchColumn.data,
+        title: ext.name,
+        place: ArchPlace.cloud,
+        logo: techLogos[ext.name],
+        evidence: ext.evidence,
+      ),
+  ];
+  final byId = {for (final b in boxes) b.id: b};
+
+  final arrows = <ArchArrow>[];
+  final seen = <String>{};
+  void add(String from, String to, ArrowWhy why) {
+    if (from == to || !seen.add('$from>$to')) return;
+    arrows.add(ArchArrow(from, to, why, _label(byId[from]!, byId[to]!, analysis)));
+  }
+
+  // 0. 사용자 → 화면
+  for (final c in clients) {
+    add('user', c.id, ArrowWhy.entry);
+  }
+
+  // 1. dependsOn
+  for (final s in services) {
+    final from = serviceBox[s.id];
+    if (from == null) continue;
+    for (final d in s.dependsOn) {
+      if (serviceBox[d] case final to?) add(from, to, ArrowWhy.dependsOn);
+    }
+  }
+
+  // 2. 근거 파일이 부분 폴더 안에 있으면 부분 → DB·외부 연결
+  void byEvidence(String prefix, List<FoundThing> things) {
+    for (final t in things) {
+      for (final e in t.evidence) {
+        final file = _norm(e.path);
+        if (_isCompose(file)) continue;
+        if (_deepestPart(file, parts) case final p?) add('part:$p', '$prefix:${t.name}', ArrowWhy.evidence);
+      }
+    }
+  }
+
+  byEvidence('db', analysis.databases);
+  byEvidence('ext', analysis.externals);
+
+  return ArchDiagram(boxes: boxes, arrows: arrows);
+}
+
+/// 연결 방식. 근거로 알 수 없으면 null.
+String? _label(ArchBox from, ArchBox to, ProjectAnalysis analysis) {
+  if (from.kind == ArchKind.user) return to.stack.any(_webClients.contains) ? 'HTTP' : null;
+  if (from.kind != ArchKind.part) return null;
+  if (to.kind == ArchKind.part) {
+    return from.column == ArchColumn.client && to.stack.any(_webServers.contains) ? 'HTTP' : null;
+  }
+  // 그 부분 폴더 안에서 찾은 근거만 본다
+  final inside = [
+    for (final e in to.evidence)
+      if (!_isCompose(e.path) && _inPart(_norm(e.path), from.path!)) e,
+  ];
+  if (inside.isEmpty) return null;
+  if (to.kind == ArchKind.external) return inside.any((e) => !e.path.contains('.env')) ? 'SDK' : null;
+  for (final e in inside) {
+    final d = e.detail?.toLowerCase() ?? '';
+    for (final MapEntry(key: k, value: name) in _orms.entries) {
+      if (d.contains(k)) return name;
+    }
+  }
+  if (!_sqlDatabases.contains(to.title)) return null;
+  return inside.any((e) => _javaBuildFiles.contains(e.path.split('/').last)) ? 'JDBC' : 'SQL';
+}
+
+/// 프레임워크 → 화면 라이브러리 → 언어 → 도구 순([techLogos] 순서)으로 첫 로고.
+String? _logoOfStack(List<String> stack) {
+  for (final name in techLogos.keys) {
+    if (stack.contains(name)) return techLogos[name];
+  }
+  return null;
+}
+
+/// 실행 항목이 이어질 상자. 확실하지 않으면 null.
+String? _boxOfService(ServiceConfig s, List<({String path, ProjectPart part})> parts, List<FoundThing> databases) {
+  switch (s) {
+    case ProcessService(:final cwd):
+      final dir = _norm(cwd);
+      return parts.any((p) => p.path == dir) ? 'part:$dir' : null;
+    case ComposeService(:final id, :final services):
+      final names = {id, ...services}.map((n) => n.toLowerCase());
+      // 부분 폴더 이름과 같은 Compose 서비스(예: backend)
+      for (final p in parts) {
+        if (p.path != '.' && names.contains(p.path.split('/').last.toLowerCase())) return 'part:${p.path}';
+      }
+      // 서비스 이름에 DB 이미지 이름이 들어 있는 경우(예: mysql, my-postgres)
+      for (final db in databases) {
+        for (final e in db.evidence) {
+          final image = e.detail;
+          if (image == null || !_isCompose(e.path)) continue;
+          if (_norm(e.path) != _norm(s.file)) continue;
+          final base = image.split(':').first.split('/').last.toLowerCase();
+          if (base.isNotEmpty && names.any((n) => n.contains(base))) return 'db:${db.name}';
+        }
+      }
+      return null;
+    case RemoteService():
+      return null;
+  }
+}
+
+bool _isCompose(String path) => _composeFiles.contains(_norm(path).split('/').last);
+
+bool _inPart(String file, String part) => part == '.' || file == part || file.startsWith('$part/');
+
+/// [file] 을 품는 가장 깊은 부분 폴더. 루트 부분(`.`)은 모든 파일을 품는다.
+String? _deepestPart(String file, List<({String path, ProjectPart part})> parts) {
+  String? best;
+  for (final p in parts) {
+    if (!_inPart(file, p.path)) continue;
+    if (best == null || best == '.' || p.path.length > best.length) best = p.path;
+  }
+  return best;
+}
+
+/// `./frontend/`·`frontend\` → `frontend`, 빈 값 → `.`
+String _norm(String path) {
+  var p = path.replaceAll('\\', '/');
+  while (p.startsWith('./')) {
+    p = p.substring(2);
+  }
+  while (p.length > 1 && p.endsWith('/')) {
+    p = p.substring(0, p.length - 1);
+  }
+  return p.isEmpty ? '.' : p;
+}

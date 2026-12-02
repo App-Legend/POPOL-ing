@@ -1,0 +1,648 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:popoling_core/contracts.dart';
+import 'package:popoling_core/ui.dart';
+
+import 'architecture.dart';
+
+/// 프로젝트 화면의 `구조` 탭(FR-24, AT-43). 등록 분석 결과와 `popoling.yaml` 로 구조도를 그린다.
+///
+/// 새로 분석하거나 AI 를 부르지 않는다. 분석이 새로 저장되거나 설정·실행 상태가 바뀌면 다시 그린다.
+class ArchitectureTab extends StatefulWidget {
+  const ArchitectureTab({super.key, required this.projectId, required this.projects, required this.analyses, required this.runner});
+
+  final String projectId;
+  final ProjectRepository projects;
+
+  /// 아직 붙지 않았으면 null. 그때는 "아직 구조를 파악하지 않았어요" 로 보인다.
+  final ProjectAnalysisStore? analyses;
+  final Orchestrator runner;
+
+  @override
+  State<ArchitectureTab> createState() => _ArchitectureTabState();
+}
+
+class _ArchitectureTabState extends State<ArchitectureTab> {
+  bool _loading = true;
+  Object? _error;
+  ProjectAnalysis? _analysis;
+  ProjectConfig? _config;
+  String? _selected;
+  final _subs = <StreamSubscription<Object?>>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    if (widget.analyses case final store?) {
+      _subs.add(store.changes.where((id) => id == widget.projectId).listen((_) => _load()));
+    }
+    _subs.add(widget.projects.watchProjects().listen((list) {
+      for (final p in list) {
+        if (p.id == widget.projectId && p.config != _config) setState(() => _config = p.config);
+      }
+    }));
+    _subs.add(widget.runner.events.listen((e) {
+      if (e is ItemStateChanged && e.item.projectId == widget.projectId && mounted) setState(() {});
+    }));
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subs) {
+      s.cancel();
+    }
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final project = await widget.projects.getProject(widget.projectId);
+      final analysis = await widget.analyses?.get(widget.projectId);
+      if (!mounted) return;
+      setState(() {
+        _config = project.config;
+        _analysis = analysis;
+        _error = null;
+        _loading = false;
+      });
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e;
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  void _reload() {
+    setState(() => _loading = true);
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const _Pad(child: Text('구조를 불러오는 중이에요…', style: TextStyle(color: C.muted)));
+    if (_error != null) {
+      return _Pad(
+        child: Notice(
+          bg: C.bad.$1,
+          border: C.bad.$2.withValues(alpha: 0.3),
+          icon: Icons.error_outline,
+          iconColor: C.bad.$2,
+          trailing: [Btn('다시 불러오기', small: true, onPressed: _reload)],
+          child: const Text('구조를 불러오지 못했어요. 다시 불러와 주세요.'),
+        ),
+      );
+    }
+    final analysis = _analysis;
+    if (analysis == null) return const _Empty(title: '아직 구조를 파악하지 않았어요', body: '설정 탭에서 [다시 분석]을 누르면 폴더를 읽어 구조를 찾아요.');
+    final diagram = buildArchitecture(analysis, _config);
+    if (diagram.isEmpty) {
+      return const _Empty(title: '구조에서 찾은 부분이 없어요', body: '프론트엔드·백엔드·DB 를 찾지 못했어요. 설정 탭에서 다시 분석하거나 [AI로 더 파악하기]를 써 보세요.');
+    }
+    final selected = diagram.boxes.where((b) => b.id == _selected).firstOrNull;
+    return _Pad(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
+        Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          const Text('시스템 아키텍처', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          Text('${_date(analysis.analyzedAt)} 분석 · 화살표 ${diagram.arrows.length}개', style: const TextStyle(fontSize: 13, color: C.muted)),
+          const Text('화살표는 근거가 확실한 곳만 그려요. 상자를 누르면 근거가 보여요.', style: TextStyle(fontSize: 13, color: C.muted)),
+        ]),
+        _Diagram(
+          diagram: diagram,
+          selected: _selected,
+          onTap: (id) => setState(() => _selected = _selected == id ? null : id),
+          stateOf: (serviceId) => widget.runner.stateOf(ItemRef(projectId: widget.projectId, serviceId: serviceId)),
+        ),
+        if (selected != null) _Detail(box: selected, diagram: diagram),
+      ]),
+    );
+  }
+}
+
+String _date(DateTime t) => '${t.month}월 ${t.day}일 ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+class _Pad extends StatelessWidget {
+  const _Pad({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.fromLTRB(28, 20, 28, 28), child: child);
+}
+
+class _Empty extends StatelessWidget {
+  const _Empty({required this.title, required this.body});
+  final String title, body;
+
+  @override
+  Widget build(BuildContext context) {
+    final opener = ProjectTabOpener.maybeOf(context);
+    return _Pad(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+        Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        Text(body, style: const TextStyle(color: C.text2)),
+        if (opener != null) ...[const SizedBox(height: 4), Btn('다시 분석', icon: Icons.refresh, onPressed: () => opener.open('settings'))],
+      ]),
+    );
+  }
+}
+
+/// 상태 라벨. 색만으로 구분하지 않게 글자를 함께 쓴다(기획서 §6).
+StatusChip _chip(ItemState s, String? name) {
+  final (label, tone) = switch (s) {
+    ItemState.stopped => ('중지', C.idle),
+    ItemState.starting => ('시작 중', C.warn),
+    ItemState.running => ('실행 중 · 준비 대기', C.warn),
+    ItemState.ready => ('준비 완료', C.ok),
+    ItemState.stopping => ('종료 중', C.warn),
+    ItemState.failed => ('실패', C.bad),
+    ItemState.connected => ('연결됨', C.ok),
+    ItemState.disconnected => ('연결 안 됨', C.bad),
+    ItemState.portBusy => ('포트 사용 중', C.port),
+    ItemState.unknown => ('확인 불가', C.idle),
+    ItemState.waiting => ('대기 중', C.idle),
+    ItemState.skipped => ('건너뜀', C.idle),
+    ItemState.startFailed => ('시작 실패', C.bad),
+    ItemState.readyTimeout => ('준비 시간 초과', C.bad),
+    ItemState.crashed => ('멈춤', C.bad),
+  };
+  return StatusChip(name == null ? label : '$name · $label', tone);
+}
+
+/// 구조도가 이보다 좁아지면 줄이지 않고 가로로 스크롤한다(상자 글자가 잘리지 않게).
+const _minDiagramWidth = 960.0;
+
+const _columnTitles = {
+  ArchColumn.client: '화면',
+  ArchColumn.server: '서버',
+  ArchColumn.data: 'DB',
+};
+
+/// 사용자 → [내 컴퓨터: 화면 · 서버 · (Docker) DB] → [클라우드] 배치와 그 위에 덧그린 화살표·연결 방식 라벨.
+class _Diagram extends StatefulWidget {
+  const _Diagram({required this.diagram, required this.selected, required this.onTap, required this.stateOf});
+  final ArchDiagram diagram;
+  final String? selected;
+  final void Function(String id) onTap;
+  final ItemState Function(String serviceId) stateOf;
+
+  @override
+  State<_Diagram> createState() => _DiagramState();
+}
+
+class _DiagramState extends State<_Diagram> {
+  final _stackKey = GlobalKey();
+  final _keys = <String, GlobalKey>{};
+  Map<String, Rect> _rects = const {};
+
+  GlobalKey _keyOf(String id) => _keys[id] ??= GlobalKey();
+
+  void _measure() {
+    final stack = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (stack == null || !stack.hasSize) return;
+    final rects = <String, Rect>{};
+    for (final b in widget.diagram.boxes) {
+      final box = _keys[b.id]?.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) continue;
+      rects[b.id] = box.localToGlobal(Offset.zero, ancestor: stack) & box.size;
+    }
+    if (!_sameRects(rects, _rects) && mounted) setState(() => _rects = rects);
+  }
+
+  static bool _sameRects(Map<String, Rect> a, Map<String, Rect> b) =>
+      a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
+
+  Widget _box(ArchBox b) => _BoxView(
+        key: _keyOf(b.id),
+        box: b,
+        selected: widget.selected == b.id,
+        onTap: () => widget.onTap(b.id),
+        stateOf: widget.stateOf,
+      );
+
+  List<ArchBox> _where(bool Function(ArchBox) test) => widget.diagram.boxes.where(test).toList();
+
+  Widget _column(ArchColumn col, List<Widget> children) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: [
+        Text(_columnTitles[col]!, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: C.muted)),
+        if (children.isEmpty) const Text('없음', style: TextStyle(fontSize: 13, color: C.muted)) else ...children,
+      ]);
+
+  @override
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+    final user = _where((b) => b.kind == ArchKind.user).firstOrNull;
+    final clients = _where((b) => b.column == ArchColumn.client);
+    final servers = _where((b) => b.column == ArchColumn.server);
+    final dockerData = _where((b) => b.column == ArchColumn.data && b.place == ArchPlace.docker);
+    final localData = _where((b) => b.column == ArchColumn.data && b.place == ArchPlace.local);
+    final cloud = _where((b) => b.place == ArchPlace.cloud);
+
+    final local = _Group(
+      icon: Icons.computer_outlined,
+      label: '내 컴퓨터',
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 56, children: [
+        Expanded(child: _column(ArchColumn.client, [for (final b in clients) _box(b)])),
+        Expanded(child: _column(ArchColumn.server, [for (final b in servers) _box(b)])),
+        Expanded(
+          child: _column(ArchColumn.data, [
+            if (dockerData.isNotEmpty)
+              _Group(
+                icon: Icons.directions_boat_outlined,
+                label: 'Docker Compose',
+                tone: C.text2, // 누를 수 없는 묶음이라 파랑(누르는 것)은 쓰지 않는다
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [for (final b in dockerData) _box(b)]),
+              ),
+            for (final b in localData) _box(b),
+          ]),
+        ),
+      ]),
+    );
+
+    final body = Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 48, children: [
+      if (user != null) SizedBox(width: 104, child: Padding(padding: const EdgeInsets.only(top: 62), child: _box(user))),
+      Expanded(child: local),
+      if (cloud.isNotEmpty)
+        SizedBox(
+          width: 200,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 40),
+            child: _Group(
+              icon: Icons.cloud_outlined,
+              label: '클라우드 · 외부 서비스',
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [for (final b in cloud) _box(b)]),
+            ),
+          ),
+        ),
+    ]);
+
+    final routes = _routes(widget.diagram.arrows, _rects);
+    final lanes = routes.where((r) => r.lane).length;
+
+    return LayoutBuilder(builder: (context, c) {
+      final width = c.maxWidth < _minDiagramWidth ? _minDiagramWidth : c.maxWidth;
+      final diagram = Container(
+        width: width,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(color: C.headBg, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(12)),
+        child: Stack(key: _stackKey, clipBehavior: Clip.none, children: [
+          // 상자 아래로 돌아가는 화살표 자리
+          Padding(padding: EdgeInsets.only(bottom: lanes == 0 ? 0 : 40.0 + lanes * 14), child: body),
+          Positioned.fill(
+            child: IgnorePointer(child: CustomPaint(painter: _ArrowPainter(routes, widget.selected))),
+          ),
+          for (final r in routes)
+            if (r.arrow.label case final text?)
+              Positioned(
+                left: r.labelAt.dx,
+                top: r.labelAt.dy,
+                child: FractionalTranslation(
+                  translation: Offset(-0.5, r.lane ? -0.5 : -1.15),
+                  child: IgnorePointer(child: _ArrowLabel(text, hot: _hot(r.arrow, widget.selected))),
+                ),
+              ),
+        ]),
+      );
+      return c.maxWidth < _minDiagramWidth ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: diagram) : diagram;
+    });
+  }
+}
+
+bool _hot(ArchArrow a, String? selected) => selected != null && (a.from == selected || a.to == selected);
+
+/// 화살표 하나의 선과 라벨 자리. [lane] 이면 상자 아래 빈 줄로 돌아간다.
+class _Route {
+  const _Route(this.arrow, this.path, this.labelAt, {this.lane = false});
+  final ArchArrow arrow;
+  final Path path;
+  final Offset labelAt;
+  final bool lane;
+}
+
+/// 곧게(곡선으로) 가면 다른 상자를 가로지르는 화살표는 모든 상자 아래 빈 줄로 돌려 보낸다.
+List<_Route> _routes(List<ArchArrow> arrows, Map<String, Rect> rects) {
+  if (rects.isEmpty) return const [];
+  final bottom = rects.values.map((r) => r.bottom).reduce((a, b) => a > b ? a : b);
+  var lane = 0;
+  final out = <_Route>[];
+  for (final a in arrows) {
+    final from = rects[a.from], to = rects[a.to];
+    if (from == null || to == null) continue;
+    final (start, end) = _ends(from, to);
+    final sideways = to.left > from.right || to.right < from.left;
+    if (!sideways) {
+      // 같은 줄: 오른쪽 바깥으로 돌아간다
+      final out_ = from.right + 28;
+      out.add(_Route(
+        a,
+        Path()
+          ..moveTo(start.dx, start.dy)
+          ..cubicTo(out_, start.dy, out_, end.dy, end.dx, end.dy),
+        Offset(out_, (start.dy + end.dy) / 2),
+      ));
+      continue;
+    }
+    final mid = (start.dx + end.dx) / 2;
+    final curve = Path()
+      ..moveTo(start.dx, start.dy)
+      ..cubicTo(mid, start.dy, mid, end.dy, end.dx, end.dy);
+    final others = [
+      for (final e in rects.entries)
+        if (e.key != a.from && e.key != a.to) e.value.inflate(3),
+    ];
+    if (!_hits(curve, others)) {
+      out.add(_Route(a, curve, Offset(mid, (start.dy + end.dy) / 2)));
+      continue;
+    }
+    final right = to.left > from.right;
+    // 묶음 점선(상자 아래 약 30px)보다 아래, 화살표마다 한 칸씩 띄운다
+    final k = lane++;
+    final y = bottom + 46 + k * 14;
+    final x1 = right ? from.right + 14 + k * 6 : from.left - 14 - k * 6;
+    final x2 = right ? to.left - 14 - k * 8 : to.right + 14 + k * 8;
+    out.add(_Route(
+      a,
+      Path()
+        ..moveTo(start.dx, start.dy)
+        ..lineTo(x1, start.dy)
+        ..lineTo(x1, y)
+        ..lineTo(x2, y)
+        ..lineTo(x2, end.dy)
+        ..lineTo(end.dx, end.dy),
+      Offset((x1 + x2) / 2, y),
+      lane: true,
+    ));
+  }
+  return out;
+}
+
+/// 곡선이 [rects] 중 하나를 지나는가. 곡선 위 점을 촘촘히 짚어 본다.
+bool _hits(Path path, List<Rect> rects) {
+  for (final m in path.computeMetrics()) {
+    for (var d = 0.0; d <= m.length; d += 6) {
+      final p = m.getTangentForOffset(d)?.position;
+      if (p != null && rects.any((r) => r.contains(p))) return true;
+    }
+  }
+  return false;
+}
+
+/// 화살표 양 끝. 오른쪽으로 가면 오른쪽 변 → 왼쪽 변, 같은 줄이면 오른쪽으로 돌아간다.
+(Offset, Offset) _ends(Rect from, Rect to) {
+  if (to.left > from.right) return (Offset(from.right, from.center.dy), Offset(to.left, to.center.dy));
+  if (to.right < from.left) return (Offset(from.left, from.center.dy), Offset(to.right, to.center.dy));
+  return (Offset(from.right, from.center.dy), Offset(to.right, to.center.dy));
+}
+
+/// 점선 묶음(내 컴퓨터·Docker·클라우드).
+class _Group extends StatelessWidget {
+  const _Group({required this.icon, required this.label, required this.child, this.tone = C.muted});
+  final IconData icon;
+  final String label;
+  final Widget child;
+  final Color tone;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+        painter: _DashedBorder(tone.withValues(alpha: 0.7)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
+            Row(spacing: 6, children: [
+              Icon(icon, size: 15, color: tone),
+              Flexible(child: Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: tone))),
+            ]),
+            child,
+          ]),
+        ),
+      );
+}
+
+class _DashedBorder extends CustomPainter {
+  _DashedBorder(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.2
+      ..style = PaintingStyle.stroke;
+    final path = Path()..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(12)));
+    for (final m in path.computeMetrics()) {
+      for (var d = 0.0; d < m.length; d += 9) {
+        canvas.drawPath(m.extractPath(d, d + 5), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedBorder old) => old.color != color;
+}
+
+class _ArrowLabel extends StatelessWidget {
+  const _ArrowLabel(this.text, {required this.hot});
+  final String text;
+  final bool hot;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: C.surface,
+          border: Border.all(color: hot ? C.primary : C.border),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(text, style: mono.copyWith(fontSize: 11.5, color: hot ? C.primary : C.text2)),
+      );
+}
+
+/// 기술 로고. 없으면 이름 앞 글자 배지.
+class _Logo extends StatelessWidget {
+  const _Logo(this.box);
+  final ArchBox box;
+
+  @override
+  Widget build(BuildContext context) {
+    final logo = box.logo;
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(color: C.headBg, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(8)),
+      alignment: Alignment.center,
+      child: switch (box.kind) {
+        ArchKind.user => const Icon(Icons.person_outline, size: 20, color: C.text2),
+        _ when logo != null => Image.asset('assets/tech/$logo.png', package: 'popoling_catalog', width: 24, height: 24, semanticLabel: '${techLogos.entries.firstWhere((e) => e.value == logo).key} 로고'),
+        _ => Text(_initials(box), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: C.text2)),
+      },
+    );
+  }
+}
+
+String _initials(ArchBox b) {
+  final name = b.kind == ArchKind.part ? (b.stack.firstOrNull ?? b.title) : b.title;
+  final caps = name.replaceAll(RegExp('[^A-Za-z0-9]'), '');
+  if (caps.isEmpty) return name.characters.take(1).toString();
+  return caps.length <= 3 && caps.toUpperCase() == caps ? caps : caps.substring(0, 1).toUpperCase();
+}
+
+String _subtitle(ArchBox b, ArchDiagram d) => switch (b.kind) {
+      ArchKind.user => d.arrows.any((a) => a.from == b.id && a.label == 'HTTP') ? '브라우저' : '앱 실행',
+      ArchKind.part => switch (b.column) {
+          ArchColumn.client => '화면',
+          _ => '서버',
+        },
+      ArchKind.database => b.place == ArchPlace.docker ? 'DB · Docker' : 'DB',
+      ArchKind.external => '외부 서비스',
+    };
+
+class _BoxView extends StatelessWidget {
+  const _BoxView({super.key, required this.box, required this.selected, required this.onTap, required this.stateOf});
+  final ArchBox box;
+  final bool selected;
+  final VoidCallback onTap;
+  final ItemState Function(String serviceId) stateOf;
+
+  @override
+  Widget build(BuildContext context) {
+    final diagram = context.findAncestorStateOfType<_DiagramState>()!.widget.diagram;
+    final many = box.serviceIds.length > 1;
+    final user = box.kind == ArchKind.user;
+    final image = box.evidence.map((e) => e.detail).whereType<String>().where((d) => d.contains(':')).firstOrNull;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '${box.title} 근거 보기',
+      child: Material(
+        key: ValueKey('arch-box-${box.id}'),
+        color: C.surface,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: selected ? C.primary : C.borderStrong, width: selected ? 2 : 1.2),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: InkWell(
+          onTap: user ? null : onTap,
+          borderRadius: BorderRadius.circular(10),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+            child: user
+                ? Column(spacing: 6, children: [
+                    _Logo(box),
+                    Text(box.title, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                    Text(_subtitle(box, diagram), style: const TextStyle(fontSize: 12, color: C.muted)),
+                  ])
+                : Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                    Row(spacing: 10, children: [
+                      _Logo(box),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(box.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                          Text(
+                            box.kind == ArchKind.database && image != null ? 'DB · $image' : _subtitle(box, diagram),
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, color: C.muted),
+                          ),
+                        ]),
+                      ),
+                    ]),
+                    if (box.stack.isNotEmpty) Wrap(spacing: 6, runSpacing: 6, children: [for (final s in box.stack) Tag(s)]),
+                    if (box.serviceIds.isNotEmpty || box.ports.isNotEmpty)
+                      Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                        for (final id in box.serviceIds) _chip(stateOf(id), many ? id : null),
+                        for (final p in box.ports) Text(':$p', style: mono.copyWith(fontSize: 12.5, color: C.text2)),
+                      ]),
+                  ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ArrowPainter extends CustomPainter {
+  _ArrowPainter(this.routes, this.selected);
+  final List<_Route> routes;
+  final String? selected;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 강조한 화살표를 맨 위에
+    for (final r in [...routes.where((r) => !_hot(r.arrow, selected)), ...routes.where((r) => _hot(r.arrow, selected))]) {
+      final hot = _hot(r.arrow, selected);
+      final paint = Paint()
+        ..color = hot ? C.primary : C.muted
+        ..strokeWidth = hot ? 2.2 : 1.6
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke;
+      canvas.drawPath(r.path, paint);
+      _head(canvas, r.path, paint.color);
+    }
+  }
+
+  void _head(Canvas canvas, Path path, Color color) {
+    final metric = path.computeMetrics().lastOrNull;
+    if (metric == null) return;
+    final tip = metric.getTangentForOffset(metric.length);
+    if (tip == null) return;
+    final dir = tip.vector / tip.vector.distance;
+    final normal = Offset(-dir.dy, dir.dx);
+    final base = tip.position - dir * 9;
+    canvas.drawPath(
+      Path()
+        ..moveTo(tip.position.dx, tip.position.dy)
+        ..lineTo((base + normal * 4.5).dx, (base + normal * 4.5).dy)
+        ..lineTo((base - normal * 4.5).dx, (base - normal * 4.5).dy)
+        ..close(),
+      Paint()..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ArrowPainter old) => true; // 경로를 그릴 때마다 새로 만든다(상자 위치가 같으면 결과도 같다)
+}
+
+/// 고른 상자의 근거와 이어진 화살표.
+class _Detail extends StatelessWidget {
+  const _Detail({required this.box, required this.diagram});
+  final ArchBox box;
+  final ArchDiagram diagram;
+
+  @override
+  Widget build(BuildContext context) {
+    String title(String id) => diagram.boxes.firstWhere((b) => b.id == id).title;
+    final links = [
+      for (final a in diagram.arrows)
+        if (a.from == box.id || a.to == box.id)
+          [
+            '${title(a.from)} → ${title(a.to)}',
+            ?a.label,
+            switch (a.why) {
+              ArrowWhy.entry => '사용자가 이 화면을 열어요',
+              ArrowWhy.dependsOn => '설정에 "먼저 시작할 항목"으로 적혀 있어요',
+              ArrowWhy.evidence => '근거 파일이 ${title(a.from)} 폴더 안에 있어요',
+            },
+          ].join(' · '),
+    ];
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+      decoration: BoxDecoration(color: C.surface, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+        Text('${box.title} · 찾은 근거', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+        for (final e in box.evidence)
+          Wrap(spacing: 10, children: [
+            Text(e.path, style: mono.copyWith(fontSize: 13)),
+            if (e.detail case final d?) Text(d, style: mono.copyWith(fontSize: 13, color: C.muted)),
+          ]),
+        if (box.serviceIds.isNotEmpty) Text('실행 항목: ${box.serviceIds.join(', ')}', style: const TextStyle(fontSize: 13, color: C.text2)),
+        if (links.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          const Text('이어진 화살표', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: C.text2)),
+          for (final l in links) Text(l, style: const TextStyle(fontSize: 13, color: C.text2)),
+        ] else
+          const Text('이 상자에는 확실한 근거가 있는 화살표가 없어요.', style: TextStyle(fontSize: 13, color: C.muted)),
+      ]),
+    );
+  }
+}
