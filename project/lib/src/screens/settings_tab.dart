@@ -114,7 +114,7 @@ class _SettingsTabState extends State<SettingsTab> {
   void _show(Project p) {
     _project = p;
     _draft = (p.config ?? const ProjectConfig()).toMap();
-    _issues = [...p.configIssues.where((i) => !isUnconfirmedCommands(i))];
+    _issues = [...p.configIssues.where((i) => !i.isUnconfirmedCommands)];
     _open = null;
     _gen++;
   }
@@ -251,10 +251,8 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ]),
         ),
-      ?() {
-        final realIssues = p.configIssues.where((i) => !i.isUnconfirmedCommands).toList();
-        if (realIssues.isEmpty) return null;
-        return Notice(
+      if (_issues.isNotEmpty)
+        Notice(
           bg: C.bad.$1,
           border: C.bad.$1,
           icon: Icons.error_outline,
