@@ -87,6 +87,19 @@ class _SlowStartLauncher extends FakeItemLauncher {
   }
 }
 
+/// `depends_on` 처럼, api 를 켜면 같은 compose 파일의 db 도 함께 켠다.
+class _DependsOnLauncher extends FakeItemLauncher {
+  _DependsOnLauncher(super.projects, this.db) : super(needsBuild: {'api'});
+
+  final ComposeService db;
+
+  @override
+  Future<LaunchStatus> start(String projectId, ServiceConfig service) async {
+    if (service.id == 'api') await super.start(projectId, db);
+    return super.start(projectId, service);
+  }
+}
+
 /// 테스트마다 새 프로젝트 폴더. 테스트가 끝나면 지운다.
 String tempProject() {
   final dir = Directory.systemTemp.createTempSync('popoling_project_');
@@ -462,6 +475,56 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(after.dockerDown('demo'), isTrue);
     expect(events.whereType<ItemStateChanged>().where((e) => e.item.projectId == 'demo'), isNotEmpty, reason: '열린 화면이 다시 그리게 알린다');
+  });
+
+  group('Docker 항목 (#178)', () {
+    const db = ComposeService(id: 'db', file: './docker-compose.yml', services: ['db']);
+    const api = ComposeService(id: 'api', file: './docker-compose.yml', services: ['api'], dependsOn: ['db']);
+    const dbRef = ItemRef(projectId: 'demo', serviceId: 'db');
+    const apiRef = ItemRef(projectId: 'demo', serviceId: 'api');
+    Project compose(String folder) => Project(
+        id: 'demo', name: 'demo', folderPath: folder, registeredAt: DateTime(2026, 12, 2),
+        config: const ProjectConfig(services: [db, api]));
+
+    test('이미지를 새로 만들어야 하면 시작 중에 "이미지 만드는 중"을 알린다', () async {
+      final o = orchestrator(compose(tempProject()), launcher: (r) => _DependsOnLauncher(r, db));
+      final starting = <String?>[];
+      final sub = o.events.listen((e) {
+        if (e case ItemStateChanged(:final item, state: ItemState.starting, :final reason) when item == apiRef) starting.add(reason);
+      });
+      expect((await o.start(apiRef)).outcome, ItemOutcome.ok);
+      await sub.cancel();
+      expect(starting.last, contains('이미지 만드는 중'));
+    });
+
+    test('함께 켜진 같은 compose 파일의 항목은 실행 중을 거쳐 준비 완료가 되고, 끌 수 있다', () async {
+      late _DependsOnLauncher launcher;
+      final o = orchestrator(compose(tempProject()), launcher: (r) => launcher = _DependsOnLauncher(r, db));
+      final dbEvents = <(ItemState, String?)>[];
+      final ready = Completer<void>();
+      final sub = o.events.listen((e) {
+        if (e case ItemStateChanged(:final item, :final state, :final reason) when item == dbRef) {
+          dbEvents.add((state, reason));
+          if (state == ItemState.ready && !ready.isCompleted) ready.complete();
+        }
+      });
+      await o.start(apiRef);
+      await ready.future.timeout(_s5);
+      await sub.cancel();
+      expect(dbEvents.first, (ItemState.running, 'api 와 함께 켜졌어요'));
+      expect((await o.stop(dbRef)).outcome, ItemOutcome.ok);
+      expect(((await launcher.status('demo', db)) as ComposeStatus).containers, isEmpty);
+    });
+
+    test('[다시 빌드하고 시작]은 켜져 있어도 이미지를 다시 만들고 준비 완료가 된다', () async {
+      late _DependsOnLauncher launcher;
+      final o = orchestrator(compose(tempProject()), launcher: (r) => launcher = _DependsOnLauncher(r, db));
+      await o.start(apiRef);
+      launcher.needsBuildIds.add('api'); // 코드를 고쳐 다시 만들어야 한다
+      expect((await o.rebuildAndStart(apiRef)).outcome, ItemOutcome.ok);
+      expect(launcher.needsBuildIds, isEmpty, reason: 'rebuildAndStart 를 불렀다');
+      expect(o.stateOf(apiRef), ItemState.ready);
+    });
   });
 
   group('프로세스 항목', () {
