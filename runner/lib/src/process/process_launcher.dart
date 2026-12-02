@@ -37,6 +37,10 @@ abstract interface class ProcessLauncher {
 
   /// [findRunning] 으로 찾은 [pid] 가 든 프로세스 그룹(터미널이 명령마다 만든 묶음)의 사용량(FR-21). 못 읽으면 null. 예외를 던지지 않는다.
   Future<GroupUsage?> usageOf(int pid);
+
+  /// [findRunning] 으로 찾은 [pid] 하나에 정상 종료([force] 면 강제 종료) 신호를 보낸다. 예외를 던지지 않는다.
+  /// 사용자가 확인 창에서 동의한 뒤 `RunnerOrchestrator.endOutside` 만 부른다. 그룹이 아니라 PID 하나인 이유: 실행 방식에 따라 터미널 셸이 같은 그룹일 수 있다.
+  Future<void> endOutside(int pid, {required bool force});
 }
 
 /// 명령줄 [args] 가 [command] 를 띄운 것으로 보인다: 첫 칸의 이름이 들어 있고, 나머지 인자가 모두 순서대로 있다.

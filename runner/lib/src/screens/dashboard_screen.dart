@@ -8,6 +8,7 @@ import 'package:popoling_core/ui.dart';
 import '../git/git_adapter.dart';
 import '../log/log_store.dart';
 import '../orchestrator/compose_rebuild.dart';
+import '../orchestrator/runner_orchestrator.dart';
 import '../usage/usage_tracker.dart';
 import 'command_change_dialog.dart';
 import 'health_section.dart';
@@ -41,6 +42,7 @@ class DashboardScreen extends StatefulWidget {
     this.unknownPid,
     this.externalPid,
     this.checkExternal,
+    this.endOutside,
     this.dockerDown,
   });
 
@@ -86,6 +88,9 @@ class DashboardScreen extends StatefulWidget {
 
   /// 포트 없는 항목이 포폴링 밖에서 켜져 있는지 다시 본다. 화면을 열 때와 새로고침(F5) 때 부른다.
   final Future<void> Function(String projectId)? checkExternal;
+
+  /// 터미널 등에서 켠 항목을 끈다. 확인 창에서 동의한 뒤에만 부른다. 없으면 [끄기] 버튼을 두지 않는다.
+  final Future<OutsideEnd> Function(ItemRef item, {bool force})? endOutside;
 
   /// 마지막 전체 실행이 Docker 가 꺼져 있어 아무것도 띄우지 않았는지(AT-08). 없으면 늘 false.
   final bool Function(String projectId)? dockerDown;
@@ -297,6 +302,46 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final r = await widget.runner.stop(_ref(s));
         setState(() => _reasons[r.item] = r.reason);
       });
+
+  /// 터미널 등에서 켠 항목을 확인 창을 거쳐 끈다. 정상 종료로 안 꺼지면 강제로 끌지 한 번 더 묻는다.
+  Future<void> _endOutside(Future<OutsideEnd> Function(ItemRef, {bool force}) end, ServiceConfig s, int pid) => _run(s.id, () async {
+        final name = '${s.id} (PID $pid)';
+        if (!await _confirmEnd('터미널에서 켠 $name을 끌까요?',
+            '포폴링이 띄운 게 아니라 터미널 등에서 켠 프로그램이에요. 끄기 직전에 같은 명령·같은 폴더의 그 프로그램이 맞는지 다시 확인해요. 그 창에서 저장하지 않은 내용이 있으면 사라질 수 있어요.',
+            '끄기')) {
+          return;
+        }
+        var r = await end(_ref(s));
+        if (r == OutsideEnd.stillRunning) {
+          if (!mounted ||
+              !await _confirmEnd('$name이 꺼지지 않았어요', '강제로 끌까요? 프로그램이 정리할 틈 없이 바로 꺼져서 저장하지 않은 내용이나 작업 중인 데이터가 사라질 수 있어요.', '강제 종료')) {
+            return;
+          }
+          r = await end(_ref(s), force: true);
+        }
+        if (!mounted) return;
+        setState(() => _reasons[_ref(s)] = switch (r) {
+              OutsideEnd.ended => '터미널에서 켠 ${s.id}을 껐어요.',
+              OutsideEnd.stillRunning => '$name을 끄지 못했어요. 그 창에서 직접 꺼 주세요.',
+              OutsideEnd.changed => '그사이 다른 프로그램이 되었거나 이미 꺼져서 끄지 않았어요.',
+            });
+      });
+
+  Future<bool> _confirmEnd(String title, String body, String ok) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (c) => Dialog(
+          child: DialogBody(title, [
+            Text(body, style: const TextStyle(fontSize: 14, color: C.text2, height: 1.6)),
+            Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [
+              // 기본(Enter) 포커스는 [취소]. 실수로 끄지 않게 한다.
+              OutlinedButton(autofocus: true, onPressed: () => closeDialog(c, false), child: const Text('취소')),
+              FilledButton(onPressed: () => closeDialog(c, true), child: Text(ok)),
+            ]),
+          ]),
+        ),
+      ) ??
+      false;
 
   /// `확인 불가` 기록을 지우고 다시 켠다. 예전 프로그램이 아직 포트를 쓰면 포트 충돌 안내로 이어진다.
   Future<void> _forgetAndStart(Future<void> Function(ItemRef) forget, ServiceConfig s) => _run(s.id, () async {
@@ -669,7 +714,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ]);
     }
     if (widget.externalPid?.call(item) case final pid?) {
-      return _notice(C.ok, '${s.id} · 터미널 등에서 이미 켜져 있어요 (PID $pid). 포폴링이 띄운 게 아니라서 여기서 끄지 않아요. 그 창에서 끈 뒤 새로고침(F5)하면 다시 켤 수 있어요.', const []);
+      final end = widget.endOutside;
+      return _notice(
+          C.ok,
+          end == null
+              ? '${s.id} · 터미널 등에서 이미 켜져 있어요 (PID $pid). 포폴링이 띄운 게 아니라서 여기서 끄지 않아요. 그 창에서 끈 뒤 새로고침(F5)하면 다시 켤 수 있어요.'
+              : '${s.id} · 터미널 등에서 이미 켜져 있어요 (PID $pid). 포폴링이 띄운 게 아니에요. [끄기]를 누르면 확인한 뒤 꺼요.',
+          [if (end != null) Btn('끄기', small: true, onPressed: busy ? null : () => _endOutside(end, s, pid))]);
     }
     if (state == ItemState.unknown) {
       // 남의 프로세스일 수 있으니 끄는 버튼은 주지 않는다(AT-07). 화면에 OS 분기를 두지 않으려고 두 도구 이름을 함께 쓴다.

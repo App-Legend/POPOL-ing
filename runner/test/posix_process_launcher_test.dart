@@ -130,6 +130,14 @@ void main() {
     expect(await launcher.usageOf(999999), isNull);
   });
 
+  test('endOutside: 그 PID 하나에 정상 종료 신호를 보내고, 없는 PID 여도 예외를 던지지 않는다', () async {
+    final p = await Process.start('sleep', ['420']);
+    addTearDown(p.kill);
+    await launcher.endOutside(p.pid, force: false);
+    expect(await p.exitCode.timeout(const Duration(seconds: 5)), isNot(0));
+    await launcher.endOutside(999999, force: true);
+  });
+
   test('looksLike: flutter 처럼 실제 명령줄이 달라도 이름과 인자가 순서대로 있으면 같은 명령', () {
     const flutter = '/opt/flutter/bin/cache/dart-sdk/bin/dartvm --packages=x /opt/flutter/bin/cache/flutter_tools.snapshot run -d mac';
     expect(looksLike(flutter, ['flutter', 'run']), isTrue);

@@ -100,6 +100,13 @@ class PosixProcessLauncher implements ProcessLauncher {
       return null;
     }
   }
+
+  @override
+  Future<void> endOutside(int pid, {required bool force}) async {
+    try {
+      Process.killPid(pid, force ? ProcessSignal.sigkill : ProcessSignal.sigterm);
+    } catch (_) {} // 이미 꺼졌으면 실행기가 다시 찾아 보고 판단한다
+  }
 }
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
