@@ -53,7 +53,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('실행 방법 확인'));
     await t.pumpAndSettle();
-    expect(find.textContaining('web: npm run dev'), findsOneWidget);
+    expect(find.textContaining('명령: npm run dev'), findsOneWidget);
     expect(find.text('규칙으로 찾았어요'), findsOneWidget);
     await t.tap(find.text('취소'));
     await t.pumpAndSettle();
