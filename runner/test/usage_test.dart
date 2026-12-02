@@ -69,6 +69,8 @@ void main() {
     late DateTime clock;
     late StreamController<RunEvent> events;
     late List<LiveProcess> live;
+    late List<({ItemRef item, int pid})> outside;
+    late Map<int, GroupUsage> outsideNow;
     late List<({ItemRef item, ComposeService service})> compose;
     late Map<String, ContainerUsage> containers;
     late UsageTracker tracker;
@@ -77,11 +79,15 @@ void main() {
       clock = DateTime(2026, 12, 1, 10);
       events = StreamController<RunEvent>.broadcast();
       live = [];
+      outside = [];
+      outsideNow = {};
       compose = [];
       containers = {};
       tracker = UsageTracker(
         events: events.stream,
         processes: () => live,
+        outside: () => outside,
+        outsideUsage: (pid) async => outsideNow[pid],
         compose: () => compose,
         readCompose: (_) async => containers,
         totalMemory: () async => 16 * 1024 * 1024 * 1024,
@@ -106,6 +112,27 @@ void main() {
       expect(tracker.itemsOf('p')[_web.serviceId], (cpu: 0.25, memory: 200));
       expect(tracker.memoryTotal, 16 * 1024 * 1024 * 1024);
       expect(tracker.historyOf('p').last.cpu, 0.25);
+    });
+
+    test('터미널에서 켠 항목도 그 PID 그룹을 재고 터미널 표시를 단다', () async {
+      outside.add((item: _web, pid: 42));
+      outsideNow[42] = (cpu: const Duration(seconds: 10), memory: 300);
+      await tracker.tick();
+      clock = clock.add(const Duration(seconds: 2));
+      outsideNow[42] = (cpu: const Duration(seconds: 12), memory: 300);
+      await tracker.tick();
+      expect(tracker.itemsOf('p')[_web.serviceId], (cpu: 0.25, memory: 300));
+      expect(tracker.isOutside(_web), isTrue);
+
+      outside.add((item: _api, pid: 42)); // 두 항목이 같은 PID 를 찾아도
+      await tracker.tick();
+      expect(tracker.itemsOf('p').keys, [_web.serviceId], reason: '한 번만 센다');
+      outside.removeLast();
+
+      outside.clear(); // 터미널에서 껐다
+      await tracker.tick();
+      expect(tracker.itemsOf('p'), isEmpty);
+      expect(tracker.isOutside(_web), isFalse);
     });
 
     test('Compose 항목은 적은 서비스만, 파일 전체 항목은 나머지 컨테이너를 더한다', () async {
@@ -174,6 +201,18 @@ void main() {
       expect(find.text('prod는 원격이라 사용량을 재지 않아요.'), findsOneWidget);
       final names = tester.widgetList<Text>(find.textContaining(RegExp(r'^(web|api)$'))).map((t) => t.data).toList();
       expect(names, ['api', 'web']);
+    });
+
+    testWidgets('패널: 터미널에서 켠 항목에 터미널에서 켬을 붙인다', (tester) async {
+      outside.add((item: _web, pid: 42));
+      outsideNow[42] = (cpu: Duration.zero, memory: 100);
+      await tester.runAsync(tracker.tick);
+      final projects = FakeProjectRepository(projects: [
+        Project(id: 'p', name: '내 프로젝트', folderPath: '/p', registeredAt: DateTime(2026, 12, 2), config: const ProjectConfig(services: [_webService])),
+      ]);
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: UsagePanel(usage: tracker, projects: projects, current: 'p'))));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('터미널에서 켬', findRichText: true), findsOneWidget);
     });
   });
 }

@@ -9,6 +9,7 @@ import 'package:popoling_core/fakes.dart';
 import 'package:popoling_runner/src/git/git_adapter.dart';
 import 'package:popoling_runner/src/log/log_store.dart';
 import 'package:popoling_runner/src/orchestrator/compose_rebuild.dart';
+import 'package:popoling_runner/src/orchestrator/runner_orchestrator.dart' show OutsideEnd;
 import 'package:popoling_runner/src/screens/dashboard_screen.dart';
 import 'package:popoling_runner/src/screens/usage_button.dart';
 import 'package:popoling_runner/src/screens/item_log_view.dart';
@@ -164,6 +165,14 @@ class _AllReady extends FakeOrchestrator {
 
   @override
   ItemState stateOf(ItemRef item) => ItemState.ready;
+
+  var stopAlls = 0;
+
+  @override
+  Future<RunSummary> stopAll(String projectId) {
+    stopAlls++;
+    return super.stopAll(projectId);
+  }
 }
 
 class _UnknownOrchestrator extends FakeOrchestrator {
@@ -279,7 +288,7 @@ void main() {
     setUp(() => projects = FakeProjectRepository.withSamples());
 
     DashboardScreen dashboard(Orchestrator runner,
-            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, int? Function(ItemRef)? externalPid, Future<void> Function(String)? checkExternal, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
+            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, int? Function(ItemRef)? externalPid, Future<void> Function(String)? checkExternal, Future<OutsideEnd> Function(ItemRef, {bool force})? endOutside, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
         DashboardScreen(
           projectId: id,
           projects: projects,
@@ -297,6 +306,7 @@ void main() {
           unknownPid: unknownPid,
           externalPid: externalPid,
           checkExternal: checkExternal,
+          endOutside: endOutside,
           dockerDown: dockerDown,
         );
 
@@ -716,6 +726,60 @@ void main() {
       expect(find.text('이미 켜져 있음 · 터미널'), findsOneWidget);
       expect(find.textContaining('터미널 등에서 이미 켜져 있어요 (PID 777)'), findsOneWidget);
       expect(find.text('기록 지우고 다시 시작'), findsNothing);
+    });
+
+    testWidgets('터미널에서 켠 항목도 카드 토글로 끈다: 확인 창에서 동의해야 끄고, 안 꺼지면 강제 종료를 한 번 더 묻는다', (tester) async {
+      final calls = <(ItemRef, bool)>[];
+      await pumpScreen(
+        tester,
+        dashboard(_AllReady(projects), externalPid: (item) => item == _web ? 777 : null, endOutside: (item, {force = false}) async {
+          calls.add((item, force));
+          return force ? OutsideEnd.ended : OutsideEnd.stillRunning;
+        }),
+      );
+      final toggle = find.descendant(of: find.byKey(const ValueKey('flow-web')), matching: find.byTooltip('중지'));
+      expect(find.widgetWithText(Btn, '끄기'), findsNothing, reason: '알림에 따로 끄는 버튼을 두지 않는다');
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.text('터미널에서 켠 web (PID 777)을 끌까요?'), findsOneWidget);
+      await tester.tap(find.text('취소'));
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty, reason: '취소하면 끄지 않는다');
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '끄기'));
+      await tester.pumpAndSettle();
+      expect(find.text('web (PID 777)이 꺼지지 않았어요'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, '강제 종료'));
+      await tester.pumpAndSettle();
+      expect(calls, [(_web, false), (_web, true)]);
+    });
+
+    testWidgets('[전체 종료]는 터미널에서 켠 항목도 확인 창 한 번을 거쳐 함께 끄고, [취소]면 아무것도 끄지 않는다', (tester) async {
+      final calls = <ItemRef>[];
+      final runner = _AllReady(projects);
+      await pumpScreen(
+        tester,
+        dashboard(runner, externalPid: (item) => item == _web ? 777 : null, endOutside: (item, {force = false}) async {
+          calls.add(item);
+          return OutsideEnd.ended;
+        }),
+      );
+      await tester.tap(find.text('전체 종료'));
+      await tester.pumpAndSettle();
+      expect(find.text('터미널에서 켠 web (PID 777)을 끌까요?'), findsOneWidget);
+      await tester.tap(find.text('취소'));
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      expect(runner.stopAlls, 0, reason: '[취소]면 포폴링이 띄운 항목도 끄지 않는다');
+
+      await tester.tap(find.text('전체 종료'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '끄기'));
+      await tester.pumpAndSettle();
+      expect(calls, [_web]);
+      expect(runner.stopAlls, 1);
     });
 
     testWidgets('모든 항목이 터미널에서 켜져 있으면 요약은 실행 중, [전체 실행]은 누를 수 없다', (tester) async {

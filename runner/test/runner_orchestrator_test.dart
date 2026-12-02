@@ -147,7 +147,8 @@ RunnerOrchestrator orchestrator(Project project,
     ProcessLauncher? processes,
     GitAdapter? git,
     FakeProjectRepository? repo,
-    EnvChecker? env}) {
+    EnvChecker? env,
+    Duration outsideEndWait = const Duration(seconds: 5)}) {
   final repo0 = repo ?? FakeProjectRepository(projects: [project]);
   final launcher0 = launcher?.call(repo0) ?? FakeItemLauncher(repo0, reachable: {'storage'});
   final ports0 = ports ?? FakePortProbe();
@@ -164,6 +165,7 @@ RunnerOrchestrator orchestrator(Project project,
     store: store ?? tempStore(),
     git: git,
     env: env == null ? null : () => env,
+    outsideEndWait: outsideEndWait,
   );
 }
 
@@ -337,10 +339,49 @@ void main() {
     const x = ItemRef(projectId: 'demo', serviceId: 'x');
     await o.recheckOutside();
     expect(o.externalPid(x), 778);
+    expect(o.outsideProcesses, contains((item: x, pid: 778)), reason: '사용량 패널이 이 PID 를 잰다');
     launcher.running = null;
     await o.checkExternal('demo');
     expect(o.stateOf(x), ItemState.stopped);
     expect(o.externalPid(x), isNull);
+    expect(o.outsideProcesses, isEmpty);
+  });
+
+  test('endOutside: 다시 찾아 PID 가 같을 때만 정상 종료 신호를 보내고, 꺼지면 중지로 둔다', () async {
+    final project = demo(tempProject(), extra: [const ProcessService(id: 'x', command: ['sleep', '45'])]);
+    final launcher = _AttachOnly(const Gone(), running: 779, endsOn: {false});
+    final o = orchestrator(project, processes: launcher);
+    const x = ItemRef(projectId: 'demo', serviceId: 'x');
+    await o.recheckOutside();
+    expect(await o.endOutside(x), OutsideEnd.ended);
+    expect(launcher.signals, [(779, false)]);
+    expect(o.stateOf(x), ItemState.stopped);
+    expect(o.externalPid(x), isNull);
+  });
+
+  test('endOutside: 그사이 PID 가 바뀌었으면 신호를 보내지 않고, 정상 종료로 안 꺼지면 stillRunning 뒤 강제 종료', () async {
+    final project = demo(tempProject(), extra: [const ProcessService(id: 'x', command: ['sleep', '46'])]);
+    final launcher = _AttachOnly(const Gone(), running: 780, endsOn: {true});
+    final o = orchestrator(project, processes: launcher, outsideEndWait: const Duration(milliseconds: 400));
+    const x = ItemRef(projectId: 'demo', serviceId: 'x');
+    await o.recheckOutside();
+    launcher.running = 999; // PID 재사용: 같은 명령·폴더지만 다른 프로세스
+    expect(await o.endOutside(x), OutsideEnd.changed);
+    expect(launcher.signals, isEmpty, reason: '확인 창을 띄운 사이 바뀐 PID 에는 신호를 보내지 않는다');
+    expect(o.externalPid(x), 999, reason: '다시 찾은 PID 로 화면을 고친다');
+
+    expect(await o.endOutside(x), OutsideEnd.stillRunning);
+    expect(o.externalPid(x), 999);
+    expect(await o.endOutside(x, force: true), OutsideEnd.ended);
+    expect(launcher.signals, [(999, false), (999, true)]);
+  });
+
+  test('endOutside: 터미널에서 켠 항목이 아니면 아무것도 하지 않는다', () async {
+    final project = demo(tempProject(), extra: [const ProcessService(id: 'x', command: ['sleep', '47'])]);
+    final launcher = _AttachOnly(const Gone());
+    final o = orchestrator(project, processes: launcher);
+    expect(await o.endOutside(const ItemRef(projectId: 'demo', serviceId: 'x')), OutsideEnd.changed);
+    expect(launcher.signals, isEmpty);
   });
 
   group('시작 취소·더 기다리기', () {
@@ -1290,16 +1331,29 @@ class _SlowTailLogs extends LogStore {
 
 /// [attach] 결과만 정해 주는 실행기. 띄우지는 않는다.
 class _AttachOnly implements ProcessLauncher {
-  _AttachOnly(this.result, {this.running});
+  _AttachOnly(this.result, {this.running, this.endsOn = const {}});
 
   final AttachResult result;
   int? running;
+
+  /// 이 강제 여부의 신호를 받으면 꺼진다. 받은 신호는 [signals] 에 남는다.
+  final Set<bool> endsOn;
+  final signals = <(int, bool)>[];
+
+  @override
+  Future<void> endOutside(int pid, {required bool force}) async {
+    signals.add((pid, force));
+    if (endsOn.contains(force)) running = null;
+  }
 
   @override
   Future<AttachResult> attach({required int pid, required DateTime startedAt, String? jobName}) async => result;
 
   @override
   Future<int?> findRunning(List<String> command, {required String workingDirectory}) async => running;
+
+  @override
+  Future<GroupUsage?> usageOf(int pid) async => null;
 
   @override
   Future<RunningProcess> start(List<String> command,

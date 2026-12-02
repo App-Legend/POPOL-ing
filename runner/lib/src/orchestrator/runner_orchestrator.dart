@@ -17,6 +17,9 @@ import 'start_order.dart';
 /// 떠 있는 프로세스 항목 하나.
 typedef LiveProcess = ({ItemRef item, ProcessService service, RunningProcess process});
 
+/// [RunnerOrchestrator.endOutside] 의 결과. 꺼졌다 / 아직 켜져 있다(강제로 끌지 묻는다) / 그사이 다른 프로그램이 됐거나 이미 꺼져 끄지 않았다.
+enum OutsideEnd { ended, stillRunning, changed }
+
 /// [Orchestrator] 의 진짜 구현. 정책은 기획서 §6.
 ///
 /// - 프로세스 항목은 [processes] 로 직접 띄우고, Compose·원격 항목은 C 의 [ItemLauncher] 에 맡긴다.
@@ -36,7 +39,11 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     required this.store,
     this.git,
     this.env,
+    this.outsideEndWait = const Duration(seconds: 5),
   });
+
+  /// 터미널에서 켠 항목에 종료 신호를 보낸 뒤 꺼지기를 기다리는 시간.
+  final Duration outsideEndWait;
 
   /// 전체 실행 전에 Docker 가 켜져 있는지 본다(AT-08). 없으면 보지 않는다.
   final EnvChecker Function()? env;
@@ -117,6 +124,11 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
           if (_launched[item] case final ProcessService service) (item: item, service: service, process: process),
       ];
 
+  /// 포폴링 밖(터미널 등)에서 켜 둔 항목과 그 PID. 사용량 패널이 함께 잰다.
+  Iterable<({ItemRef item, int pid})> get outsideProcesses => [
+        for (final MapEntry(key: item, value: pid) in _externalPids.entries) (item: item, pid: pid),
+      ];
+
   /// `확인 불가` 항목의 기록에 남은 PID. 사용자가 활동 모니터·작업 관리자에서 직접 찾아보게 알려 준다(#102).
   int? unknownPid(ItemRef item) => stateOf(item) == ItemState.unknown ? _unknownPids[item] : null;
 
@@ -146,8 +158,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
         final item = _ref(project, s);
         final external = externalPid(item) != null;
         if (!external && (stateOf(item) != ItemState.stopped || _running.containsKey(item) || _starting.containsKey(item))) continue;
-        final cwd = _inside(project.folderPath, s.cwd);
-        final pid = cwd == null ? null : await processes.findRunning(s.command, workingDirectory: cwd);
+        final pid = await _findOutside(project, s);
         if (pid != null) {
           if (_externalPids[item] != pid || !external) _markExternal(item, pid);
         } else if (external) {
@@ -156,6 +167,40 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
       }
     } on Object {
       return;
+    }
+  }
+
+  Future<int?> _findOutside(Project project, ProcessService s) async {
+    final cwd = _inside(project.folderPath, s.cwd);
+    return cwd == null ? null : processes.findRunning(s.command, workingDirectory: cwd);
+  }
+
+  /// 터미널 등에서 켠 항목([externalPid])을 끈다. 사용자가 확인 창에서 동의한 뒤에만 부른다. 예외를 던지지 않는다.
+  ///
+  /// 끄기 직전에 같은 명령·작업 폴더로 다시 찾아 PID 가 그대로일 때만 신호를 보낸다(PID 는 재사용된다).
+  /// [force] 가 false 면 정상 종료. [outsideEndWait] 안에 안 꺼지면 [OutsideEnd.stillRunning] 이니 강제로 끌지 다시 묻는다.
+  Future<OutsideEnd> endOutside(ItemRef item, {bool force = false}) async {
+    final pid = externalPid(item);
+    if (pid == null) return OutsideEnd.changed;
+    try {
+      final project = await _project(item.projectId, checkConfig: false);
+      final s = project.config?.services.where((s) => s.id == item.serviceId).firstOrNull;
+      if (s is! ProcessService || await _findOutside(project, s) != pid) {
+        await checkExternal(item.projectId); // 바뀐 상태를 화면에 알린다
+        return OutsideEnd.changed;
+      }
+      await processes.endOutside(pid, force: force);
+      final watch = Stopwatch()..start();
+      do {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        if (await _findOutside(project, s) != pid) {
+          _set(item, ItemState.stopped);
+          return OutsideEnd.ended;
+        }
+      } while (watch.elapsed < outsideEndWait);
+      return OutsideEnd.stillRunning;
+    } on Object {
+      return OutsideEnd.stillRunning;
     }
   }
 

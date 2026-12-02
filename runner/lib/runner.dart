@@ -55,6 +55,8 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
   final usage = UsageTracker(
     events: orchestrator.events,
     processes: () => orchestrator.liveProcesses,
+    outside: () => orchestrator.outsideProcesses,
+    outsideUsage: orchestrator.processes.usageOf,
     compose: () => orchestrator.liveCompose,
     readCompose: (projectId) async => readComposeUsage(projectId, environment: await toolEnvironment()),
     totalMemory: totalMemory,
@@ -97,6 +99,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
       unknownPid: real ? orchestrator.unknownPid : null,
       externalPid: real ? orchestrator.externalPid : null,
       checkExternal: real ? orchestrator.checkExternal : null,
+      endOutside: real ? orchestrator.endOutside : null,
       dockerDown: real ? orchestrator.dockerDown : null,
     );
   });
