@@ -148,8 +148,18 @@ Future<bool> _inGroup(int pid, int pgid) async {
 
 /// [pgid] 그룹에 든 프로세스의 누적 CPU 시간과 메모리(RSS) 합(FR-21). 그룹이 비었거나 읽지 못하면 null.
 Future<GroupUsage?> posixGroupUsage(int pgid) async {
-  final r = await Process.run('ps', ['-A', '-o', 'pgid=,time=,rss=']);
-  return r.exitCode == 0 ? parsePsUsage(r.stdout as String, pgid) : null;
+  final out = await _psAll();
+  return out == null ? null : parsePsUsage(out, pgid);
+}
+
+/// 항목마다 `ps -A` 를 따로 부르면 항목 20개에 0.5초가 든다(#47). 한 번 읽은 결과를 잠깐 함께 쓴다.
+({DateTime at, Future<String?> out})? _psCache;
+Future<String?> _psAll() {
+  final c = _psCache;
+  if (c != null && DateTime.now().difference(c.at) < const Duration(milliseconds: 300)) return c.out;
+  final out = Process.run('ps', ['-A', '-o', 'pgid=,time=,rss=']).then((r) => r.exitCode == 0 ? r.stdout as String : null);
+  _psCache = (at: DateTime.now(), out: out);
+  return out;
 }
 
 /// `ps -A -o pgid=,time=,rss=` 출력에서 [pgid] 줄만 더한다. 그 그룹 줄이 없으면 null.

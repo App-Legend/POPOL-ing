@@ -41,6 +41,7 @@ class _SplashGateState extends State<SplashGate> with TickerProviderStateMixin {
     if (!mounted || _fade.isAnimating || _done) return;
     await _fade.forward();
     if (mounted) setState(() => _done = true);
+    _run.stop(); // 로딩이 닫힌 뒤에도 달리기가 돌면 화면이 그대로여도 앱이 CPU 를 계속 쓴다(#47)
   }
 
   @override

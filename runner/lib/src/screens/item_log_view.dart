@@ -118,6 +118,12 @@ class _ItemLogViewState extends State<ItemLogView> {
             l,
       ];
 
+  // shortcut: logLine 이 끝에 붙이는 줄바꿈 조각(마지막 자식)을 뗀다. 줄마다 위젯이라 줄바꿈이 있으면 빈 줄이 생긴다. logLine 구조가 바뀌면 같이 고친다.
+  TextSpan _lineSpan(LogLine l) {
+    final s = logLine(l.time, l.stream == 'out' ? '' : l.stream, l.text);
+    return TextSpan(children: [...s.children!.take(s.children!.length - 1)]);
+  }
+
   @override
   Widget build(BuildContext context) => _logBox(widget.service);
 
@@ -197,14 +203,16 @@ class _ItemLogViewState extends State<ItemLogView> {
           height: 300,
           child: visible.isEmpty
               ? Center(child: Text(empty, style: const TextStyle(color: Color(0xFF8A909C))))
-              : SingleChildScrollView(
-                  controller: _scroll,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                  child: SelectableText.rich(
-                    TextSpan(children: [
-                      for (final l in visible) logLine(l.time, l.stream == 'out' ? '' : l.stream, l.text),
-                    ]),
+              // 보이는 줄만 그린다. 5,000줄을 통째로 그리면 로그가 쏟아질 때 1초마다 앱이 CPU 를 많이 썼다(#47).
+              : SelectionArea(
+                  child: DefaultTextStyle(
                     style: mono.copyWith(fontSize: 12.5, height: 1.8, color: C.logText),
+                    child: ListView.builder(
+                      controller: _scroll,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      itemCount: visible.length,
+                      itemBuilder: (_, i) => Text.rich(_lineSpan(visible[i])),
+                    ),
                   ),
                 ),
         ),
