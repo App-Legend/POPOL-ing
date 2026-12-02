@@ -10,11 +10,6 @@ import 'schema_config_validator.dart';
 
 // ConfigFileSync 계약은 A 의 pull 뒤 바뀐 명령 확인(#103)도 쓰게 core 로 옮겼다(core/contracts/config_file_sync.dart).
 
-/// 명령을 확인받지 않았을 때 [Project.configIssues] 에 담는 문제. 실행기는 설정 문제가 있으면 실행하지 않는다.
-const unconfirmedCommands = ConfigIssue.unconfirmedCommands; // 카탈로그 카드도 알아보게 core 에 둔다
-
-bool isUnconfirmedCommands(ConfigIssue i) => i.isUnconfirmedCommands;
-
 /// 확인받아야 하는 내용(명령·작업 폴더·환경변수·.env 파일·Compose 파일). 실행할 항목이 없으면 빈 글자.
 String commandsKey(ProjectConfig? config) {
   final services = config?.services ?? const <ServiceConfig>[];
@@ -119,7 +114,7 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
     }
     // 확인받은 명령이었으면 앱에서 고친 명령은 사용자가 직접 적은 것이라 확인된 것으로 둔다.
     // 확인받지 않은 채였으면 메모만 저장해도 확인한 것이 되지 않게 그대로 둔다.
-    final wasConfirmed = !before.configIssues.any(isUnconfirmedCommands);
+    final wasConfirmed = !before.configIssues.any((i) => i.isUnconfirmedCommands);
     final confirmedBefore = _confirmed[before.id];
     if (wasConfirmed) _confirmed[before.id] = commandsKey(updated.config);
     updated = _checked(updated);
@@ -152,7 +147,7 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
     }
     final confirmedBefore = _confirmed[seen.id];
     _confirmed[seen.id] = key;
-    final updated = current.copyWith(configIssues: [...current.configIssues.where((i) => !isUnconfirmedCommands(i))]);
+    final updated = current.copyWith(configIssues: [...current.configIssues.where((i) => !i.isUnconfirmedCommands)]);
     try {
       await _save([...projects]..[i] = updated);
     } catch (_) {
@@ -166,11 +161,11 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
 
   void _restoreConfirmed(String id, String? value) => value == null ? _confirmed.remove(id) : _confirmed[id] = value;
 
-  /// 확인받은 명령과 다르면 [unconfirmedCommands] 를 붙인다.
+  /// 확인받은 명령과 다르면 [ConfigIssue.unconfirmedCommands] 를 붙인다(실행기는 설정 문제가 있으면 실행하지 않는다).
   Project _checked(Project p) {
-    final issues = [...p.configIssues.where((i) => !isUnconfirmedCommands(i))];
+    final issues = [...p.configIssues.where((i) => !i.isUnconfirmedCommands)];
     final key = commandsKey(p.config);
-    if (key.isNotEmpty && key != _confirmed[p.id]) issues.add(unconfirmedCommands);
+    if (key.isNotEmpty && key != _confirmed[p.id]) issues.add(ConfigIssue.unconfirmedCommands);
     return p.copyWith(configIssues: issues);
   }
 

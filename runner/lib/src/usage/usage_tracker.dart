@@ -13,6 +13,10 @@ import 'compose_usage.dart';
 /// 항목 하나의 지금 사용량. [cpu] 는 컴퓨터 전체 중 몫(0~1), [memory] 는 바이트.
 typedef ItemUsage = ({double cpu, int memory});
 
+/// 여러 항목 사용량의 합.
+ItemUsage sumUsage(Iterable<ItemUsage> items) =>
+    items.fold((cpu: 0.0, memory: 0), (sum, u) => (cpu: sum.cpu + u.cpu, memory: sum.memory + u.memory));
+
 /// 흐름 그래프의 점 하나: 그때 프로젝트 합계.
 typedef UsagePoint = ({DateTime at, double cpu, int memory});
 
@@ -139,11 +143,8 @@ class UsageTracker extends ChangeNotifier {
       for (final projectId in {...items.keys, ..._history.keys}) {
         final now = items[projectId] ?? const {};
         final history = _history[projectId] ??= [];
-        final total = (
-          at: at,
-          cpu: now.values.fold(0.0, (sum, u) => sum + u.cpu),
-          memory: now.values.fold(0, (sum, u) => sum + u.memory),
-        );
+        final sum = sumUsage(now.values);
+        final total = (at: at, cpu: sum.cpu, memory: sum.memory);
         // 다 꺼진 프로젝트는 0 점 하나만 찍어 그래프가 0 으로 내려오게 한다.
         if (now.isNotEmpty || (history.isNotEmpty && (history.last.cpu > 0 || history.last.memory > 0))) history.add(total);
         history.removeWhere((p) => at.difference(p.at) > keep);

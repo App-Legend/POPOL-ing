@@ -757,12 +757,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         !isUp(state) &&
         !state.isFailure &&
         (_summary?.items.any((r) => r.item == item && r.outcome == ItemOutcome.skipped) ?? false);
-    final kind = s is RemoteService ? '원격 · 연결만 확인' : kindOf(s);
-    final ports = switch (s) {
-      ProcessService(:final ports) || ComposeService(:final ports) => ports,
-      RemoteService() => const <int>[],
-    };
-    final port = ports.isNotEmpty ? ' · ${ports.join(', ')}' : '';
     final Widget action = switch (s) {
       RemoteService() => Btn('다시 확인', small: true, onPressed: busy ? null : () => _start(s)),
       _ => _Toggle(
@@ -793,7 +787,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Text(s.id, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                   Row(spacing: 5, children: [
                     if (s is ComposeService) const Whale(),
-                    Flexible(child: Text('$kind$port', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: C.muted))),
+                    Flexible(child: Text(kindLine(s), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: C.muted))),
                   ]),
                 ]),
               ),

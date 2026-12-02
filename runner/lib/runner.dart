@@ -74,28 +74,29 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
   app.provide<GitHubCi>(RunnerGitHubCi(git: git, tokens: SecureTokenStore()));
 
   Object? args(BuildContext context) => ModalRoute.of(context)?.settings.arguments;
-  app.route(
-      '/dashboard',
-      (context) => DashboardScreen(
-            projectId: args(context) as String? ?? '', // 인자 없이 열리면 '목록에 없는 프로젝트' 로 보인다
-            projects: app.read<ProjectRepository>(),
-            runner: app.read<Orchestrator>(),
-            ports: app.read<PortProbe>(),
-            runtime: app.read<RuntimeQuery>(),
-            git: git,
-            logs: logs,
-            launcher: app.read<ItemLauncher>(),
-            tabs: app.tabs,
-            panels: _tryRead<ProjectPanels>(app) ?? const ProjectPanels(),
-            setupPanels: _tryRead<ProjectSetupPanels>(app) ?? const ProjectSetupPanels(),
-            qa: _tryRead<QaRunner>(app),
-            fileHistory: history,
-            // 데모 모드처럼 가짜 실행기면 잴 프로세스가 없으니 숨긴다
-            usage: identical(app.read<Orchestrator>(), orchestrator) ? usage : null,
-            forget: identical(app.read<Orchestrator>(), orchestrator) ? orchestrator.forget : null,
-            unknownPid: identical(app.read<Orchestrator>(), orchestrator) ? orchestrator.unknownPid : null,
-            dockerDown: identical(app.read<Orchestrator>(), orchestrator) ? orchestrator.dockerDown : null,
-          ));
+  app.route('/dashboard', (context) {
+    // 데모 모드처럼 가짜 실행기면 잴 프로세스·지울 기록이 없으니 숨긴다
+    final real = identical(app.read<Orchestrator>(), orchestrator);
+    return DashboardScreen(
+      projectId: args(context) as String? ?? '', // 인자 없이 열리면 '목록에 없는 프로젝트' 로 보인다
+      projects: app.read<ProjectRepository>(),
+      runner: app.read<Orchestrator>(),
+      ports: app.read<PortProbe>(),
+      runtime: app.read<RuntimeQuery>(),
+      git: git,
+      logs: logs,
+      launcher: app.read<ItemLauncher>(),
+      tabs: app.tabs,
+      panels: _tryRead<ProjectPanels>(app) ?? const ProjectPanels(),
+      setupPanels: _tryRead<ProjectSetupPanels>(app) ?? const ProjectSetupPanels(),
+      qa: _tryRead<QaRunner>(app),
+      fileHistory: history,
+      usage: real ? usage : null,
+      forget: real ? orchestrator.forget : null,
+      unknownPid: real ? orchestrator.unknownPid : null,
+      dockerDown: real ? orchestrator.dockerDown : null,
+    );
+  });
   app.tab(ProjectTab(
     id: 'git',
     label: 'Git',

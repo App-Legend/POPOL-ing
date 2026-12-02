@@ -294,8 +294,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
     final results = <String, ItemResult>{};
     final order = inStartOrder(_services(project));
     // Docker 가 꺼져 있으면 하나도 띄우지 않는다. 일부만 뜨면 Docker 를 켠 뒤 다시 실행할 때 헷갈린다(§6, AT-08)
-    if (order.any((s) => s is ComposeService)) _dockerChecked.add(projectId);
-    if (order.any((s) => s is ComposeService) && await _dockerOff()) {
+    final usesDocker = order.any((s) => s is ComposeService);
+    if (usesDocker) _dockerChecked.add(projectId);
+    if (usesDocker && await _dockerOff()) {
       _dockerDown.add(projectId);
       final notes = dockerBlockedNotes(order);
       final summary = RunSummary(projectId: projectId, startedAt: startedAt, finishedAt: DateTime.now(), pull: pull, items: [

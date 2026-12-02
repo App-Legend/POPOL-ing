@@ -38,12 +38,11 @@ class _UsagePanelState extends State<UsagePanel> {
     final usage = widget.usage;
     final all = {for (final id in usage.projectIds) id: usage.itemsOf(id)};
     final items = [for (final m in all.values) ...m.values];
-    final cpu = items.fold(0.0, (sum, u) => sum + u.cpu);
-    final memory = items.fold(0, (sum, u) => sum + u.memory);
+    final (:cpu, :memory) = sumUsage(items);
     final total = usage.memoryTotal;
     final since = DateTime.now().subtract(Duration(minutes: _minutes));
     final points = [for (final p in usage.totalHistory) if (p.at.isAfter(since)) p];
-    double cpuOf(String id) => all[id]!.values.fold(0.0, (sum, u) => sum + u.cpu);
+    double cpuOf(String id) => sumUsage(all[id]!.values).cpu;
     final others = [for (final id in all.keys) if (id != widget.current) id]..sort((a, b) => cpuOf(b).compareTo(cpuOf(a)));
     final current = widget.current;
     final order = [if (current != null && (byId.containsKey(current) || all.containsKey(current))) current, ...others];
@@ -143,8 +142,7 @@ class _UsagePanelState extends State<UsagePanel> {
         return byCpu != 0 ? byCpu : b.value.memory.compareTo(a.value.memory);
       });
     final remotes = [for (final s in services) if (s is RemoteService) s.id];
-    final cpu = items.values.fold(0.0, (sum, u) => sum + u.cpu);
-    final memory = items.values.fold(0, (sum, u) => sum + u.memory);
+    final (:cpu, :memory) = sumUsage(items.values);
     final numbers = mono.copyWith(fontSize: 13);
     return Padding(
       key: ValueKey('usage-project-$id'),
@@ -171,7 +169,7 @@ class _UsagePanelState extends State<UsagePanel> {
                   Text(item, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
                   Text.rich(
                     TextSpan(children: [
-                      TextSpan(text: _kind(byId[item])),
+                      TextSpan(text: byId[item] == null ? '' : kindLine(byId[item]!)),
                       if (i == 0 && rows.length > 1) const TextSpan(text: ' · 가장 많이 써요', style: TextStyle(fontWeight: FontWeight.w700, color: C.text2)),
                     ]),
                     maxLines: 1,
@@ -189,11 +187,6 @@ class _UsagePanelState extends State<UsagePanel> {
     );
   }
 
-  static String _kind(ServiceConfig? s) => switch (s) {
-        ProcessService(:final ports) || ComposeService(:final ports) when ports.isNotEmpty => '${kindOf(s!)} · ${ports.join(', ')}',
-        null => '',
-        _ => kindOf(s),
-      };
 }
 
 const _note = TextStyle(fontSize: 12.5, color: C.muted);
