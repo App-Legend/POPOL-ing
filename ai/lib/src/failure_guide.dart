@@ -105,6 +105,19 @@ FailureGuide failureGuide(ItemResult result) {
         tryThis: '로그 마지막 줄에서 원인을 확인한 뒤 다시 켜 주세요.',
         actions: const [(GuideAction.start, '다시 켜기')],
       ),
+    // 기획서 v1.8 §8. C 의 계약 추가(#179)로 컴파일이 깨지지 않게 넣은 최소 안내다.
+    // [다시 빌드하고 시작]·[로그 보기] 버튼과 문구 다듬기는 D(#180).
+    ImageBuildFailed() => FailureGuide(
+        what: '$id 이미지를 만들지 못했어요.',
+        evidence: logs,
+        tryThis: '아래 오류 줄을 보고 코드를 고친 뒤 다시 시작해 주세요.',
+      ),
+    ImagePullFailed() => FailureGuide(
+        what: '$id 이미지를 받지 못했어요.',
+        evidence: logs,
+        tryThis: '인터넷 연결이나 이미지 이름을 확인해 주세요.',
+        actions: const [(GuideAction.start, '다시 시작')],
+      ),
   };
 }
 
