@@ -22,6 +22,7 @@ class RuleProjectAnalyzer implements ProjectAnalyzer {
     onStep?.call(AnalysisStep.stack);
     final parts = await findParts(r);
     final summary = await findSummary(r);
+    final platforms = await findPlatforms(r, parts);
     onStep?.call(AnalysisStep.structure);
     final databases = await findDatabases(r, parts);
     final externals = await findExternals(r, parts);
@@ -37,6 +38,7 @@ class RuleProjectAnalyzer implements ProjectAnalyzer {
     return ProjectAnalysis(
       summary: summary,
       stack: {for (final p in parts) ...p.stack, for (final d in databases) if (d.name != unknownDatabase) d.name, for (final e in externals) e.name}.toList(),
+      platforms: platforms,
       parts: parts,
       databases: databases,
       externals: externals,

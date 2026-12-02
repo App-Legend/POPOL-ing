@@ -61,6 +61,21 @@ void main() {
     expect((await repo.getProject('my-team-project')).about.summary, '동아리 행사 예약 웹서비스 (2025 캡스톤)', reason: '다른 소개 값은 그대로');
   });
 
+  testWidgets('이름·한 줄 설명을 고쳐 저장한다. 이름을 비우면 원래 이름을 둔다', (tester) async {
+    final repo = FakeProjectRepository.withSamples();
+    final before = await repo.getProject('my-team-project');
+    await pump(tester, 'my-team-project', repo: repo);
+    await enter(tester, field('name'), '행사 예약');
+    await enter(tester, field('about.summary'), '새 설명');
+    await tapIt(tester, find.text('저장'));
+    var p = await repo.getProject('my-team-project');
+    expect((p.name, p.about.summary, p.folderPath), ('행사 예약', '새 설명', before.folderPath));
+    await enter(tester, field('name'), '  ');
+    await tapIt(tester, find.text('저장'));
+    p = await repo.getProject('my-team-project');
+    expect(p.name, '행사 예약');
+  });
+
   testWidgets('env file name only', (tester) async {
     await pump(tester, 'my-team-project');
     await tapIt(tester, find.text('api'));
