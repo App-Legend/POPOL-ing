@@ -20,7 +20,8 @@ abstract interface class ItemLauncher {
   ///
   /// - 등록되지 않은 프로젝트면 [ProjectNotFoundException]
   /// - Compose 인데 Docker 가 꺼져 있으면 [DockerNotRunningException]
-  /// - `docker compose` 가 실패하면 [ComposeCommandException]
+  /// - `docker compose` 가 실패하면 [ComposeCommandException]. 이미지를 만들지 못했으면 [ImageBuildException],
+  ///   받지 못했으면 [ImagePullException](둘 다 [ComposeCommandException] 이다)
   /// - 원격 연결이 안 되는 건 예외가 아니라 [RemoteStatus.connected] 가 false 인 결과다
   Future<LaunchStatus> start(String projectId, ServiceConfig service);
 
@@ -33,6 +34,18 @@ abstract interface class ItemLauncher {
   /// Compose 항목의 컨테이너 로그. 최근 [tail] 줄부터 보내고, 구독을 끊을 때까지 새 줄을 이어 보낸다.
   /// 컨테이너가 없으면 바로 끝난다. Docker 가 꺼져 있으면 [DockerNotRunningException] 으로 끝난다.
   Stream<String> logs(String projectId, ComposeService service, {int tail = 200});
+
+  /// 이 Compose 항목을 켜려면 이미지를 새로 만들어야 하는가(기획서 v1.8 FR-08 "이미지 만드는 중").
+  ///
+  /// 항목의 서비스(비었으면 파일 전체) 중 `build:` 가 있고 그 이미지가 이 컴퓨터에 아직 없으면 true.
+  /// [start] 전에 불러 `시작 중` 에 "이미지 만드는 중"을 보여줄지 정한다. 빌드 시간은 [start] 안에서 끝나므로
+  /// 준비 제한 시간에 들어가지 않는다.
+  /// - 등록되지 않은 프로젝트면 [ProjectNotFoundException], Docker 가 꺼져 있으면 [DockerNotRunningException]
+  Future<bool> needsBuild(String projectId, ComposeService service);
+
+  /// 이미지를 다시 만든 뒤 시작한다([다시 빌드하고 시작], `up -d --build`). 코드를 고친 뒤 쓴다.
+  /// 예외는 [start] 와 같다.
+  Future<LaunchStatus> rebuildAndStart(String projectId, ComposeService service);
 
   /// 포폴링이 띄운 Compose 컨테이너 중 [port] 를 열어 둔 것의 항목. 없으면 null.
   ///

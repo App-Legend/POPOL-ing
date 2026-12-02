@@ -84,3 +84,20 @@ final class Crashed extends FailureCause {
   @override
   ItemState get state => ItemState.crashed;
 }
+
+/// 시작 실패: Compose 가 `build:` 이미지를 만들지 못했다(기획서 v1.8 §8). [evidence] 는 빌드 로그의 오류 줄.
+/// 실패 안내 카드는 [다시 빌드하고 시작]·[로그 보기]를 둔다.
+final class ImageBuildFailed extends FailureCause {
+  const ImageBuildFailed({super.evidence});
+
+  @override
+  ItemState get state => ItemState.startFailed;
+}
+
+/// 시작 실패: Compose 가 이미지를 받지 못했다(기획서 v1.8 §8). 인터넷 연결이나 이미지 이름 문제다.
+final class ImagePullFailed extends FailureCause {
+  const ImagePullFailed({super.evidence});
+
+  @override
+  ItemState get state => ItemState.startFailed;
+}

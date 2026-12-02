@@ -389,7 +389,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // [전체 종료]는 원격 항목을 멈추지 않아 연결됨으로 남는다. 띄운 항목이 없으면 연결됨은 실행 중으로 세지 않는다(catalog 와 같은 기준).
     final states = anyUp ? raw : [for (final s in raw) s == ItemState.connected ? ItemState.stopped : s];
     final alerts = _alerts(p, waitingPull);
-    final page = AppPage(
+    // 탭 안에 끼운 다른 기능의 위젯(예: 실패 안내 카드)이 탭 id 로 다른 탭을 열 수 있게 한다.
+    final page = ProjectTabOpener(
+      open: (id) {
+        final i = widget.tabs.indexWhere((t) => t.id == id);
+        if (i >= 0) setState(() => _tab = i + 1);
+      },
+      child: AppPage(
       crumbs: const [],
       header: _head(p, states, anyUp, allBusy),
       children: [
@@ -400,6 +406,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ] else
           widget.tabs[_tab - 1].build(context, _id),
       ],
+      ),
     );
     return _shortcuts(page);
   }
