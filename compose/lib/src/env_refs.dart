@@ -6,17 +6,33 @@ import 'dart:io';
 /// 값은 Git 에 올리지 않는 `.env` 에 둔다. 바꾼 값은 확인 요청에만 쓰고 화면·기록에는 남기지 않는다.
 final envRef = RegExp(r'\$\{([A-Za-z_][A-Za-z0-9_]*)\}');
 
-/// `.env` 의 `이름=값`. 파일이 없거나 읽을 수 없으면 빈 맵. 주석·빈 줄은 건너뛰고 값의 앞뒤 따옴표는 뗀다.
+/// `.env` 의 `이름=값`. 파일이 없거나 읽을 수 없으면 빈 맵.
+///
+/// 주석·빈 줄·`export ` 앞말을 처리하고, 따옴표 값은 닫는 따옴표까지만 값으로 본다.
+/// 따옴표가 없으면 공백 뒤 `#` 부터는 주석이다(`PW=abc # 메모` → `abc`). 공백 없이 붙은 `#`(`abc#def`)은 값이다.
+/// 비밀값을 가리는 데도 쓰므로 주석이 값에 섞이면 안 된다(#192). `runner/` 의 `readEnvFile` 과 같은 규칙이다.
 Map<String, String> readEnvMap(String path) {
   try {
     final file = File(path);
     if (!file.existsSync()) return const {};
-    return {
-      for (final line in file.readAsLinesSync())
-        if (!line.trimLeft().startsWith('#') && line.contains('='))
-          line.substring(0, line.indexOf('=')).replaceFirst(RegExp(r'^\s*export\s+'), '').trim():
-              line.substring(line.indexOf('=') + 1).trim().replaceAll(RegExp(r'''^["']|["']$'''), ''),
-    };
+    final env = <String, String>{};
+    for (var line in file.readAsLinesSync()) {
+      line = line.trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      if (line.startsWith(RegExp(r'export\s'))) line = line.substring(7).trimLeft();
+      final eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      final raw = line.substring(eq + 1);
+      var value = raw.trim();
+      final close = value.startsWith('"') || value.startsWith("'") ? value.indexOf(value[0], 1) : -1;
+      if (close > 0) {
+        value = value.substring(1, close); // 닫는 따옴표 뒤(주석 등)는 버린다
+      } else if (raw.indexOf(RegExp(r'\s#')) case final hash when hash >= 0) {
+        value = raw.substring(0, hash).trim();
+      }
+      env[line.substring(0, eq).trim()] = value;
+    }
+    return env;
   } on FileSystemException {
     return const {};
   }
