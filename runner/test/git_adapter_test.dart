@@ -18,6 +18,19 @@ String git(String folder, List<String> args) {
 void write(String folder, String name, String text) => File('$folder${Platform.pathSeparator}$name').writeAsStringSync(text);
 String read(String folder, String name) => File('$folder${Platform.pathSeparator}$name').readAsStringSync().trim();
 
+/// 커밋 시각을 [when] 으로 정해 만든다(브랜치 최신순을 가리는 테스트에서 같은 초가 겹치지 않게).
+void commitAt(String folder, String name, String text, DateTime when) {
+  write(folder, name, text);
+  git(folder, ['add', '.']);
+  final r = Process.runSync(
+    'git',
+    ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', text],
+    workingDirectory: folder,
+    environment: {'GIT_COMMITTER_DATE': when.toUtc().toIso8601String(), 'GIT_AUTHOR_DATE': when.toUtc().toIso8601String()},
+  );
+  if (r.exitCode != 0) throw StateError('시각을 정한 커밋 실패: ${r.stderr}');
+}
+
 void commit(String folder, String name, String text) {
   write(folder, name, text);
   git(folder, ['add', '.']);
@@ -321,6 +334,38 @@ void main() {
       expect(h.branches.map((b) => b.name).toSet(), {'main'});
       expect(h.branches.map((b) => b.tip).toSet(), {git(mine, ['rev-parse', 'origin/main']), git(mine, ['rev-parse', 'main'])});
       expect(h.commits.map((c) => c.subject), containsAll(['2', 'unpushed']));
+    });
+
+    test('브랜치는 최대 ${GitAdapter.maxBranches}개: main·dev 먼저, 나머지는 최근 커밋순, 마지막 커밋 시각도 담는다', () async {
+      final base = DateTime.now().add(const Duration(days: 1)); // main 의 커밋보다 늦게, 브랜치마다 1분씩 차이
+      for (var i = 0; i < GitAdapter.maxBranches + 4; i++) {
+        git(mine, ['checkout', '-q', 'main']);
+        git(mine, ['checkout', '-qb', 'feat/b$i']);
+        commitAt(mine, 'f$i.txt', 'b$i', base.add(Duration(minutes: i)));
+      }
+      git(mine, ['checkout', '-qb', 'dev', 'main']);
+      final h = (await adapter.history(mine))!;
+      final names = h.branches.map((b) => b.name).toSet().toList();
+      expect(names, hasLength(GitAdapter.maxBranches));
+      expect(names.take(2), ['main', 'dev']);
+      expect(names.skip(2).first, 'feat/b${GitAdapter.maxBranches + 3}', reason: '가장 최근에 커밋한 브랜치가 그다음');
+      expect(h.lastCommits.keys.toSet(), names.toSet());
+      expect(h.lastCommits['main'], isA<DateTime>());
+    });
+
+    test('지금 브랜치는 오래됐어도 20개 안에 든다', () async {
+      git(mine, ['checkout', '-qb', 'old']); // 지금 브랜치(커밋 없음, main 과 같은 시각)
+      final base = DateTime.now().add(const Duration(days: 1));
+      for (var i = 0; i < GitAdapter.maxBranches + 2; i++) {
+        git(mine, ['checkout', '-q', 'main']);
+        git(mine, ['checkout', '-qb', 'feat/n$i']);
+        commitAt(mine, 'g$i.txt', 'n$i', base.add(Duration(minutes: i)));
+      }
+      git(mine, ['checkout', '-q', 'old']);
+      final h = (await adapter.history(mine))!;
+      expect(h.current, 'old');
+      expect(h.branches.map((b) => b.name).toSet(), contains('old'));
+      expect(h.branches.map((b) => b.name).toSet(), hasLength(GitAdapter.maxBranches));
     });
 
     test('로컬과 원격 끝이 같으면 한 번만', () async {

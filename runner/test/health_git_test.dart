@@ -197,6 +197,34 @@ void main() {
     });
   });
 
+  testWidgets('작은 창(640×480)에서 원격과 비교 칸의 긴 제목·작성자·파일 이름이 넘치지 않는다', (tester) async {
+    tester.view.physicalSize = const Size(640, 480);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final long = 'x' * 80;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: GitTab(
+            projectId: _id,
+            projects: projects,
+            git: _Git(
+              GitStatus(branch: 'feature/${'아주-긴-브랜치-이름' * 6}', changed: 9, upstream: 'origin/dev', behind: 12, files: ['frontend/src/$long/App.tsx', 'backend/$long/.env.example', 'a.txt']),
+              incomingCommits: [IncomingCommit(author: '아주 긴 이름의 작성자 $long', subject: '아주 긴 커밋 제목 $long')],
+              incomingPaths: {'a.txt'},
+            ),
+            pull: () async => const PullResult(outcome: ItemOutcome.skipped, message: '커밋하지 않은 변경 9개가 있어요.'),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('펼치기'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   test('fetchedLabel: 방금·분·시간·날짜', () {
     final now = DateTime(2026, 12, 2, 18, 0);
     expect(fetchedLabel(now.subtract(const Duration(seconds: 20)), now), '방금 확인');

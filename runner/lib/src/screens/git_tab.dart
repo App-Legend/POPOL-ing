@@ -122,7 +122,7 @@ class _GitTabState extends State<GitTab> {
         );
     final comparePanel = Panel(
       title: '원격과 비교',
-      titleAction: Tag(s.branch ?? '브랜치 없음'),
+      titleAction: _BranchTag(s.branch ?? '브랜치 없음'),
       padding: EdgeInsets.zero,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
@@ -225,4 +225,22 @@ class _GitTabState extends State<GitTab> {
     final shown = files.take(3).join(', ');
     return total > 3 ? '$shown 외 ${total - 3}개' : shown;
   }
+}
+
+/// 제목 옆 브랜치 이름표. 이름이 길어도(`feature/…`) 머리 줄을 밀어내지 않게 폭을 제한하고 말줄임표를 붙인다.
+class _BranchTag extends StatelessWidget {
+  const _BranchTag(this.name);
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 240),
+        child: Container(
+          height: 26,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(color: C.headBg, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(6)),
+          child: Center(widthFactor: 1, child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: C.text2))),
+        ),
+      );
 }

@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:popoling_core/contracts.dart';
@@ -57,11 +59,85 @@ class _CiPanelState extends State<CiPanel> {
   /// 아래에 상세를 보는 PR 번호. 없거나 사라졌으면 실패한 PR → 도는 중인 PR → 첫 PR 순으로 고른다.
   int? _selected;
 
+  /// 카드와 전체 화면 창이 같이 쓰는 그래프 상태(목록에서 올린 브랜치, 목록 펼침).
+  final _graph = GraphController();
+
+  /// 고른 PR 이 바뀔 때마다 올라가는 번호. 전체 화면 창이 다시 그리는 데 쓴다.
+  final _tick = ValueNotifier<int>(0);
+
   @override
   void initState() {
     super.initState();
+    _graph.addListener(_onGraph);
     _load();
   }
+
+  @override
+  void dispose() {
+    _graph.removeListener(_onGraph);
+    _graph.dispose();
+    _tick.dispose();
+    super.dispose();
+  }
+
+  /// 올린 브랜치가 바뀌면 `그래프에 없는 PR` 칩도 다시 계산한다.
+  void _onGraph() {
+    if (mounted) setState(() {});
+  }
+
+  void _select(int? number) {
+    setState(() => _selected = number);
+    _tick.value++;
+  }
+
+  /// 그래프 영역 높이 상한. 작은 화면(창 높이가 낮을 때)에서는 줄여 아래 내용이 밀려나지 않게 한다.
+  double _cardMax(BuildContext context) => (MediaQuery.sizeOf(context).height * .45).clamp(200.0, 300.0);
+
+  /// 그래프를 창 전체로 크게 본다(사이드바가 아니라 전체 화면). 닫으면 카드로 돌아오고, 올린 브랜치는 그대로다.
+  Future<void> _openFullscreen(BranchHistory h, List<PullCi> pulls, Map<String, PullCi> byHead) => showDialog<void>(
+        context: context,
+        useSafeArea: false,
+        builder: (dialogContext) => Dialog.fullscreen(
+          child: ValueListenableBuilder<int>(
+            valueListenable: _tick,
+            builder: (context, _, _) {
+              final current = _current(pulls);
+              return SafeArea(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 10, 6),
+                    child: Row(spacing: 10, children: [
+                      const Text('브랜치 흐름', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: C.text)),
+                      if (_user != null) Flexible(child: Text('GitHub: $_user', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: C.muted))),
+                      const Spacer(),
+                      IconButton(key: const ValueKey('graph-close'), tooltip: '닫기', icon: const Icon(Icons.close), onPressed: () => Navigator.pop(dialogContext)),
+                    ]),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 6, 20, 20),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
+                        BranchGraph(
+                          history: h,
+                          pulls: byHead,
+                          selected: current?.head,
+                          onSelect: (head) => _select(byHead[head]?.number),
+                          controller: _graph,
+                          maxHeight: max(240.0, MediaQuery.sizeOf(context).height - 260),
+                        ),
+                        const GraphLegend(),
+                        if (current != null)
+                          Text('고른 PR · #${current.number} ${current.title} · ${current.head} → ${current.base} · CI ${ciStates[current.state]!.$1}',
+                              style: const TextStyle(fontSize: 13, color: C.text2)),
+                      ]),
+                    ),
+                  ),
+                ]),
+              );
+            },
+          ),
+        ),
+      );
 
   Future<void> _load() async {
     setState(() => _loading = true);
@@ -129,54 +205,71 @@ class _CiPanelState extends State<CiPanel> {
     final h = widget.history;
     // GitHub 저장소가 아니면 PR 이야기는 없으니 그래프만 둔다(그래프도 없으면 패널을 숨긴다)
     if (r case CiUnavailable(reason: CiUnavailableReason.notGitHub)) {
-      return h == null ? const SizedBox.shrink() : Panel(title: '브랜치 흐름', child: BranchGraph(history: h));
+      return h == null
+          ? const SizedBox.shrink()
+          : Panel(
+              title: '브랜치 흐름',
+              child: BranchGraph(history: h, controller: _graph, maxHeight: _cardMax(context), onFullscreen: () => _openFullscreen(h, const [], const {})),
+            );
     }
     final pulls = r is CiPulls ? r.pulls : const <PullCi>[];
     final current = _current(pulls);
     final byHead = {for (final p in pulls) p.head: p};
-    final lanes = {if (h != null) for (final b in h.branches) b.name};
+    final lanes = h == null ? <String>{} : graphLaneNames(h, byHead, pinned: _graph.pinned).toSet();
     // 그래프에서 고를 수 없는 PR(그래프에 없는 브랜치, 또는 그래프가 없을 때 전부)은 칩으로 고른다
     final chips = [for (final p in pulls) if (h == null || byHead[p.head]?.number != p.number || !lanes.contains(p.head)) p];
     final counts = {for (final s in [CiState.failed, CiState.running, CiState.passed]) s: pulls.where((p) => p.state == s).length};
-    return Panel(
-      title: h == null ? 'PR과 CI' : '브랜치 흐름',
-      subtitle: _user == null ? null : 'GitHub: $_user',
-      padding: EdgeInsets.zero,
-      actions: [
+    // 좁으면(작은 창) 제목 줄에 칩·버튼이 다 못 들어가니, 그것들은 본문 맨 위로 내리고 제목 줄에는 전체 화면 아이콘만 둔다
+    return LayoutBuilder(builder: (context, box) {
+      final compact = box.maxWidth < 780;
+      final controls = <Widget>[
         for (final MapEntry(key: state, value: n) in counts.entries)
           if (n > 0) _CountChip(state, n),
         Btn('새로고침', small: true, onPressed: _loading ? null : _load),
         if (_user != null) Btn('연동 해제', small: true, ghost: true, onPressed: _loading ? null : _logout),
-      ],
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: [
-          if (h != null) ...[
-            BranchGraph(
-              history: h,
-              pulls: byHead,
-              selected: current?.head,
-              onSelect: (head) => setState(() => _selected = byHead[head]?.number),
-            ),
-            const GraphLegend(),
+      ];
+        return Panel(
+          title: h == null ? 'PR과 CI' : '브랜치 흐름',
+          subtitle: _user == null ? null : 'GitHub: $_user',
+          padding: EdgeInsets.zero,
+          actions: [
+            if (!compact) ...controls,
           ],
-          switch (r) {
-            null => const LinearProgressIndicator(),
-            CiUnavailable(:final reason) => _unavailable(reason),
-            CiPulls() when pulls.isEmpty => const Text('열린 PR이 없어요', style: TextStyle(color: C.muted)),
-            CiPulls() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
-                if (chips.isNotEmpty && (h != null || pulls.length > 1))
-                  Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    Text(h == null ? '열린 PR' : '그래프에 없는 PR', style: const TextStyle(fontSize: 12.5, color: C.muted)),
-                    for (final p in chips) _chip(p, selected: p.number == current?.number),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: [
+              // 좁으면 칩·버튼을 제목 줄 대신 여기에 줄바꿈으로 둔다
+              if (compact) Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: controls),
+              if (h != null) ...[
+                BranchGraph(
+                  history: h,
+                  pulls: byHead,
+                  selected: current?.head,
+                  onSelect: (head) => _select(byHead[head]?.number),
+                  controller: _graph,
+                  maxHeight: _cardMax(context),
+                  onFullscreen: () => _openFullscreen(h, pulls, byHead),
+                ),
+                const GraphLegend(),
+              ],
+              switch (r) {
+                null => const LinearProgressIndicator(),
+                CiUnavailable(:final reason) => _unavailable(reason),
+                CiPulls() when pulls.isEmpty => const Text('열린 PR이 없어요', style: TextStyle(color: C.muted)),
+                CiPulls() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
+                    if (chips.isNotEmpty && (h != null || pulls.length > 1))
+                      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                        Text(h == null ? '열린 PR' : '그래프에 없는 PR', style: const TextStyle(fontSize: 12.5, color: C.muted)),
+                        for (final p in chips) _chip(p, selected: p.number == current?.number),
+                      ]),
+                    // 안 고른 PR 도 만들어 두어, 다른 PR 을 봤다 돌아와도 원인 분석 결과가 그대로 남게 한다
+                    for (final p in pulls) Visibility(visible: p.number == current?.number, maintainState: true, child: _pull(p)),
                   ]),
-                // 안 고른 PR 도 만들어 두어, 다른 PR 을 봤다 돌아와도 원인 분석 결과가 그대로 남게 한다
-                for (final p in pulls) Visibility(visible: p.number == current?.number, maintainState: true, child: _pull(p)),
-              ]),
-          },
-        ]),
-      ),
-    );
+              },
+            ]),
+          ),
+        );
+    });
   }
 
   Widget _chip(PullCi p, {required bool selected}) {
@@ -184,7 +277,7 @@ class _CiPanelState extends State<CiPanel> {
     return InkWell(
       key: ValueKey('pull-${p.number}'),
       borderRadius: BorderRadius.circular(8),
-      onTap: () => setState(() => _selected = p.number),
+      onTap: () => _select(p.number),
       child: Container(
         padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
         decoration: BoxDecoration(

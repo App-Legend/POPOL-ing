@@ -50,10 +50,14 @@ class GraphCommit {
 
 /// 브랜치 흐름 그래프에 그릴 브랜치와 커밋.
 class BranchHistory {
-  const BranchHistory({required this.branches, required this.commits, this.current});
+  const BranchHistory({required this.branches, required this.commits, this.current, this.lastCommits = const {}});
 
-  /// `main`·`dev` 먼저, 나머지는 최근 커밋 순으로 이름 최대 10개. 로컬과 `origin/` 의 끝이 다르면 같은 이름으로 둘 다 든다.
+  /// `main`·`dev` 먼저, 나머지는 최근 커밋 순으로 이름 최대 [GitAdapter.maxBranches]개(지금 브랜치는 늘 든다).
+  /// 로컬과 `origin/` 의 끝이 다르면 같은 이름으로 둘 다 든다. 이 중 어느 것을 그래프 줄로 그리고 어느 것을 `이외 브랜치` 목록으로 보낼지는 화면이 정한다.
   final List<({String name, String tip})> branches;
+
+  /// 브랜치 이름 → 그 브랜치의 마지막 커밋 시각(로컬과 `origin/` 중 더 최근). `이외 브랜치` 목록을 최신순으로 보이는 데 쓴다.
+  final Map<String, DateTime> lastCommits;
 
   /// 오래된 것 먼저. 부모가 자식보다 앞에 온다.
   final List<GraphCommit> commits;
@@ -158,7 +162,10 @@ class GitAdapter {
     }
   }
 
-  /// 최근 30일, 브랜치 최대 10개, 커밋 최대 300개. 저장소가 아니거나 읽지 못하면 null.
+  /// 읽는 브랜치 이름의 최대 개수. 그래프에는 이 중 일부만 줄로 그리고 나머지는 `이외 브랜치` 목록에 둔다.
+  static const maxBranches = 20;
+
+  /// 최근 30일, 브랜치 최대 [maxBranches]개, 커밋 최대 300개. 저장소가 아니거나 읽지 못하면 null.
   Future<BranchHistory?> history(String folder) async {
     try {
       if (!await _isProjectRepository(folder) || await _hasLocalConfig(folder, _readCommands)) return null;
@@ -180,11 +187,15 @@ class GitAdapter {
       int rank(String n) => n == 'main' ? 0 : n == 'dev' ? 1 : 2;
       final names = tips.keys.toList()
         ..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : times[b]! - times[a]!);
+      final current = (await _git(folder, ['symbolic-ref', '-q', '--short', 'HEAD']))?.trim();
+      final picked = names.take(maxBranches).toList();
+      // 지금 브랜치는 오래됐어도 빠지지 않게, 꼴찌 자리를 내준다
+      if (current != null && current.isNotEmpty && tips.containsKey(current) && !picked.contains(current)) picked[picked.length - 1] = current;
       final branches = [
-        for (final n in names.take(10))
+        for (final n in picked)
           for (final tip in tips[n]!) (name: n, tip: tip),
       ];
-      final current = (await _git(folder, ['symbolic-ref', '-q', '--short', 'HEAD']))?.trim();
+      final lastCommits = {for (final n in picked) n: DateTime.fromMillisecondsSinceEpoch(times[n]! * 1000)};
       if (branches.isEmpty) return BranchHistory(branches: const [], commits: const [], current: current);
       final log = await _git(folder, [
         'log', '--date-order', '--reverse', '--since=30.days.ago', '--max-count=300', '-z',
@@ -202,7 +213,7 @@ class GitAdapter {
           subject: f[3],
         ));
       }
-      return BranchHistory(branches: branches, commits: commits, current: current?.isEmpty ?? true ? null : current);
+      return BranchHistory(branches: branches, commits: commits, current: current?.isEmpty ?? true ? null : current, lastCommits: lastCommits);
     } on Object {
       return null;
     }
