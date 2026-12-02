@@ -359,6 +359,48 @@ void main() {
       expect(find.text('확인 필요 · Docker 가 꺼져 있어 아무 항목도 시작하지 않았어요'), findsOneWidget);
     });
 
+    testWidgets('설정 파일이 깨졌으면 머리에 설정 오류와 줄 번호를 보이고, 실행 항목이 없다고 하지 않는다 (#120)', (tester) async {
+      projects = FakeProjectRepository(projects: [
+        Project(
+          id: 'broken',
+          name: 'broken',
+          folderPath: '/p/broken',
+          registeredAt: DateTime(2026, 12, 2),
+          configIssues: const [
+            ConfigIssue(path: '', line: 4, message: '목록을 닫는 `]`가 없어요.'),
+            ConfigIssue(path: 'services[0].id', message: 'id 가 비었어요.'),
+          ],
+        ),
+      ]);
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), id: 'broken'));
+      expect(find.text('설정 오류'), findsOneWidget);
+      expect(find.text('설정 파일에 고칠 곳이 있어요. 아래 안내를 보고 설정 탭에서 고쳐 주세요.'), findsOneWidget);
+      expect(find.text('설정 파일에 문제가 있어 실행할 수 없어요: 4번째 줄: 목록을 닫는 `]`가 없어요. 외 1개'), findsOneWidget);
+      expect(find.textContaining('실행 항목이 아직 없어요'), findsNothing);
+      expect(find.text('실행 항목 없음'), findsNothing);
+    });
+
+    testWidgets('설정 탭에서는 위쪽 설정 오류 안내를 숨긴다. 설정 탭이 모두 보여 줘서 (#120)', (tester) async {
+      projects = FakeProjectRepository(projects: [
+        Project(
+          id: 'broken',
+          name: 'broken',
+          folderPath: '/p/broken',
+          registeredAt: DateTime(2026, 12, 2),
+          configIssues: const [ConfigIssue(path: '', line: 4, message: '목록을 닫는 `]`가 없어요.')],
+        ),
+      ]);
+      await pumpScreen(
+        tester,
+        dashboard(FakeOrchestrator(projects), id: 'broken', tabs: [ProjectTab(id: 'settings', label: '설정', order: 1, build: (_, _) => const Text('설정 탭 내용'))]),
+      );
+      expect(find.textContaining('설정 파일에 문제가 있어 실행할 수 없어요'), findsOneWidget);
+      await tester.tap(find.text('설정'));
+      await tester.pumpAndSettle();
+      expect(find.text('설정 탭 내용'), findsOneWidget);
+      expect(find.textContaining('설정 파일에 문제가 있어 실행할 수 없어요'), findsNothing);
+    });
+
     testWidgets('같은 Compose 파일의 Docker 항목은 한 묶음, 카드에 Docker · 포트 (#178)', (tester) async {
       projects = FakeProjectRepository(projects: [
         Project(
