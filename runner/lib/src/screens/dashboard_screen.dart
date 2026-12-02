@@ -318,7 +318,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final end = widget.endOutside!;
     String names(Iterable<(ServiceConfig, int)> xs) => [for (final (s, pid) in xs) '${s.id} (PID $pid)'].join(', ');
     if (!await _confirmEnd('터미널에서 켠 ${names(items)}을 끌까요?',
-        '포폴링이 띄운 게 아니라 터미널 등에서 켠 프로그램이에요. 끄기 직전에 같은 명령·같은 폴더의 그 프로그램이 맞는지 다시 확인해요. 그 창에서 저장하지 않은 내용이 있으면 사라질 수 있어요.',
+        '저장하지 않은 내용은 사라질 수 있어요.',
         '끄기')) {
       return false;
     }
@@ -327,7 +327,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (stuck.isNotEmpty &&
         mounted &&
         await _confirmEnd('${names([for (final i in stuck) items[i]])}이 꺼지지 않았어요',
-            '강제로 끌까요? 프로그램이 정리할 틈 없이 바로 꺼져서 저장하지 않은 내용이나 작업 중인 데이터가 사라질 수 있어요.', '강제 종료')) {
+            '강제로 끌까요? 정리할 틈 없이 바로 꺼져서 저장하지 않은 내용은 사라질 수 있어요.', '강제 종료')) {
       for (final i in stuck) {
         results[i] = await end(_ref(items[i].$1), force: true);
       }
