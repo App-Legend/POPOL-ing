@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:popoling_core/models.dart';
 
+import 'env_refs.dart';
+
 /// `docker` 명령을 셸 없이 인자 배열로 실행한다. 테스트에서는 [run]·[start] 를 바꿔 끼운다.
 class DockerCli {
   DockerCli({this.executable = 'docker', RunProcess? run, StartProcess? start})
@@ -114,20 +116,8 @@ String maskSecrets(String text, Iterable<String> secrets) {
   return out;
 }
 
-/// `.env` 파일의 값들. 파일이 없거나 읽을 수 없으면 빈 목록.
-List<String> readEnvValues(String path) {
-  try {
-    final file = File(path);
-    if (!file.existsSync()) return const [];
-    return [
-      for (final line in file.readAsLinesSync())
-        if (!line.trimLeft().startsWith('#') && line.contains('='))
-          line.substring(line.indexOf('=') + 1).trim().replaceAll(RegExp(r'''^["']|["']$'''), ''),
-    ].where((v) => v.isNotEmpty).toList();
-  } on FileSystemException {
-    return const [];
-  }
-}
+/// `.env` 파일의 값들(빈 값 제외). 파일이 없거나 읽을 수 없으면 빈 목록. 읽는 규칙은 [readEnvMap] 하나만 쓴다.
+List<String> readEnvValues(String path) => [for (final v in readEnvMap(path).values) if (v.isNotEmpty) v];
 
 /// 프로세스의 stdout·stderr 를 줄 단위로 합쳐 흘려보낸다. 둘 다 끝나면 닫힌다.
 Stream<String> processLines(Process process) {
