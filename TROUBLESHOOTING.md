@@ -15,6 +15,13 @@
 
 ---
 
+## 터미널에서 직접 켠 Flutter 앱을 포폴링이 `중지`로 보이고 [시작]하면 하나 더 뜸
+
+- **날짜:** 2026-12-02
+- **문제:** 프로젝트 폴더(`app/`)에서 터미널로 `flutter run -d mac`을 켜 둔 채 포폴링을 보면 항목·머리·개발 홈 카드가 모두 `중지`다. [시작]·[전체 실행]을 누르면 같은 앱이 하나 더 뜬다.
+- **원인:** 포폴링은 "이미 켜져 있다"를 포트로만 알았다(`PortProbe.whoUses`). Flutter 데스크톱 앱 항목은 포트가 없어 검사할 게 없었고, 포폴링이 띄운 프로세스(`_running`)만 켜진 것으로 셌다. 터미널에서 친 명령은 `ps`에 `dart … flutter_tools.snapshot run -d mac`처럼 보여 설정의 `flutter run`과 글자로 같지도 않다.
+- **해결:** `runner/lib/src/process/posix_process_launcher.dart`의 `findRunning`: `ps -axo pid=,args=`에서 명령 이름이 들어 있고 설정의 나머지 인자가 순서대로 있는 프로세스를 고른 뒤(`looksLike`), `lsof -a -d cwd`로 작업 폴더가 항목 폴더와 같은 것만 남긴다. `runner_orchestrator.dart`가 포트 없는 항목을 시작하기 전과 `checkExternal`·`recheckOutside`(앱을 켤 때, 개발 홈·프로젝트 화면 새로고침 `Cmd R`·`F5`)에서 이를 불러, 찾으면 새로 띄우지 않고 `준비 완료`로 알린다(화면은 `이미 켜져 있음 · 터미널`과 PID, 끄는 버튼 없음). Windows는 다른 프로세스의 작업 폴더를 쉽게 못 읽어 아직 찾지 않는다(`windows_process_launcher.dart`의 `shortcut:`). 개발 홈 단축키는 `core/`의 `OutsideRunCheck`로 `catalog/`가 부른다.
+
 ## macOS CI에서 "앱 쪽 파이프가 끊겨도 중계와 서비스는 계속 돈다"가 가끔 실패
 
 - **날짜:** 2026-11-29

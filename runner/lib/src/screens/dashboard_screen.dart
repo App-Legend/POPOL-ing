@@ -38,6 +38,8 @@ class DashboardScreen extends StatefulWidget {
     this.usage,
     this.forget,
     this.unknownPid,
+    this.externalPid,
+    this.checkExternal,
     this.dockerDown,
   });
 
@@ -77,6 +79,12 @@ class DashboardScreen extends StatefulWidget {
 
   /// `확인 불가` 항목의 기록에 남은 PID. 사용자가 직접 찾아보게 알려 준다.
   final int? Function(ItemRef item)? unknownPid;
+
+  /// 터미널 등 포폴링 밖에서 이미 켜 둔 항목의 PID. 아니면 null.
+  final int? Function(ItemRef item)? externalPid;
+
+  /// 포트 없는 항목이 포폴링 밖에서 켜져 있는지 다시 본다. 화면을 열 때와 새로고침(F5) 때 부른다.
+  final Future<void> Function(String projectId)? checkExternal;
 
   /// 마지막 전체 실행이 Docker 가 꺼져 있어 아무것도 띄우지 않았는지(AT-08). 없으면 늘 false.
   final bool Function(String projectId)? dockerDown;
@@ -179,6 +187,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         setState(() => _summary = summary);
       }
     });
+    unawaited(widget.checkExternal?.call(_id));
     widget.runner.lastRun(_id).then((s) {
       if (mounted && _summary == null) setState(() => _summary = s);
     }, onError: (_) {});
@@ -193,6 +202,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (widget.usage case final usage? when usage.viewing == _viewing) usage.viewing = null;
     super.dispose();
   }
+
+  /// 터미널 등 포폴링 밖에서 이미 켜져 있는 항목.
+  bool _external(ServiceConfig s) => widget.externalPid?.call(_ref(s)) != null;
 
   List<ServiceConfig> get _services => _project?.config?.services ?? const [];
 
@@ -372,7 +384,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         (p.config?.git.pullBeforeRun ?? false) &&
         !_services.any((s) => isUp(widget.runner.stateOf(_ref(s))));
     final raw = [for (final s in _services) widget.runner.stateOf(_ref(s))];
-    final anyUp = raw.any(isUp);
+    // 터미널에서 켠 항목(준비 완료로 보임)은 요약에서는 켜진 것으로 세지만 [전체 종료]로 끌 수 없으니 anyUp 에서 뺀다.
+    final anyUp = [for (final s in _services) if (!_external(s)) widget.runner.stateOf(_ref(s))].any(isUp);
     // [전체 종료]는 원격 항목을 멈추지 않아 연결됨으로 남는다. 띄운 항목이 없으면 연결됨은 실행 중으로 세지 않는다(catalog 와 같은 기준).
     final states = anyUp ? raw : [for (final s in raw) s == ItemState.connected ? ItemState.stopped : s];
     final alerts = _alerts(p, waitingPull);
@@ -388,21 +401,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
           widget.tabs[_tab - 1].build(context, _id),
       ],
     );
-    return _shortcuts(page, allBusy);
+    return _shortcuts(page);
   }
 
-  /// 단축키(§9 공통 틀, AT-36): 전체 실행·전체 종료·헬스체크 다시 검사. macOS 는 Cmd, Windows 는 Ctrl.
+  /// 단축키(§9 공통 틀, AT-36): 전체 종료·새로고침. macOS 는 Cmd, Windows 는 Ctrl.
+  /// 전체 실행은 단축키를 두지 않는다. `Cmd R` 을 새로고침으로 알고 눌렀다가 항목이 다 켜지면 안 된다.
   /// 확인 창이 뜨면 포커스가 창으로 넘어가 여기까지 오지 않는다.
-  Widget _shortcuts(Widget child, bool allBusy) {
-    void run() {
-      if (!allBusy && _services.isNotEmpty) _runAll();
-    }
-
+  Widget _shortcuts(Widget child) {
     void stop() {
       if (!_busy.contains('stopAll') && _services.isNotEmpty) _stopAll();
     }
 
     void recheck() {
+      unawaited(widget.checkExternal?.call(_id));
       if (widget.qa == null) return;
       if (_tab == 0) {
         _recheck.value++;
@@ -415,8 +426,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyR, meta: true): run,
-        const SingleActivator(LogicalKeyboardKey.keyR, control: true): run,
+        const SingleActivator(LogicalKeyboardKey.keyR, meta: true): recheck,
+        const SingleActivator(LogicalKeyboardKey.keyR, control: true): recheck,
         const SingleActivator(LogicalKeyboardKey.period, meta: true): stop,
         const SingleActivator(LogicalKeyboardKey.period, control: true): stop,
         const SingleActivator(LogicalKeyboardKey.f5): recheck,
@@ -475,7 +486,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               if (_busy.contains('all') && _control != null)
                 _bigButton('시작 취소', Icons.close, _busy.contains('cancel') ? null : () => _cancelRun(_control!), quiet: true)
               else if (!anyUp || allBusy)
-                _bigButton('전체 실행', Icons.play_arrow, allBusy || _services.isEmpty ? null : _runAll, hint: _key('R')),
+                // 모두 터미널에서 켜져 있으면 띄울 게 없다
+                _bigButton('전체 실행', Icons.play_arrow, allBusy || _services.isEmpty || _services.every(_external) ? null : _runAll),
               // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 [전체 종료]는 테두리형으로(목업 v2 3b).
               if (anyUp || allBusy)
                 _bigButton('전체 종료', Icons.stop, _busy.contains('stopAll') || _services.isEmpty ? null : _stopAll, quiet: summary.tone == C.bad, hint: _key('.')),
@@ -627,6 +639,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Btn('${portOwnerName(usage)} 종료하고 ${s.id} 시작', small: true, onPressed: busy ? null : () => _endOutsider(s, usage)),
       ]);
     }
+    if (widget.externalPid?.call(item) case final pid?) {
+      return _notice(C.ok, '${s.id} · 터미널 등에서 이미 켜져 있어요 (PID $pid). 포폴링이 띄운 게 아니라서 여기서 끄지 않아요. 그 창에서 끈 뒤 새로고침(F5)하면 다시 켤 수 있어요.', const []);
+    }
     if (state == ItemState.unknown) {
       // 남의 프로세스일 수 있으니 끄는 버튼은 주지 않는다(AT-07). 화면에 OS 분기를 두지 않으려고 두 도구 이름을 함께 쓴다.
       final pid = widget.unknownPid?.call(item);
@@ -752,7 +767,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         !isUp(state) &&
         !state.isFailure &&
         (_summary?.items.any((r) => r.item == item && r.outcome == ItemOutcome.skipped) ?? false);
+    final external = _external(s);
     final Widget action = switch (s) {
+      _ when external => const SizedBox.shrink(), // 포폴링이 띄운 게 아니라 켜고 끌 수 없다
       RemoteService() => Btn('다시 확인', small: true, onPressed: busy ? null : () => _start(s)),
       _ => _Toggle(
           on: isUp(state) || state == ItemState.stopping,
@@ -789,7 +806,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
               action,
             ]),
             const SizedBox(height: 2),
-            if (state == ItemState.unknown)
+            if (external)
+              _dotLabel(const StatusChip('이미 켜져 있음 · 터미널', C.ok))
+            else if (state == ItemState.unknown)
               Tooltip(message: '포폴링이 띄운 프로그램인지 확인할 수 없어 끄지 않았어요. 위 안내를 봐 주세요.', child: _dotLabel(stateChip(state)))
             else
               _dotLabel(skipped ? const StatusChip('건너뜀', C.idle) : stateChip(state)),
@@ -875,9 +894,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (s.items.where((r) => r.outcome == outcome).length case final n when n > 0) '$label $n',
       ].join(' · ');
 
-  /// 예: `26.12.1 17:56`
+  /// 예: `12월 1일 17:56`, 올해가 아니면 `25년 12월 1일 17:56`
   static String _time(DateTime t) =>
-      '${t.year % 100}.${t.month}.${t.day} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+      '${t.year == DateTime.now().year ? '' : '${t.year % 100}년 '}${t.month}월 ${t.day}일 ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
   static Widget _notice((Color, Color) tone, String text, List<Widget> actions) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

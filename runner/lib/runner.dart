@@ -94,6 +94,8 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
       usage: real ? usage : null,
       forget: real ? orchestrator.forget : null,
       unknownPid: real ? orchestrator.unknownPid : null,
+      externalPid: real ? orchestrator.externalPid : null,
+      checkExternal: real ? orchestrator.checkExternal : null,
       dockerDown: real ? orchestrator.dockerDown : null,
     );
   });

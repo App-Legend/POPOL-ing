@@ -23,7 +23,7 @@ typedef LiveProcess = ({ItemRef item, ProcessService service, RunningProcess pro
 /// - 다른 기능의 구현은 함수로 받아 처음 쓸 때 꺼낸다(`AppRegistry` 약속: 등록이 다 끝난 뒤 꺼낸다).
 /// - 항목마다 시작은 한 번에 하나만 돈다. 시작하는 중에 멈추면 그 시작은 상태를 바꾸지 않고 끝난다.
 /// - 마지막 전체 실행 결과와 띄운 프로세스는 [store] 에 남긴다. 앱을 다시 켰을 때 되살리는 건 복구(FR-11)가 한다.
-class RunnerOrchestrator implements Orchestrator, RunControl {
+class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck {
   RunnerOrchestrator({
     required this.projects,
     required this.launcher,
@@ -90,6 +90,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
   /// `확인 불가` 항목 → 기록의 PID.
   final _unknownPids = <ItemRef, int>{};
 
+  /// 터미널 등 포폴링 밖에서 이미 켜 둔 포트 없는 항목 → 그 PID. 상태는 `준비 완료`로 알리고(홈 카드가 실행 중으로 센다), 끄지 않는다.
+  final _externalPids = <ItemRef, int>{};
+
   /// 아직 정리가 끝나지 않은 시작. 멈춰서 [_ups] 에서 빠진 것도 들어 있다.
   final _inFlight = <Future<void>>{};
 
@@ -115,6 +118,51 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
 
   /// `확인 불가` 항목의 기록에 남은 PID. 사용자가 활동 모니터·작업 관리자에서 직접 찾아보게 알려 준다(#102).
   int? unknownPid(ItemRef item) => stateOf(item) == ItemState.unknown ? _unknownPids[item] : null;
+
+  /// 포폴링 밖(터미널 등)에서 이미 켜져 있는 항목의 PID. 아니면 null.
+  int? externalPid(ItemRef item) => stateOf(item) == ItemState.ready ? _externalPids[item] : null;
+
+  @override
+  Future<void> recheckOutside() async {
+    final List<Project> all;
+    try {
+      all = await projects().listProjects();
+    } on Object {
+      return;
+    }
+    for (final p in all) {
+      await checkExternal(p.id);
+    }
+  }
+
+  /// 포트 없는 프로세스 항목 중 꺼져 있는 것이 포폴링 밖에서 켜져 있는지 다시 본다. 프로젝트 화면을 열 때·새로고침 때 부른다.
+  /// 켜져 있으면 `준비 완료`(이미 켜져 있음)로, 그사이 꺼졌으면 `중지`로 돌린다. 예외를 던지지 않는다.
+  Future<void> checkExternal(String projectId) async {
+    try {
+      final project = await _project(projectId, checkConfig: false);
+      for (final s in project.config?.services ?? const <ServiceConfig>[]) {
+        if (s is! ProcessService || s.ports.isNotEmpty) continue;
+        final item = _ref(project, s);
+        final external = externalPid(item) != null;
+        if (!external && (stateOf(item) != ItemState.stopped || _running.containsKey(item) || _starting.containsKey(item))) continue;
+        final cwd = _inside(project.folderPath, s.cwd);
+        final pid = cwd == null ? null : await processes.findRunning(s.command, workingDirectory: cwd);
+        if (pid != null) {
+          if (_externalPids[item] != pid || !external) _markExternal(item, pid);
+        } else if (external) {
+          _set(item, ItemState.stopped);
+        }
+      }
+    } on Object {
+      return;
+    }
+  }
+
+  void _markExternal(ItemRef item, int pid) {
+    _externalPids[item] = pid;
+    _launched.remove(item); // 포폴링이 띄운 게 아니니 앱을 닫을 때 끌 목록에 넣지 않는다
+    _set(item, ItemState.ready, reason: '터미널 등에서 이미 켜져 있어요 (PID $pid).');
+  }
 
   /// 마지막 [전체 실행]이 Docker 가 꺼져 있어 아무것도 띄우지 않았는지. Docker 항목이 뜨면 풀린다.
   bool dockerDown(String projectId) => _dockerDown.contains(projectId);
@@ -171,6 +219,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
     }
     await _recoverCompose();
     await _recoverDockerDown();
+    await recheckOutside();
   }
 
   /// 앱을 다시 켜도 마지막 [전체 실행]이 Docker 꺼짐으로 막혔으면 그대로 알린다(AT-08). 못 읽으면 알리지 않는다.
@@ -636,6 +685,17 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
     final cwd = _inside(project.folderPath, service.cwd);
     if (cwd == null) return _fail(item, '작업 폴더를 찾을 수 없거나 프로젝트 폴더 밖이에요: ${service.cwd}');
 
+    // 포트가 없으면 포트 검사로는 터미널에서 먼저 켠 것을 알 수 없다. 같은 폴더의 같은 명령을 찾는다.
+    if (service.ports.isEmpty) {
+      final pid = await processes.findRunning(service.command, workingDirectory: cwd);
+      if (cancel.isCompleted) return _cancelled(item);
+      if (pid != null) {
+        _markExternal(item, pid);
+        // 켜져 있는 건 맞으니 실패로 세지 않는다. 두 개가 뜨지 않게 새로 띄우지만 않는다.
+        return ItemResult(item: item, outcome: ItemOutcome.ok, reason: '터미널 등에서 이미 켜져 있어서 새로 띄우지 않았어요.');
+      }
+    }
+
     final env = <String, String>{};
     final secrets = <String>[]; // 로그에서 가릴 값은 .env 에서 읽은 것만(env 는 설정 파일 값이라 비밀이 아니다)
     if (service.envFile case final envFile?) {
@@ -792,6 +852,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
   }
 
   Future<ItemResult> _halt(String projectId, ServiceConfig service, ItemRef item) async {
+    if (externalPid(item) != null) {
+      return ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '터미널 등에서 켠 거라 포폴링이 끄지 않았어요. 그 창에서 꺼 주세요.');
+    }
     if (stateOf(item) == ItemState.unknown) {
       return ItemResult(item: item, outcome: ItemOutcome.failed, reason: '포폴링이 띄운 것인지 확인할 수 없어 멈추지 않았어요.');
     }
@@ -894,6 +957,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl {
 
   void _set(ItemRef item, ItemState state, {String? reason, int? exitCode, FailureCause? cause}) {
     _states[item] = state;
+    if (state != ItemState.ready) _externalPids.remove(item);
     if (state == ItemState.ready && _launched[item] is ComposeService) _dockerDown.remove(item.projectId);
     if (cause == null) {
       _causes.remove(item);

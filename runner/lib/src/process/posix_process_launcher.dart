@@ -68,6 +68,27 @@ class PosixProcessLauncher implements ProcessLauncher {
       return const Unverified(); // 확인하지 못했으면 내 것이라고 하지 않는다
     }
   }
+
+  @override
+  Future<int?> findRunning(List<String> command, {required String workingDirectory}) async {
+    try {
+      final ps = await Process.run('ps', ['-axo', 'pid=,args='], environment: {'LC_ALL': 'C'});
+      final pids = [
+        for (final line in (ps.stdout as String).split('\n'))
+          if (RegExp(r'^\s*(\d+)\s+(.*)$').firstMatch(line) case final m? when looksLike(m[2]!, command)) m[1]!,
+      ];
+      if (pids.isEmpty) return null;
+      // 명령만으로는 다른 프로젝트의 같은 명령과 구분이 안 되니 작업 폴더도 맞춰 본다.
+      final lsof = await Process.run('lsof', ['-a', '-d', 'cwd', '-p', pids.join(','), '-Fpn']);
+      final want = Directory(workingDirectory).resolveSymbolicLinksSync();
+      String? pid;
+      for (final line in (lsof.stdout as String).split('\n')) {
+        if (line.startsWith('p')) pid = line.substring(1);
+        if (line.startsWith('n') && line.substring(1) == want && pid != null) return int.tryParse(pid);
+      }
+    } catch (_) {}
+    return null;
+  }
 }
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

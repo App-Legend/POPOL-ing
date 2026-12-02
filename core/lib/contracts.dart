@@ -16,6 +16,7 @@ export 'contracts/item_launcher.dart';
 export 'contracts/llm_client.dart';
 export 'contracts/log_excerpt.dart';
 export 'contracts/orchestrator.dart';
+export 'contracts/outside_run_check.dart';
 export 'contracts/port_probe.dart';
 export 'contracts/project_analysis_store.dart';
 export 'contracts/project_analyzer.dart';

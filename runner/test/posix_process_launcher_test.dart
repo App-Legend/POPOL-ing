@@ -111,6 +111,25 @@ void main() {
     expect(lines.map((l) => l.text), ['got:']);
   });
 
+  test('findRunning: 같은 폴더에서 터미널로 켠 같은 명령의 PID, 다른 폴더나 다른 인자면 null', () async {
+    final other = Directory.systemTemp.createTempSync('posix_launcher_other');
+    addTearDown(() => other.deleteSync(recursive: true));
+    final p = await Process.start('sleep', ['417'], workingDirectory: tmp.path);
+    addTearDown(p.kill);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(await launcher.findRunning(['sleep', '417'], workingDirectory: tmp.path), p.pid);
+    expect(await launcher.findRunning(['sleep', '417'], workingDirectory: other.path), isNull);
+    expect(await launcher.findRunning(['sleep', '418'], workingDirectory: tmp.path), isNull);
+  });
+
+  test('looksLike: flutter 처럼 실제 명령줄이 달라도 이름과 인자가 순서대로 있으면 같은 명령', () {
+    const flutter = '/opt/flutter/bin/cache/dart-sdk/bin/dartvm --packages=x /opt/flutter/bin/cache/flutter_tools.snapshot run -d mac';
+    expect(looksLike(flutter, ['flutter', 'run']), isTrue);
+    expect(looksLike(flutter, ['flutter', 'test']), isFalse);
+    expect(looksLike('node server.js', ['npm', 'run', 'dev']), isFalse);
+    expect(looksLike('npm run dev', ['npm', 'run', 'dev']), isTrue);
+  });
+
   test('명령이 비어 있으면 ArgumentError', () {
     expect(() => launcher.start([], workingDirectory: cwd, log: log()), throwsArgumentError);
   });

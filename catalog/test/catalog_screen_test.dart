@@ -189,6 +189,20 @@ void main() {
     expect(field.focusNode.hasFocus, isTrue);
   });
 
+  testWidgets('Cmd R·Ctrl R·F5 는 터미널에서 켠 항목을 다시 찾게 한다(새로고침)', (tester) async {
+    final runner = _CountingCheck(FakeProjectRepository.withSamples());
+    await open(tester, runner: runner);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f5);
+    await tester.pump();
+    expect(runner.checks, 3);
+  });
+
   group('#44 실행 점검(FR-17)', () {
     testWidgets('오래된 카드에는 [실행 점검], 누르면 환경 점검 → 전체 실행 → 헬스체크', (tester) async {
       final repo = FakeProjectRepository.withSamples();
@@ -446,4 +460,13 @@ class _ThrowingOrchestrator extends FakeOrchestrator {
 
   @override
   Future<RunSummary> runAll(String projectId) async => throw StateError('실행기가 멈췄습니다');
+}
+
+class _CountingCheck extends FakeOrchestrator implements OutsideRunCheck {
+  _CountingCheck(super.projects);
+
+  var checks = 0;
+
+  @override
+  Future<void> recheckOutside() async => checks++;
 }

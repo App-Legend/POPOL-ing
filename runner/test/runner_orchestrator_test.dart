@@ -304,6 +304,32 @@ void main() {
     expect(await count('sleep 42'), 0);
   });
 
+  test('포트 없는 항목이 같은 폴더에서 이미 돌고 있으면(터미널로 켬) 띄우지 않고 이미 켜져 있음으로 둔다', () async {
+    final project = demo(tempProject(), extra: [const ProcessService(id: 'x', command: ['sleep', '43'])]);
+    final o = orchestrator(project, processes: _AttachOnly(const Gone(), running: 777));
+    const x = ItemRef(projectId: 'demo', serviceId: 'x');
+    final r = await o.start(x);
+    expect(r.outcome, ItemOutcome.ok, reason: '켜져 있는 건 맞으니 실패로 세지 않는다');
+    expect(o.stateOf(x), ItemState.ready, reason: '홈 카드가 실행 중으로 세게');
+    expect(o.externalPid(x), 777);
+    expect((await o.stop(x)).outcome, ItemOutcome.skipped, reason: '포폴링이 띄운 게 아니라 끄지 않는다');
+    expect(o.externalPid(x), 777);
+    expect(await o.stillUp(), isEmpty, reason: '앱을 닫을 때 끌 목록에 넣지 않는다');
+  });
+
+  test('checkExternal: 화면을 열 때 터미널에서 켠 항목을 찾고, 꺼지면 중지로 돌린다', () async {
+    final project = demo(tempProject(), extra: [const ProcessService(id: 'x', command: ['sleep', '44'])]);
+    final launcher = _AttachOnly(const Gone(), running: 778);
+    final o = orchestrator(project, processes: launcher);
+    const x = ItemRef(projectId: 'demo', serviceId: 'x');
+    await o.recheckOutside();
+    expect(o.externalPid(x), 778);
+    launcher.running = null;
+    await o.checkExternal('demo');
+    expect(o.stateOf(x), ItemState.stopped);
+    expect(o.externalPid(x), isNull);
+  });
+
   group('시작 취소·더 기다리기', () {
     /// a → b. b 는 a 가 준비돼야 시작한다.
     RunnerOrchestrator twoItems(ProcessService a, {String b = 'sleep 42', LogStore? logs}) {
@@ -1201,12 +1227,16 @@ class _SlowTailLogs extends LogStore {
 
 /// [attach] 결과만 정해 주는 실행기. 띄우지는 않는다.
 class _AttachOnly implements ProcessLauncher {
-  _AttachOnly(this.result);
+  _AttachOnly(this.result, {this.running});
 
   final AttachResult result;
+  int? running;
 
   @override
   Future<AttachResult> attach({required int pid, required DateTime startedAt, String? jobName}) async => result;
+
+  @override
+  Future<int?> findRunning(List<String> command, {required String workingDirectory}) async => running;
 
   @override
   Future<RunningProcess> start(List<String> command,

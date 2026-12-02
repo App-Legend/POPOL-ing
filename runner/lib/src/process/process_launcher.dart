@@ -30,6 +30,21 @@ abstract interface class ProcessLauncher {
   /// 앱을 다시 켜기 전에 띄운 기록([pid]·[startedAt]·[jobName])에 다시 붙는다.
   /// 그 프로세스가 내가 띄운 중계라고 증명될 때만 [Attached] 다. 예외를 던지지 않는다.
   Future<AttachResult> attach({required int pid, required DateTime startedAt, String? jobName});
+
+  /// [workingDirectory] 에서 [command] 가 이미 돌고 있으면(터미널에서 켠 것 등) 그 PID. 못 찾거나 확인할 수 없으면 null.
+  /// 포트가 없는 항목이 두 번 뜨지 않게 시작 전에 본다. 예외를 던지지 않는다.
+  Future<int?> findRunning(List<String> command, {required String workingDirectory});
+}
+
+/// 명령줄 [args] 가 [command] 를 띄운 것으로 보인다: 첫 칸의 이름이 들어 있고, 나머지 인자가 모두 순서대로 있다.
+/// 정확히 같을 수는 없다. `flutter run` 은 `dart … flutter_tools.snapshot run -d mac` 으로 보인다.
+bool looksLike(String args, List<String> command) {
+  if (command.isEmpty || !args.contains(command.first.split(RegExp(r'[/\\]')).last)) return false;
+  var i = 1;
+  for (final t in args.trim().split(RegExp(r'\s+')).skip(1)) {
+    if (i < command.length && t == command[i]) i++;
+  }
+  return i == command.length;
 }
 
 /// 프로세스 묶음(그룹·Job) 하나의 사용량. [cpu] 는 지금까지 쓴 CPU 시간 합, [memory] 는 지금 메모리(바이트).

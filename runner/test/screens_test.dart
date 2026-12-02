@@ -144,6 +144,14 @@ class _CrashOrchestrator extends FakeOrchestrator {
 }
 
 /// [unknown] 에 든 항목은 `확인 불가`. 멈추면 실패한다(남의 프로세스일 수 있다).
+/// 모든 항목이 준비 완료로 보이는 실행기(터미널에서 켠 항목은 준비 완료로 알린다).
+class _AllReady extends FakeOrchestrator {
+  _AllReady(super.projects);
+
+  @override
+  ItemState stateOf(ItemRef item) => ItemState.ready;
+}
+
 class _UnknownOrchestrator extends FakeOrchestrator {
   _UnknownOrchestrator(super.projects, this.unknown);
 
@@ -257,7 +265,7 @@ void main() {
     setUp(() => projects = FakeProjectRepository.withSamples());
 
     DashboardScreen dashboard(Orchestrator runner,
-            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
+            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, int? Function(ItemRef)? externalPid, Future<void> Function(String)? checkExternal, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
         DashboardScreen(
           projectId: id,
           projects: projects,
@@ -273,11 +281,15 @@ void main() {
           qa: qa,
           forget: forget,
           unknownPid: unknownPid,
+          externalPid: externalPid,
+          checkExternal: checkExternal,
           dockerDown: dockerDown,
         );
 
-    testWidgets('단축키: Cmd R 전체 실행, Cmd . 전체 종료, 확인 창이 떠 있으면 동작하지 않는다 (AT-36)', (tester) async {
-      await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
+    testWidgets('단축키: Cmd R 은 새로고침(전체 실행 아님), Cmd . 전체 종료, 확인 창이 떠 있으면 동작하지 않는다 (AT-36)', (tester) async {
+      final checked = <String>[];
+      final runner = FakeOrchestrator(projects);
+      await pumpScreen(tester, dashboard(runner, checkExternal: (id) async => checked.add(id)));
       Future<void> press(LogicalKeyboardKey key) async {
         await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
         await tester.sendKeyEvent(key);
@@ -288,11 +300,15 @@ void main() {
       showDialog<void>(context: tester.element(find.byType(DashboardScreen)), builder: (_) => const AlertDialog(content: Text('확인 창')));
       await tester.pumpAndSettle();
       await press(LogicalKeyboardKey.keyR);
-      expect(find.text('준비 완료'), findsNothing, reason: '확인 창이 떠 있으면 실행하지 않는다');
+      expect(checked, hasLength(1), reason: '확인 창이 떠 있으면 새로고침하지 않는다(처음 열 때 한 번만)');
       Navigator.of(tester.element(find.text('확인 창'))).pop();
       await tester.pumpAndSettle();
 
       await press(LogicalKeyboardKey.keyR);
+      expect(checked, hasLength(2));
+      expect(find.text('준비 완료'), findsNothing, reason: 'Cmd R 은 전체 실행이 아니다');
+      await tester.tap(find.text('전체 실행'));
+      await tester.pumpAndSettle();
       expect(find.text('준비 완료'), findsWidgets);
       await press(LogicalKeyboardKey.period);
       expect(find.text('준비 완료'), findsNothing);
@@ -599,6 +615,26 @@ void main() {
       expect(find.text('기록 지우고 다시 시작'), findsNothing);
     });
 
+    testWidgets('터미널에서 켠 항목은 이미 켜져 있음·PID 를 보여 주고 켜고 끄는 버튼이 없다, 화면을 열면 다시 확인한다', (tester) async {
+      final checked = <String>[];
+      await pumpScreen(
+        tester,
+        dashboard(FakeOrchestrator(projects),
+            externalPid: (item) => item == _web ? 777 : null, checkExternal: (id) async => checked.add(id)),
+      );
+      expect(checked, ['my-team-project']);
+      expect(find.text('이미 켜져 있음 · 터미널'), findsOneWidget);
+      expect(find.textContaining('터미널 등에서 이미 켜져 있어요 (PID 777)'), findsOneWidget);
+      expect(find.text('기록 지우고 다시 시작'), findsNothing);
+    });
+
+    testWidgets('모든 항목이 터미널에서 켜져 있으면 요약은 실행 중, [전체 실행]은 누를 수 없다', (tester) async {
+      await pumpScreen(tester, dashboard(_AllReady(projects), externalPid: (_) => 777));
+      expect(find.textContaining('실행 중 ·'), findsWidgets);
+      expect(find.text('중지'), findsNothing);
+      expect(tester.widget<ButtonStyleButton>(find.ancestor(of: find.text('전체 실행'), matching: find.bySubtype<ButtonStyleButton>())).onPressed, isNull);
+    });
+
     testWidgets('기록을 지울 수 없는 실행기면 [기록 지우고 다시 시작] 없이 안내만 보여 준다', (tester) async {
       await pumpScreen(tester, dashboard(_UnknownOrchestrator(projects, {_web})));
       expect(find.textContaining('web · 확인 불가'), findsOneWidget);
@@ -649,11 +685,13 @@ void main() {
           reason: '지금 보는 프로젝트를 맨 위에');
 
       // 카드가 떠 있어도 화면을 막지 않는다: 단축키가 듣는다
+      await tester.tap(find.text('전체 실행'));
+      await tester.pumpAndSettle();
       await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+      await tester.sendKeyEvent(LogicalKeyboardKey.period);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
       await tester.pumpAndSettle();
-      expect(find.text('준비 완료'), findsWidgets);
+      expect(find.text('준비 완료'), findsNothing);
       expect(find.byKey(const ValueKey('usage-panel')), findsOneWidget);
 
       await tester.tap(icon);
