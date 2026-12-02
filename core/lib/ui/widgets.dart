@@ -1,5 +1,6 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 
 import '../contracts/port_probe.dart';
 import '../models/probe.dart';
@@ -72,6 +73,9 @@ class AppPage extends StatelessWidget {
 }
 
 /// 지금 맨 위 화면의 라우트 이름. [AppShell] 의 메뉴가 고른 항목을 표시할 때 쓴다.
+///
+/// 값은 항상 지금 하던 일이 끝난 뒤(마이크로태스크) 바꾼다. Navigator 가 화면을 그리는 도중(첫 화면은 프레임 밖)에
+/// 알려 오면 메뉴를 바로 다시 그릴 수 없어서. 프레임 단계로 판단하면 Flutter 가 그리는 시점을 바꿀 때 깨진다(3.50).
 class ShellObserver extends NavigatorObserver {
   final current = ValueNotifier<String?>(null);
 
@@ -83,21 +87,12 @@ class ShellObserver extends NavigatorObserver {
     final color = r.barrierColor ?? const Color(0x00000000);
     final next = [...popups.value];
     open ? next.add(color) : next.remove(color);
-    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
-      SchedulerBinding.instance.addPostFrameCallback((_) => popups.value = next);
-    } else {
-      popups.value = next;
-    }
+    scheduleMicrotask(() => popups.value = next);
   }
 
   void _set(Route<dynamic>? r) {
     if (r is! PageRoute) return; // 대화상자는 화면이 아니다
-    // Navigator 가 처음 화면을 그리는 도중에 불리면 메뉴를 다시 그릴 수 없어서 그 프레임 뒤로 미룬다.
-    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
-      SchedulerBinding.instance.addPostFrameCallback((_) => current.value = r.settings.name);
-    } else {
-      current.value = r.settings.name;
-    }
+    scheduleMicrotask(() => current.value = r.settings.name);
   }
 
   @override

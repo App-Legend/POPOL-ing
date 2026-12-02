@@ -15,6 +15,13 @@
 
 ---
 
+## Flutter 업그레이드(3.50) 뒤 `flutter run -d macos`가 실패하고, 빌드되면 첫 화면에 빨간 오류
+
+- **날짜:** 2026-12-02
+- **문제:** ① `** BUILD FAILED **`와 함께 `error: file '…/FlutterMacOS.framework/Headers/FlutterPluginRegistrarMacOS.h' has been modified since the module file '…/SwiftExplicitPrecompiledModules/FlutterMacOS-….pcm' was built`. ② 캐시를 지우고 빌드하면 앱은 뜨지만 콘솔에 `setState() or markNeedsBuild() called during build. This ValueListenableBuilder<String?> widget cannot be marked as needing to build`가 두 번 찍힌다.
+- **원인:** ① 업그레이드로 FlutterMacOS 헤더가 바뀌었는데 Xcode가 예전 헤더로 만든 모듈 캐시(`app/build/macos`)를 그대로 쓰려 했다. ② `core/lib/ui/widgets.dart`의 `ShellObserver`가 Navigator 알림(`didPush`)을 받으면 "프레임을 그리는 중(`persistentCallbacks`)일 때만" 값 변경을 미뤘다. 3.50은 앱 첫 화면을 프레임 밖(`idle`)에서 그려 그 조건에 걸리지 않았고, 메뉴의 `ValueListenableBuilder`를 그리는 도중 다시 그리라고 했다.
+- **해결:** ① `app/`에서 `flutter clean` 뒤 다시 실행. ② `ShellObserver`의 `_set`·`_popup`: 프레임 단계로 판단하지 않고 값 변경을 항상 `scheduleMicrotask`로 지금 일이 끝난 뒤에 한다. `core/test/ui_test.dart`에 프레임 밖에서 불릴 때 테스트 추가.
+
 ## 포폴링 저장소를 등록하면 `app`뿐 아니라 `ai`·`runner`·`project` 등 모든 폴더가 실행 항목으로 뜸
 
 - **날짜:** 2026-12-02
