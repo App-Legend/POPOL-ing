@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/contracts.dart';
@@ -26,10 +28,19 @@ class _BrokenQa implements QaRunner {
 }
 
 class _Git extends GitAdapter {
-  _Git(this.s);
+  _Git(this.s, {this.incomingCommits = const [], this.incomingPaths = const {}, this.fetched});
   GitStatus? s;
+  final List<IncomingCommit> incomingCommits;
+  final Set<String> incomingPaths;
+  final DateTime? fetched;
   @override
   Future<GitStatus?> status(String folder) async => s;
+  @override
+  Future<List<IncomingCommit>> incoming(String folder, {int max = 30}) async => incomingCommits;
+  @override
+  Future<Set<String>> incomingFiles(String folder) async => incomingPaths;
+  @override
+  Future<DateTime?> fetchedAt(String folder) async => fetched;
   @override
   Future<bool> fetch(String folder) async => false;
 }
@@ -82,8 +93,116 @@ void main() {
   testWidgets('git tab behind', (tester) async {
     await _pump(tester, GitTab(projectId: _id, projects: projects, git: _Git(const GitStatus(branch: 'dev', changed: 2, upstream: 'origin/dev', behind: 3))));
     expect(find.textContaining('3커밋 뒤처져 있어요', findRichText: true), findsOneWidget);
-    expect(find.textContaining('커밋 안 한 변경 2개', findRichText: true), findsOneWidget);
+    expect(find.textContaining('커밋 안 한 변경 2개', findRichText: true), findsWidgets, reason: '첫 줄 요약과 변경 칸');
     expect(find.text('dev'), findsOneWidget);
+  });
+
+  group('원격과 비교 (목업 6-1)', () {
+    final incoming = [
+      const IncomingCommit(author: '김하늘', subject: '예약 목록 정렬 추가'),
+      const IncomingCommit(author: '이도윤', subject: '로그인 문구 수정'),
+      const IncomingCommit(author: '김하늘', subject: '오타 고침'),
+    ];
+
+    testWidgets('받을 커밋을 제목 한 줄과 작성자로 보이고 [펼치기]로 모두 본다', (tester) async {
+      await _pump(
+          tester,
+          GitTab(
+              projectId: _id,
+              projects: projects,
+              git: _Git(const GitStatus(branch: 'dev', changed: 0, upstream: 'origin/dev', behind: 3), incomingCommits: incoming)));
+      expect(find.textContaining('받을 커밋 3개 · 예약 목록 정렬 추가 외 2개 · 김하늘, 이도윤', findRichText: true), findsOneWidget);
+      expect(find.text('로그인 문구 수정  ·  이도윤'), findsNothing);
+      await tester.tap(find.text('펼치기'));
+      await tester.pumpAndSettle();
+      expect(find.text('로그인 문구 수정  ·  이도윤'), findsOneWidget);
+      expect(find.text('오타 고침  ·  김하늘'), findsOneWidget);
+      await tester.tap(find.text('접기'));
+      await tester.pumpAndSettle();
+      expect(find.text('로그인 문구 수정  ·  이도윤'), findsNothing);
+    });
+
+    testWidgets('뒤처지지 않았으면 받을 커밋 줄이 없다', (tester) async {
+      await _pump(tester, GitTab(projectId: _id, projects: projects, git: _Git(const GitStatus(branch: 'dev', changed: 0, upstream: 'origin/dev'))));
+      expect(find.textContaining('받을 커밋', findRichText: true), findsNothing);
+      expect(find.text('펼치기'), findsNothing);
+    });
+
+    testWidgets('커밋 안 한 변경은 파일 이름과 함께 보이고, 받지 않는 이유를 정직하게 적는다', (tester) async {
+      await _pump(
+          tester,
+          GitTab(
+              projectId: _id,
+              projects: projects,
+              git: _Git(const GitStatus(
+                  branch: 'dev', changed: 5, upstream: 'origin/dev', behind: 1, files: ['frontend/src/App.tsx', 'backend/.env.example', 'a.txt', 'b.txt', 'c.txt']))));
+      expect(find.textContaining('frontend/src/App.tsx, backend/.env.example, a.txt 외 2개', findRichText: true), findsOneWidget);
+      expect(find.text('커밋하지 않은 변경이 있으면 최신 코드를 받지 않아요. 커밋하거나 되돌린 뒤 눌러 주세요.'), findsOneWidget);
+    });
+
+    testWidgets('받을 커밋과 같은 파일을 내가 바꿨으면 겹친다고 알린다', (tester) async {
+      await _pump(
+          tester,
+          GitTab(
+              projectId: _id,
+              projects: projects,
+              git: _Git(const GitStatus(branch: 'dev', changed: 2, upstream: 'origin/dev', behind: 1, files: ['a.txt', 'mine.txt']),
+                  incomingCommits: incoming.take(1).toList(), incomingPaths: {'a.txt', 'other.txt'})));
+      expect(find.text('받을 커밋과 같은 파일이 겹쳐요: a.txt'), findsOneWidget);
+    });
+
+    testWidgets('겹치는 파일이 없으면 겹침 안내가 없다', (tester) async {
+      await _pump(
+          tester,
+          GitTab(
+              projectId: _id,
+              projects: projects,
+              git: _Git(const GitStatus(branch: 'dev', changed: 1, upstream: 'origin/dev', behind: 1, files: ['mine.txt']), incomingPaths: {'other.txt'})));
+      expect(find.textContaining('겹쳐요'), findsNothing);
+    });
+
+    testWidgets('원격을 마지막으로 확인한 때를 첫 줄에 적는다', (tester) async {
+      await _pump(
+          tester,
+          GitTab(
+              projectId: _id,
+              projects: projects,
+              git: _Git(const GitStatus(branch: 'dev', changed: 0, upstream: 'origin/dev'), fetched: DateTime.now().subtract(const Duration(minutes: 5)))));
+      expect(find.textContaining('5분 전 확인', findRichText: true), findsOneWidget);
+    });
+
+    testWidgets('[폴더 열기]는 프로젝트 폴더를 열고, 열지 못하면 알린다', (tester) async {
+      final opened = <String>[];
+      await _pump(
+          tester,
+          GitTab(
+              projectId: _id,
+              projects: projects,
+              git: _Git(const GitStatus(branch: 'dev', changed: 0)),
+              openFolder: (f) async => opened.add(f)));
+      await tester.tap(find.text('폴더 열기'));
+      await tester.pumpAndSettle();
+      expect(opened.single, (await projects.getProject(_id)).folderPath);
+
+      await _pump(
+          tester,
+          GitTab(
+              projectId: _id,
+              projects: projects,
+              git: _Git(const GitStatus(branch: 'dev', changed: 0)),
+              openFolder: (_) async => throw const FileSystemException('폴더가 없어요')));
+      await tester.tap(find.text('폴더 열기'));
+      await tester.pumpAndSettle();
+      expect(find.text('폴더를 열지 못했어요'), findsOneWidget);
+    });
+  });
+
+  test('fetchedLabel: 방금·분·시간·날짜', () {
+    final now = DateTime(2026, 12, 2, 18, 0);
+    expect(fetchedLabel(now.subtract(const Duration(seconds: 20)), now), '방금 확인');
+    expect(fetchedLabel(now.subtract(const Duration(minutes: 5)), now), '5분 전 확인');
+    expect(fetchedLabel(now.subtract(const Duration(hours: 3)), now), '3시간 전 확인');
+    expect(fetchedLabel(DateTime(2026, 11, 30, 9), now), '11월 30일 확인');
   });
 
   testWidgets('git tab pull button shows result and reloads (#84)', (tester) async {

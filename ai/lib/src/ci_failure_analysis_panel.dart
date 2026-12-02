@@ -29,6 +29,7 @@ class CiFailureAnalysisPanel extends StatefulWidget {
     required this.keys,
     this.checkKey,
     this.onRecord,
+    this.openUrl,
   });
 
   final String projectId;
@@ -45,6 +46,9 @@ class CiFailureAnalysisPanel extends StatefulWidget {
 
   /// 분석이 끝나면(답 받음·보내지 못함) 기록 하나를 넘긴다.
   final void Function(AnalysisRecord record)? onRecord;
+
+  /// 주소를 브라우저로 연다. 있으면 결과 아래에 실패한 단계의 [로그 전체]를 둔다. 없으면 그 버튼을 그리지 않는다.
+  final Future<void> Function(Uri url)? openUrl;
 
   @override
   State<CiFailureAnalysisPanel> createState() => _CiFailureAnalysisPanelState();
@@ -106,28 +110,37 @@ class _CiFailureAnalysisPanelState extends State<CiFailureAnalysisPanel> {
     const label = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: C.text2);
     const muted = TextStyle(fontSize: 13, color: C.muted, height: 1.6);
     final evidence = mono.copyWith(fontSize: 12, color: C.text2);
+    // 실패한 단계의 GitHub 주소. 연 곳이 없으면 버튼을 두지 않는다.
+    final failedJob = widget.pull.jobs.where((j) => j.state == CiState.failed && j.url.startsWith('https://')).firstOrNull;
+    final open = widget.openUrl;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
-      for (final c in candidates)
+      Text('방금 · 보낸 것: ${_input?.sentSummary ?? '실패한 단계 로그'}', style: muted),
+      for (final (i, c) in candidates.indexed)
         Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
-          StatusChip('원인 후보 · ${likelihoodLabel(c.likelihood)}', c.likelihood == Likelihood.high ? C.warn : C.idle),
+          // 첫 후보가 가장 그럴듯한 원인이다. 가능성이 높지 않으면 글자로 함께 적는다.
+          Text(
+            i == 0
+                ? '가장 그럴듯한 원인${c.likelihood == Likelihood.high ? '' : ' · 가능성 ${likelihoodLabel(c.likelihood)}'}'
+                : '다른 원인 후보 · 가능성 ${likelihoodLabel(c.likelihood)}',
+            style: label,
+          ),
           Text(c.cause, style: body),
-          if (c.annotations.isNotEmpty) ...[
-            const Text('근거 · 파일과 줄', style: label),
+          if (c.annotations.isNotEmpty || c.logLines.isNotEmpty) ...[
+            const Text('근거', style: label),
             for (final a in c.annotations) Text(redactSecrets(ciAnnotationLabel(a)).text, style: evidence),
-          ],
-          if (c.logLines.isNotEmpty) ...[
-            const Text('근거 로그', style: label),
             // 보낸 글은 AiSender 가 가렸다. 화면의 근거 줄도 같이 가린다.
             for (final line in c.logLines) Text(redactSecrets(line).text, style: evidence),
           ],
           if (c.fixes.isNotEmpty) ...[
-            const Text('고칠 방법', style: label),
+            const Text('이렇게 해 보세요', style: label),
             for (final (i, fix) in c.fixes.indexed) Text('${i + 1}. $fix', style: body),
           ],
         ]),
-      Text('분석 완료 · ${widget.client.modelName}', style: evidence),
       const Text(_caution, style: muted),
-      Align(alignment: Alignment.centerRight, child: Btn('다시 분석', onPressed: again)),
+      Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [
+        if (open != null && failedJob != null) Btn('${failedJob.name} 로그 전체', onPressed: () => open(Uri.parse(failedJob.url))),
+        Btn('다시 분석', onPressed: again),
+      ]),
     ]);
   }
 }

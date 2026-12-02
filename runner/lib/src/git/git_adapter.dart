@@ -6,7 +6,7 @@ import 'package:popoling_core/contracts.dart';
 
 /// 프로젝트 폴더의 Git 상태.
 class GitStatus {
-  const GitStatus({required this.branch, required this.changed, this.upstream, this.ahead = 0, this.behind = 0});
+  const GitStatus({required this.branch, required this.changed, this.upstream, this.ahead = 0, this.behind = 0, this.files = const []});
 
   /// 지금 브랜치. 브랜치가 아니면(detached HEAD) null.
   final String? branch;
@@ -14,12 +14,26 @@ class GitStatus {
   /// 커밋하지 않은 변경 파일 수. 새로 만든 파일도 센다.
   final int changed;
 
+  /// 그 파일들의 경로(저장소 루트 기준, 최대 [maxFiles]개). 화면에 이름을 보여 준다.
+  final List<String> files;
+
+  /// [files] 에 담는 최대 개수. 변경이 아주 많아도 화면·메모리가 불어나지 않게.
+  static const maxFiles = 50;
+
   /// 비교하는 원격 브랜치(예: `origin/dev`). 없으면 null 이고 [ahead]·[behind] 는 뜻이 없다.
   final String? upstream;
   final int ahead;
 
   /// 원격보다 뒤처진 커밋 수. 마지막으로 원격을 확인한 때 기준.
   final int behind;
+}
+
+/// 원격에는 있고 내 컴퓨터에는 아직 없는(받을) 커밋 하나.
+class IncomingCommit {
+  const IncomingCommit({required this.author, required this.subject});
+
+  final String author;
+  final String subject;
 }
 
 /// 브랜치 흐름 그래프의 커밋 하나(FR-20).
@@ -98,6 +112,47 @@ class GitAdapter {
         '--ignore-submodules=dirty', // 하위 저장소 안에서 status 를 돌리면 그쪽 설정의 명령이 돈다
       ]);
       return out == null ? null : _parseStatus(out);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// 받을 커밋(원격에는 있고 내게 없는 것, 최신 순 최대 [max]개). 원격 브랜치가 없거나 읽지 못하면 빈 목록. 예외를 던지지 않는다.
+  Future<List<IncomingCommit>> incoming(String folder, {int max = 30}) async {
+    try {
+      if (!await _isProjectRepository(folder) || await _hasLocalConfig(folder, _readCommands)) return const [];
+      final out = await _git(folder, ['log', '--max-count=$max', '-z', '--format=%an%x1f%s', 'HEAD..@{upstream}', '--']);
+      if (out == null) return const [];
+      return [
+        for (final entry in out.split('\x00'))
+          if (entry.trim().split('\x1f') case [final author, ...final subject] when subject.isNotEmpty)
+            IncomingCommit(author: author, subject: subject.join('\x1f')),
+      ];
+    } on Object {
+      return const [];
+    }
+  }
+
+  /// 받을 커밋들이 바꾸는 파일 경로(저장소 루트 기준). 내 변경 파일([GitStatus.files], 같은 기준)과 겹치는지 알리는 데 쓴다.
+  /// 원격 브랜치가 없거나 읽지 못하면 빈 집합.
+  Future<Set<String>> incomingFiles(String folder) async {
+    try {
+      if (!await _isProjectRepository(folder) || await _hasLocalConfig(folder, _readCommands)) return const {};
+      final out = await _git(folder, ['diff', '--name-only', '-z', 'HEAD...@{upstream}', '--']);
+      return out == null ? const {} : {for (final f in out.split('\x00')) if (f.isNotEmpty) f};
+    } on Object {
+      return const {};
+    }
+  }
+
+  /// 원격을 마지막으로 확인한(fetch 한) 시각. 한 번도 안 했거나 읽지 못하면 null.
+  Future<DateTime?> fetchedAt(String folder) async {
+    try {
+      if (!await _isProjectRepository(folder) || await _hasLocalConfig(folder, _readCommands)) return null;
+      final path = (await _git(folder, ['rev-parse', '--git-path', 'FETCH_HEAD']))?.trim();
+      if (path == null || path.isEmpty) return null;
+      final file = File(Uri.directory(folder).resolve(path.replaceAll('\\', '/')).toFilePath());
+      return await file.exists() ? await file.lastModified() : null;
     } on Object {
       return null;
     }
@@ -361,9 +416,24 @@ class GitAdapter {
     });
   }
 
+  /// `status --porcelain=v2` 한 줄의 파일 경로. 바꾼 이름(`2 …`)은 새 이름. 읽지 못하면 null.
+  /// shortcut: 특수 문자가 든 경로는 git 이 따옴표로 감싸 주는데 그대로 보여 준다. 필요해지면 `-z` 로 바꾼다.
+  static String? _pathOf(String line) {
+    final f = line.split(' ');
+    final path = switch (line.isEmpty ? '' : line[0]) {
+      '?' || '!' => line.length > 2 ? line.substring(2) : null,
+      '1' => f.length > 8 ? f.sublist(8).join(' ') : null,
+      '2' => f.length > 9 ? f.sublist(9).join(' ').split('\t').first : null,
+      'u' => f.length > 10 ? f.sublist(10).join(' ') : null,
+      _ => null,
+    };
+    return path == null || path.isEmpty ? null : path;
+  }
+
   static GitStatus _parseStatus(String out) {
     String? branch, upstreamName;
     var changed = 0, compared = false, ahead = 0, behind = 0;
+    final files = <String>[];
     for (final line in const LineSplitter().convert(out)) {
       if (line.startsWith('# branch.head ')) {
         final head = line.substring('# branch.head '.length);
@@ -376,8 +446,12 @@ class GitAdapter {
         behind = int.parse(m[2]!);
       } else if (line.isNotEmpty && !line.startsWith('#')) {
         changed++;
+        if (files.length < GitStatus.maxFiles) {
+          final path = _pathOf(line);
+          if (path != null) files.add(path);
+        }
       }
     }
-    return GitStatus(branch: branch, changed: changed, upstream: compared ? upstreamName : null, ahead: ahead, behind: behind);
+    return GitStatus(branch: branch, changed: changed, upstream: compared ? upstreamName : null, ahead: ahead, behind: behind, files: files);
   }
 }

@@ -3,15 +3,24 @@ import 'package:flutter/services.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
+import '../git/git_adapter.dart';
 import '../github/open_url.dart';
+import 'branch_graph.dart';
+import 'ci_style.dart';
 import 'github_connect.dart';
 
-/// Git 탭 'PR과 CI' 패널(FR-20). 탭을 열 때 한 번, [새로고침]으로 다시 읽는다.
+/// Git 탭 '브랜치 흐름'과 PR·CI 패널(FR-20, 목업 v2 6-1·6-2). 탭을 열 때 한 번, [새로고침]으로 다시 읽는다.
+///
+/// [history] 를 주면 위에 브랜치 그래프를 그리고, PR 이 있는 줄을 눌러 아래에 그 PR 의 단계별 결과를 본다.
+/// 없으면 'PR과 CI' 패널로 PR 을 칩으로 골라 본다.
 class CiPanel extends StatefulWidget {
-  const CiPanel({super.key, required this.ci, required this.folder, this.openUrl = openInBrowser, this.copy = _copy, this.analysis});
+  const CiPanel({super.key, required this.ci, required this.folder, this.history, this.openUrl = openInBrowser, this.copy = _copy, this.analysis});
 
   final GitHubCi ci;
   final String folder;
+
+  /// 브랜치 흐름 그래프에 그릴 기록. 없으면 그래프 없이 PR 만 보인다.
+  final BranchHistory? history;
 
   /// CI 가 실패한 PR 아래 [원인 분석] 자리(AI-05). `app/` 이 채운다. 없으면 그리지 않는다.
   final Widget Function(BuildContext context, PullCi pull)? analysis;
@@ -32,13 +41,6 @@ const _reasons = {
   CiUnavailableReason.rateLimited: 'GitHub 요청 한도를 넘었어요. 잠시 뒤 [새로고침]을 눌러 주세요',
 };
 
-const _states = {
-  CiState.passed: ('통과', C.ok),
-  CiState.failed: ('실패', C.bad),
-  CiState.running: ('도는 중', C.warn),
-  CiState.none: ('CI 없음', C.idle),
-};
-
 /// CI 가 통과하지 않아 [합치기]를 둘 수 없는 이유(AT-32).
 const _mergeBlocked = {
   CiState.failed: 'CI가 실패해서 합칠 수 없어요',
@@ -46,14 +48,14 @@ const _mergeBlocked = {
   CiState.none: 'CI 결과가 없어 합칠 수 없어요',
 };
 
-/// `3분 12초`, 1분 미만은 `42초`.
-String ciDuration(Duration d) => d.inMinutes == 0 ? '${d.inSeconds}초' : '${d.inMinutes}분 ${d.inSeconds % 60}초';
-
 class _CiPanelState extends State<CiPanel> {
   String? _user;
   CiReport? _report;
   var _loading = true;
   var _merging = false;
+
+  /// 아래에 상세를 보는 PR 번호. 없거나 사라졌으면 실패한 PR → 도는 중인 PR → 첫 PR 순으로 고른다.
+  int? _selected;
 
   @override
   void initState() {
@@ -113,30 +115,90 @@ class _CiPanelState extends State<CiPanel> {
     await _load();
   }
 
+  PullCi? _current(List<PullCi> pulls) {
+    if (pulls.isEmpty) return null;
+    return pulls.where((p) => p.number == _selected).firstOrNull ??
+        pulls.where((p) => p.state == CiState.failed).firstOrNull ??
+        pulls.where((p) => p.state == CiState.running).firstOrNull ??
+        pulls.first;
+  }
+
   @override
   Widget build(BuildContext context) {
     final r = _report;
-    // GitHub 저장소가 아니면 볼 것이 없으니 패널을 숨긴다(리뷰 반영)
-    if (r case CiUnavailable(reason: CiUnavailableReason.notGitHub)) return const SizedBox.shrink();
+    final h = widget.history;
+    // GitHub 저장소가 아니면 PR 이야기는 없으니 그래프만 둔다(그래프도 없으면 패널을 숨긴다)
+    if (r case CiUnavailable(reason: CiUnavailableReason.notGitHub)) {
+      return h == null ? const SizedBox.shrink() : Panel(title: '브랜치 흐름', child: BranchGraph(history: h));
+    }
+    final pulls = r is CiPulls ? r.pulls : const <PullCi>[];
+    final current = _current(pulls);
+    final byHead = {for (final p in pulls) p.head: p};
+    final lanes = {if (h != null) for (final b in h.branches) b.name};
+    // 그래프에서 고를 수 없는 PR(그래프에 없는 브랜치, 또는 그래프가 없을 때 전부)은 칩으로 고른다
+    final chips = [for (final p in pulls) if (h == null || byHead[p.head]?.number != p.number || !lanes.contains(p.head)) p];
+    final counts = {for (final s in [CiState.failed, CiState.running, CiState.passed]) s: pulls.where((p) => p.state == s).length};
     return Panel(
-      title: 'PR과 CI',
+      title: h == null ? 'PR과 CI' : '브랜치 흐름',
       subtitle: _user == null ? null : 'GitHub: $_user',
       padding: EdgeInsets.zero,
       actions: [
+        for (final MapEntry(key: state, value: n) in counts.entries)
+          if (n > 0) StatusChip('${ciStates[state]!.$1} $n', ciStates[state]!.$2),
         Btn('새로고침', small: true, onPressed: _loading ? null : _load),
         if (_user != null) Btn('연동 해제', small: true, ghost: true, onPressed: _loading ? null : _logout),
       ],
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
-        child: switch (r) {
-          null => const LinearProgressIndicator(),
-          CiUnavailable(:final reason) => _unavailable(reason),
-          CiPulls(:final pulls) when pulls.isEmpty => const Text('열린 PR이 없어요', style: TextStyle(color: C.muted)),
-          CiPulls(:final pulls) => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [for (final (i, p) in pulls.indexed) _pull(p, first: i == 0)],
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: [
+          if (h != null) ...[
+            BranchGraph(
+              history: h,
+              pulls: byHead,
+              selected: current?.head,
+              onSelect: (head) => setState(() => _selected = byHead[head]?.number),
             ),
-        },
+            GraphLegend(pulls: pulls),
+          ],
+          switch (r) {
+            null => const LinearProgressIndicator(),
+            CiUnavailable(:final reason) => _unavailable(reason),
+            CiPulls() when pulls.isEmpty => const Text('열린 PR이 없어요', style: TextStyle(color: C.muted)),
+            CiPulls() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
+                if (chips.isNotEmpty && (h != null || pulls.length > 1))
+                  Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    Text(h == null ? '열린 PR' : '그래프에 없는 PR', style: const TextStyle(fontSize: 12.5, color: C.muted)),
+                    for (final p in chips) _chip(p, selected: p.number == current?.number),
+                  ]),
+                // 안 고른 PR 도 만들어 두어, 다른 PR 을 봤다 돌아와도 원인 분석 결과가 그대로 남게 한다
+                for (final p in pulls) Visibility(visible: p.number == current?.number, maintainState: true, child: _pull(p)),
+              ]),
+          },
+        ]),
+      ),
+    );
+  }
+
+  Widget _chip(PullCi p, {required bool selected}) {
+    final (label, tone) = ciStates[p.state]!;
+    return InkWell(
+      key: ValueKey('pull-${p.number}'),
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => setState(() => _selected = p.number),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
+        decoration: BoxDecoration(
+          color: selected ? C.headBg : null,
+          border: Border.all(color: selected ? C.primary : C.border),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
+          StatusChip(label, tone),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 260),
+            child: Text('#${p.number} ${p.title}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: C.text)),
+          ),
+        ]),
       ),
     );
   }
@@ -150,39 +212,66 @@ class _CiPanelState extends State<CiPanel> {
     ]);
   }
 
-  Widget _pull(PullCi p, {required bool first}) {
-    final (label, tone) = _states[p.state]!;
+  /// 고른 PR 의 상세: 제목·브랜치, CI 한 줄 요약, 단계별 결과, 원인 분석, 버튼.
+  Widget _pull(PullCi p) {
+    final (label, tone) = ciStates[p.state]!;
+    final failedAt = p.jobs.indexWhere((j) => j.state == CiState.failed);
+    final headline = [
+      switch (p.state) {
+        CiState.failed => failedAt >= 0 ? 'CI 실패 · ${failedAt + 1}단계 ${p.jobs[failedAt].name}에서 멈췄어요' : 'CI 실패',
+        CiState.running => 'CI가 도는 중이에요',
+        CiState.passed => 'CI 통과',
+        CiState.none => 'CI 결과가 없어요',
+      },
+      if (p.duration case final d?) '전체 ${ciDuration(d)}',
+    ].join(' · ');
     return Container(
       // PR·커밋마다 자리를 따로 둔다. 순서가 바뀌어도 분석 결과가 그 PR 을 따라가고, 새 커밋이면 지난 분석을 버린다
       key: ValueKey('${p.number}@${p.headSha}'),
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      decoration: first ? null : const BoxDecoration(border: Border(top: BorderSide(color: C.divider))),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
-        Row(spacing: 10, children: [
-          Expanded(
-            child: Text('#${p.number} ${p.title}',
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.text)),
-          ),
-          // 합치는 중·다시 읽는 중에는 막는다(방금 합친 PR 을 또 누르지 않게). 글자로도 알린다
-          if (p.state == CiState.passed) Btn(_merging ? '합치는 중…' : '합치기', small: true, onPressed: _merging || _loading ? null : () => _merge(p)),
-          Btn('GitHub에서 보기', small: true, onPressed: () => widget.openUrl(Uri.parse(p.url))),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(border: Border.all(color: C.border), borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
+        Wrap(spacing: 10, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text('#${p.number} ${p.title}', style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: C.text)),
+          Text('${p.head} → ${p.base}', style: mono.copyWith(fontSize: 12.5, color: C.muted)),
         ]),
-        if (_mergeBlocked[p.state] case final why?) Text(why, style: const TextStyle(fontSize: 12.5, color: C.muted)),
         Row(spacing: 8, children: [
           StatusChip(label, tone),
-          if (p.duration case final d?) Text(ciDuration(d), style: const TextStyle(fontSize: 13, color: C.text2)),
-          Flexible(child: Text('${p.head} → ${p.base}', overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 12.5, color: C.muted))),
+          Expanded(child: Text(headline, style: const TextStyle(fontSize: 13.5, color: C.text2))),
         ]),
-        for (final j in p.jobs)
-          Padding(
-            padding: const EdgeInsets.only(left: 4),
-            child: Text(
-              '${_states[j.state]!.$1} · ${j.name}${j.duration == null ? '' : ' · ${ciDuration(j.duration!)}'}',
-              style: TextStyle(fontSize: 13, color: j.state == CiState.failed ? C.bad.$2 : C.text2),
-            ),
-          ),
-        if (p.state == CiState.failed && widget.analysis != null)
-          Padding(padding: const EdgeInsets.only(top: 6), child: widget.analysis!(context, p)),
+        if (p.jobs.isNotEmpty)
+          Column(children: [for (final (i, j) in p.jobs.indexed) _step(i, j, first: i == 0)]),
+        if (p.state == CiState.failed && widget.analysis != null) widget.analysis!(context, p),
+        Row(spacing: 8, children: [
+          Btn('GitHub에서 보기', small: true, onPressed: () => widget.openUrl(Uri.parse(p.url))),
+          const Spacer(),
+          // 합치는 중·다시 읽는 중에는 막는다(방금 합친 PR 을 또 누르지 않게). 통과하지 않은 PR 은 누를 수 없고 이유를 적는다
+          Btn(_merging ? '합치는 중…' : '${p.base}에 합치기(merge)',
+              small: true, onPressed: p.state != CiState.passed || _merging || _loading ? null : () => _merge(p)),
+        ]),
+        if (_mergeBlocked[p.state] case final why?)
+          Align(alignment: Alignment.centerRight, child: Text(why, style: const TextStyle(fontSize: 12.5, color: C.muted))),
+      ]),
+    );
+  }
+
+  /// 단계 한 줄: 번호·이름, 결과 글자, 걸린 시간. 색만으로 구분하지 않게 결과를 글자로도 적는다.
+  Widget _step(int i, CiJob j, {required bool first}) {
+    final (label, tone) = ciStates[j.state]!;
+    final icon = switch (j.state) {
+      CiState.passed => Icons.check_circle,
+      CiState.failed => Icons.cancel,
+      CiState.running => Icons.timelapse,
+      CiState.none => Icons.remove_circle_outline,
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      decoration: first ? null : const BoxDecoration(border: Border(top: BorderSide(color: C.divider))),
+      child: Row(spacing: 10, children: [
+        Icon(icon, size: 18, color: tone.$2),
+        Expanded(child: Text('${i + 1}. ${j.name}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, color: C.text))),
+        Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: j.state == CiState.failed ? tone.$2 : C.text2)),
+        SizedBox(width: 70, child: Text(j.duration == null ? '—' : ciDuration(j.duration!), textAlign: TextAlign.right, style: const TextStyle(fontSize: 13, color: C.muted))),
       ]),
     );
   }
@@ -196,7 +285,7 @@ class _MergeDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (label, tone) = _states[pull.state]!;
+    final (label, tone) = ciStates[pull.state]!;
     return DialogBody('PR 합치기', [
       Text('#${pull.number} ${pull.title}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: C.text)),
       Text('${pull.head} → ${pull.base}', style: mono.copyWith(fontSize: 13, color: C.text2)),

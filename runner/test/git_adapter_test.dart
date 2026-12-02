@@ -179,6 +179,58 @@ void main() {
     expect((await adapter.status(mine))!.changed, 2);
   });
 
+  test('커밋 안 한 변경의 파일 이름을 알려 준다(바꾼 것·새 파일·이름에 공백)', () async {
+    write(mine, 'a.txt', 'changed');
+    Directory('$mine/dir').createSync();
+    write(mine, 'dir/new file.txt', 'x');
+    final s = (await adapter.status(mine))!;
+    expect(s.changed, 2);
+    expect(s.files..sort(), ['a.txt', 'dir/new file.txt']);
+  });
+
+  test('파일 이름은 최대 ${GitStatus.maxFiles}개만 담고 개수는 그대로 센다', () async {
+    for (var i = 0; i < GitStatus.maxFiles + 5; i++) {
+      write(mine, 'f$i.txt', '$i');
+    }
+    final s = (await adapter.status(mine))!;
+    expect((s.changed, s.files.length), (GitStatus.maxFiles + 5, GitStatus.maxFiles));
+  });
+
+  test('incoming: 받을 커밋을 최신 순으로 작성자와 함께 알려 주고, 받으면 비고, 원격 브랜치가 없으면 빈 목록', () async {
+    expect(await adapter.incoming(mine), isEmpty);
+    teammate('2');
+    teammate('3');
+    expect(await adapter.fetch(mine), isTrue);
+    final list = await adapter.incoming(mine);
+    expect(list.map((c) => c.subject), ['3', '2']);
+    expect(list.first.author, 't');
+    await adapter.pull(mine);
+    expect(await adapter.incoming(mine), isEmpty);
+    git(mine, ['checkout', '-q', '-b', 'local-only']);
+    expect(await adapter.incoming(mine), isEmpty);
+    expect(await adapter.incoming((Directory(at('plain'))..createSync()).path), isEmpty);
+  });
+
+  test('incomingFiles: 받을 커밋이 바꾸는 파일을 알려 주고, 내 변경 파일과 겹치는지 비교할 수 있다', () async {
+    teammate('2', name: 'a.txt');
+    teammate('x', name: 'b.txt');
+    expect(await adapter.fetch(mine), isTrue);
+    write(mine, 'a.txt', 'mine');
+    write(mine, 'c.txt', 'mine');
+    final changed = (await adapter.status(mine))!.files;
+    final incoming = await adapter.incomingFiles(mine);
+    expect(incoming, {'a.txt', 'b.txt'});
+    expect(changed.toSet().intersection(incoming), {'a.txt'});
+    expect(await adapter.incomingFiles((Directory(at('plain'))..createSync()).path), isEmpty);
+  });
+
+  test('fetchedAt: 받기 전에는 null, fetch 하면 그 시각', () async {
+    final before = DateTime.now().subtract(const Duration(seconds: 2));
+    expect(await adapter.fetchedAt(mine), isNull);
+    expect(await adapter.fetch(mine), isTrue);
+    expect((await adapter.fetchedAt(mine))!.isAfter(before), isTrue);
+  });
+
   test('fetch 하는 사이 막으면 파일을 바꾸지 않는다', () async {
     teammate('2');
     var asked = 0;

@@ -15,7 +15,8 @@ Finder btn(String label) => find.ancestor(of: find.text(label), matching: find.b
 Future<PullCi> failedSample(FakeGitHubCi ci) async =>
     ((await ci.pullRequests('/repo')) as CiPulls).pulls.firstWhere((p) => p.state == CiState.failed);
 
-Future<void> open(WidgetTester tester, {required LlmClient client, ApiKeyStore? keys, void Function(AnalysisRecord)? onRecord, FakeGitHubCi? github}) async {
+Future<void> open(WidgetTester tester,
+    {required LlmClient client, ApiKeyStore? keys, void Function(AnalysisRecord)? onRecord, FakeGitHubCi? github, Future<void> Function(Uri)? openUrl}) async {
   tester.view.physicalSize = const Size(1280, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -33,6 +34,7 @@ Future<void> open(WidgetTester tester, {required LlmClient client, ApiKeyStore? 
           client: client,
           keys: keys ?? MemoryApiKeyStore('AQ.test-key-abcdefghijklmnop'),
           onRecord: onRecord,
+          openUrl: openUrl,
         ),
       ),
     ),
@@ -74,6 +76,37 @@ void main() {
     expect(records.single.body, contains('근거: runner/test/login_test.dart:42'));
     expect(records.single.sentSummary, contains('PR #12'));
     expect(records.single.model, 'fake-model');
+  });
+
+  testWidgets('결과는 목업 6-2 의 문구로: 보낸 것, 가장 그럴듯한 원인, 근거, 이렇게 해 보세요, 로그 전체 (#97)', (tester) async {
+    final opened = <Uri>[];
+    await open(tester, client: FakeLlmClient(reply: reply), openUrl: (u) async => opened.add(u));
+    await tester.tap(btn('원인 분석'));
+    await tester.pumpAndSettle();
+    await tester.tap(btn('보내기'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('방금 · 보낸 것: 실패한 단계 1개'), findsOneWidget);
+    expect(find.text('가장 그럴듯한 원인'), findsOneWidget);
+    expect(find.text('근거'), findsOneWidget, reason: '파일·줄과 로그 줄을 한 제목 아래에');
+    expect(find.text('근거 · 파일과 줄'), findsNothing);
+    expect(find.text('이렇게 해 보세요'), findsOneWidget);
+    expect(find.text('고칠 방법'), findsNothing);
+    expect(find.textContaining('분석 완료'), findsNothing);
+    expect(find.textContaining('AI 결과는 틀릴 수 있어요'), findsOneWidget);
+
+    await tester.tap(btn('test (runner) 로그 전체'));
+    expect(opened.single.toString(), 'https://github.com/my-team/my-team-project/pull/12/checks');
+  });
+
+  testWidgets('열 곳을 받지 못했으면 로그 전체 버튼을 그리지 않는다', (tester) async {
+    await open(tester, client: FakeLlmClient(reply: reply));
+    await tester.tap(btn('원인 분석'));
+    await tester.pumpAndSettle();
+    await tester.tap(btn('보내기'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('로그 전체'), findsNothing);
+    expect(btn('다시 분석'), findsOneWidget);
   });
 
   testWidgets('GitHub 에서 로그를 읽는 동안 모으는 중이라고 보이고 버튼을 다시 누를 수 없다', (tester) async {

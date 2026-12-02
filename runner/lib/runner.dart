@@ -117,6 +117,9 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
   ));
 }
 
+/// https 주소를 기본 브라우저로 연다. `app/` 이 AI 패널의 [로그 전체]에 넘긴다.
+Future<void> openUrl(Uri url) => openInBrowser(url);
+
 /// 설정 파일을 OS 기본 프로그램으로 연다. `app/` 이 `project.register(openFile:)` 로 넘긴다(프로젝트 [설정] 탭의 [파일 열기]).
 Future<void> openFile(String path) => openFileWithDefaultApp(path);
 

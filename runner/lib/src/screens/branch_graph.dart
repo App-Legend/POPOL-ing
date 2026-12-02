@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
 import '../git/git_adapter.dart';
+import 'ci_style.dart';
 
 /// 그래프에 그릴 줄·점·선. 칸 번호는 [BranchHistory.commits] 의 인덱스다.
 class GraphLayout {
@@ -53,15 +55,24 @@ GraphLayout layoutGraph(BranchHistory h) {
 
 /// Git 탭 "브랜치 흐름"(FR-20, 목업 v2 G). 이름 칸은 고정하고 그래프만 가로로 넘긴다. 처음엔 오른쪽(최근)을 보인다.
 class BranchGraph extends StatefulWidget {
-  const BranchGraph({super.key, required this.history});
+  const BranchGraph({super.key, required this.history, this.pulls = const {}, this.selected, this.onSelect});
 
   final BranchHistory history;
+
+  /// 브랜치 이름 → 그 브랜치를 합칠 PR(CI 결과 포함). 줄 이름 옆에 PR 번호·CI 결과를, 그 PR 의 마지막 커밋에 CI 결과 고리를 붙인다.
+  final Map<String, PullCi> pulls;
+
+  /// 고른 PR 의 브랜치 이름. 그 줄을 강조한다.
+  final String? selected;
+
+  /// PR 이 있는 줄을 눌렀다. 없으면 줄을 누를 수 없다.
+  final void Function(String head)? onSelect;
 
   @override
   State<BranchGraph> createState() => _BranchGraphState();
 }
 
-const _col = 28.0, _row = 36.0, _axis = 22.0, _names = 200.0;
+const _col = 28.0, _row = 36.0, _axis = 22.0, _names = 260.0;
 
 class _BranchGraphState extends State<BranchGraph> {
   final _scroll = ScrollController();
@@ -80,6 +91,51 @@ class _BranchGraphState extends State<BranchGraph> {
     super.dispose();
   }
 
+  /// 줄 이름 칸. PR 이 있으면 번호와 CI 결과 글자를 붙이고, [BranchGraph.onSelect] 가 있으면 눌러 고른다.
+  Widget _lane(String name, BranchHistory h) {
+    final pr = widget.pulls[name];
+    final row = SizedBox(
+      height: _row,
+      child: Row(children: [
+        Flexible(
+          child: Text(name,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, color: name == otherLane ? C.muted : C.text, fontWeight: FontWeight.w600)),
+        ),
+        if (name == h.current) ...[const SizedBox(width: 6), const Tag('지금 내 브랜치', tone: C.remote)],
+        if (pr != null) ...[const SizedBox(width: 6), Tag('PR ${pr.number} · ${ciStates[pr.state]!.$1}', tone: ciStates[pr.state]!.$2)],
+      ]),
+    );
+    if (pr == null || widget.onSelect == null) return row;
+    return InkWell(
+      key: ValueKey('lane-$name'),
+      borderRadius: BorderRadius.circular(6),
+      onTap: () => widget.onSelect!(name),
+      child: Container(
+        decoration: widget.selected == name ? BoxDecoration(color: C.headBg, borderRadius: BorderRadius.circular(6)) : null,
+        child: row,
+      ),
+    );
+  }
+
+  /// CI 결과 고리를 그릴 커밋과 색. PR 의 마지막 커밋을 알면 그 커밋에, 모르면 그 브랜치 끝 커밋에 그린다. CI 가 없으면 그리지 않는다.
+  Map<String, Color> _rings(GraphLayout layout, BranchHistory h) {
+    final ids = {for (final c in h.commits) c.id};
+    final rings = <String, Color>{};
+    for (final MapEntry(key: head, value: pr) in widget.pulls.entries) {
+      if (pr.state == CiState.none) continue;
+      final color = ciStates[pr.state]!.$2.$2;
+      if (ids.contains(pr.headSha)) {
+        rings[pr.headSha] = color;
+      } else {
+        for (final b in h.branches) {
+          if (b.name == head && ids.contains(b.tip)) rings[b.tip] = color;
+        }
+      }
+    }
+    return rings;
+  }
+
   @override
   Widget build(BuildContext context) {
     final h = widget.history;
@@ -89,18 +145,7 @@ class _BranchGraphState extends State<BranchGraph> {
       SizedBox(
         width: _names,
         child: Column(children: [
-          for (final name in layout.lanes)
-            SizedBox(
-              height: _row,
-              child: Row(children: [
-                Flexible(
-                  child: Text(name,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13, color: name == otherLane ? C.muted : C.text, fontWeight: FontWeight.w600)),
-                ),
-                if (name == h.current) ...[const SizedBox(width: 6), const Tag('지금 내 브랜치', tone: C.remote)],
-              ]),
-            ),
+          for (final name in layout.lanes) _lane(name, h),
         ]),
       ),
       Expanded(
@@ -109,7 +154,7 @@ class _BranchGraphState extends State<BranchGraph> {
           scrollDirection: Axis.horizontal,
           child: CustomPaint(
             size: Size(h.commits.length * _col, layout.lanes.length * _row + _axis),
-            painter: _GraphPainter(layout, h.commits),
+            painter: _GraphPainter(layout, h.commits, _rings(layout, h)),
           ),
         ),
       ),
@@ -118,10 +163,13 @@ class _BranchGraphState extends State<BranchGraph> {
 }
 
 class _GraphPainter extends CustomPainter {
-  _GraphPainter(this.layout, this.commits);
+  _GraphPainter(this.layout, this.commits, this.rings);
 
   final GraphLayout layout;
   final List<GraphCommit> commits;
+
+  /// 커밋 id → CI 결과 고리 색.
+  final Map<String, Color> rings;
 
   static final _palette = [C.primary, C.ok.$2, C.warn.$2, C.bad.$2, C.remote.$2, C.port.$2, C.text2];
 
@@ -164,6 +212,9 @@ class _GraphPainter extends CustomPainter {
       } else {
         canvas.drawCircle(p, 4.5, paint);
       }
+      if (rings[d.commit.id] case final ring?) {
+        canvas.drawCircle(p, 9, Paint()..color = ring..style = PaintingStyle.stroke..strokeWidth = 2);
+      }
     }
     _paintDates(canvas, layout.lanes.length * _row);
   }
@@ -191,5 +242,26 @@ class _GraphPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_GraphPainter old) => old.layout != layout;
+  bool shouldRepaint(_GraphPainter old) => old.layout != layout || old.rings.length != rings.length || !old.rings.entries.every((e) => rings[e.key] == e.value);
+}
+
+/// 그래프 아래 범례: 커밋·합친 지점, PR 이 있으면 CI 결과 고리. 고리는 색과 함께 글자로도 적는다.
+class GraphLegend extends StatelessWidget {
+  const GraphLegend({super.key, required this.pulls});
+
+  final Iterable<PullCi> pulls;
+
+  @override
+  Widget build(BuildContext context) {
+    final states = {for (final p in pulls) p.state}..remove(CiState.none);
+    Widget item(Widget mark, String text) =>
+        Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [mark, Text(text, style: const TextStyle(fontSize: 12, color: C.muted))]);
+    Widget ring(Color c) => Container(width: 12, height: 12, decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: c, width: 2)));
+    return Wrap(spacing: 16, runSpacing: 6, children: [
+      item(Container(width: 9, height: 9, decoration: const BoxDecoration(color: C.primary, shape: BoxShape.circle)), '커밋'),
+      item(Transform.rotate(angle: 0.785398, child: Container(width: 8, height: 8, color: C.primary)), '합친 지점'),
+      for (final s in [CiState.passed, CiState.failed, CiState.running])
+        if (states.contains(s)) item(ring(ciStates[s]!.$2.$2), 'CI ${ciStates[s]!.$1}'),
+    ]);
+  }
 }

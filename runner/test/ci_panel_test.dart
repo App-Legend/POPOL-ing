@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/models.dart';
+import 'package:popoling_runner/src/git/git_adapter.dart';
 import 'package:popoling_runner/src/screens/ci_panel.dart';
 
 void main() {
@@ -179,24 +180,135 @@ void main() {
     expect(find.text('인터넷에 연결되지 않아 CI 결과를 읽지 못했어요'), findsOneWidget);
   });
 
+  group('브랜치 흐름과 한 칸 (목업 6-1·6-2)', () {
+    GraphCommit gc(String id, List<String> parents) => GraphCommit(id: id, parents: parents, time: DateTime(2026, 12, 2), subject: id);
+    // main ← dev ← 두 PR 브랜치. feat/order-api 는 그래프에 줄이 있고 feat/login 도 있다. feat/old 는 PR 만 있고 줄은 없다.
+    final history = BranchHistory(
+      branches: [(name: 'main', tip: 'a'), (name: 'dev', tip: 'b'), (name: 'feat/login', tip: 'c'), (name: 'feat/order-api', tip: 'd')],
+      commits: [gc('a', []), gc('b', ['a']), gc('c', ['b']), gc('d', ['b'])],
+      current: 'dev',
+    );
+
+    Future<void> showWith(WidgetTester t, FakeGitHubCi ci, {BranchHistory? h}) async {
+      t.view.physicalSize = const Size(1400, 1400);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(MaterialApp(
+        home: Scaffold(body: SingleChildScrollView(child: CiPanel(ci: ci, folder: '/repo', history: h ?? history, analysis: (_, p) => Text('분석 자리 #${p.number}')))),
+      ));
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('머리에 CI 결과 수와 줄 옆 PR 번호·CI 글자, 범례가 보이고 실패한 PR 이 먼저 골라진다', (t) async {
+      await showWith(t, FakeGitHubCi.withSamples());
+      expect(find.text('브랜치 흐름'), findsOneWidget);
+      expect(find.text('실패 1'), findsOneWidget);
+      expect(find.text('도는 중 1'), findsOneWidget);
+      expect(find.text('PR 12 · 실패'), findsOneWidget);
+      expect(find.text('PR 11 · 도는 중'), findsOneWidget);
+      expect(find.text('CI 실패'), findsOneWidget, reason: '범례');
+      expect(find.text('합친 지점'), findsOneWidget);
+      expect(find.textContaining('CI 실패 · 2단계 test (runner)에서 멈췄어요'), findsOneWidget);
+      expect(find.text('분석 자리 #12'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    });
+
+    testWidgets('단계를 번호·이름·결과 글자·시간으로 보여 준다', (t) async {
+      await showWith(t, FakeGitHubCi.withSamples());
+      expect(find.text('1. analyze'), findsOneWidget);
+      expect(find.text('2. test (runner)'), findsOneWidget);
+      expect(find.text('42초'), findsOneWidget);
+      expect(find.text('2분 30초'), findsOneWidget);
+      expect(find.text('통과'), findsWidgets);
+    });
+
+    testWidgets('그래프의 줄을 누르면 그 PR 의 상세로 바뀐다', (t) async {
+      await showWith(t, FakeGitHubCi.withSamples());
+      expect(find.textContaining('#12 '), findsWidgets);
+      await t.tap(find.byKey(const ValueKey('lane-feat/order-api')));
+      await t.pumpAndSettle();
+      expect(find.textContaining('CI가 도는 중이에요'), findsOneWidget);
+      expect(find.textContaining('CI 실패 · 2단계'), findsNothing);
+      expect(find.text('분석 자리 #12'), findsNothing, reason: '실패한 PR 이 아니다');
+      await t.tap(find.byKey(const ValueKey('lane-feat/login')));
+      await t.pumpAndSettle();
+      expect(find.text('분석 자리 #12'), findsOneWidget);
+    });
+
+    testWidgets('그래프에 줄이 없는 브랜치의 PR 은 칩으로 고른다', (t) async {
+      final noLane = BranchHistory(branches: [(name: 'main', tip: 'a'), (name: 'feat/login', tip: 'c')], commits: [gc('a', []), gc('c', ['a'])]);
+      await showWith(t, FakeGitHubCi.withSamples(), h: noLane);
+      expect(find.text('그래프에 없는 PR'), findsOneWidget);
+      expect(find.byKey(const ValueKey('pull-11')), findsOneWidget);
+      expect(find.byKey(const ValueKey('pull-12')), findsNothing, reason: '줄이 있는 PR 은 줄로 고른다');
+      await t.tap(find.byKey(const ValueKey('pull-11')));
+      await t.pumpAndSettle();
+      expect(find.textContaining('CI가 도는 중이에요'), findsOneWidget);
+    });
+
+    testWidgets('다른 PR 을 봤다 돌아와도 원인 분석 자리는 그대로 남는다', (t) async {
+      var made = 0;
+      await t.pumpWidget(MaterialApp(
+        home: Scaffold(body: SingleChildScrollView(child: CiPanel(ci: FakeGitHubCi.withSamples(), folder: '/repo', history: history, analysis: (_, p) => _Counting(() => made++)))),
+      ));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('lane-feat/order-api')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('lane-feat/login')));
+      await t.pumpAndSettle();
+      expect(made, 1);
+    });
+
+    testWidgets('GitHub 저장소가 아니면 PR 이야기 없이 그래프만 둔다', (t) async {
+      await showWith(t, FakeGitHubCi(user: 'u', reports: {'/repo': const CiUnavailable(CiUnavailableReason.notGitHub)}));
+      expect(find.text('브랜치 흐름'), findsOneWidget);
+      expect(find.text('main'), findsOneWidget);
+      expect(find.text('새로고침'), findsNothing);
+    });
+
+    testWidgets('연동 전에도 그래프는 보이고, 아래에 안내와 연동 버튼이 나온다', (t) async {
+      await showWith(t, FakeGitHubCi());
+      expect(find.text('main'), findsOneWidget);
+      expect(find.text('PR의 CI 결과를 보려면 GitHub를 연동해 주세요'), findsOneWidget);
+      expect(find.text('GitHub 연동하기'), findsOneWidget);
+    });
+  });
+
   group('합치기', () {
     PullCi pr(int n, CiState state) => PullCi(number: n, title: 'PR $n', head: 'feat/$n', base: 'dev', url: 'https://github.com/o/r/pull/$n', state: state, headSha: 's$n');
     FakeGitHubCi ci0() => FakeGitHubCi(user: 'u', reports: {
           '/repo': CiPulls([pr(1, CiState.passed), pr(2, CiState.failed), pr(3, CiState.running), pr(4, CiState.none)]),
         });
-    Finder mergeBtn() => find.widgetWithText(OutlinedButton, '합치기');
+    Finder mergeBtn() => find.widgetWithText(OutlinedButton, 'dev에 합치기(merge)');
 
-    testWidgets('CI 가 통과한 PR 만 [합치기]를 누를 수 있고, 아니면 이유를 보여 준다', (t) async {
+    /// 아래 상세에서 볼 PR 을 칩으로 고른다.
+    Future<void> pick(WidgetTester t, int number) async {
+      await t.tap(find.byKey(ValueKey('pull-$number')));
+      await t.pumpAndSettle();
+    }
+
+    bool enabled(WidgetTester t) => t.widget<OutlinedButton>(mergeBtn()).onPressed != null;
+
+    testWidgets('CI 가 통과한 PR 만 [합치기]를 누를 수 있고, 아니면 버튼은 누를 수 없고 이유를 보여 준다', (t) async {
       await show(t, ci0());
-      expect(mergeBtn(), findsOneWidget);
+      // 처음에는 실패한 PR(#2)을 고른다
       expect(find.text('CI가 실패해서 합칠 수 없어요'), findsOneWidget);
+      expect(enabled(t), isFalse);
+      await pick(t, 3);
       expect(find.text('CI가 끝나면 합칠 수 있어요'), findsOneWidget);
+      expect(enabled(t), isFalse);
+      await pick(t, 4);
       expect(find.text('CI 결과가 없어 합칠 수 없어요'), findsOneWidget);
+      expect(enabled(t), isFalse);
+      await pick(t, 1);
+      expect(enabled(t), isTrue);
+      expect(find.text('CI가 실패해서 합칠 수 없어요'), findsNothing);
     });
 
     testWidgets('확인 창은 PR·브랜치·CI 결과를 보여 주고, [취소]면 합치지 않는다', (t) async {
       final ci = ci0();
       await show(t, ci);
+      await pick(t, 1);
       await t.tap(mergeBtn());
       await t.pumpAndSettle();
       expect(find.text('PR 합치기'), findsOneWidget);
@@ -211,6 +323,7 @@ void main() {
       final ci = ci0();
       await show(t, ci);
       final before = ci.pullCalls;
+      await pick(t, 1);
       await t.tap(mergeBtn());
       await t.pumpAndSettle();
       await t.tap(find.descendant(of: find.byType(Dialog), matching: find.text('합치기')));
@@ -223,6 +336,7 @@ void main() {
     testWidgets('그 사이 새 커밋이 올라왔으면 다시 확인하라고 알린다', (t) async {
       final ci = ci0()..mergeReply = const MergeResult(MergeOutcome.changed);
       await show(t, ci);
+      await pick(t, 1);
       await t.tap(mergeBtn());
       await t.pumpAndSettle();
       await t.tap(find.descendant(of: find.byType(Dialog), matching: find.text('합치기')));
@@ -233,6 +347,7 @@ void main() {
     testWidgets('합쳐졌는지 모르면 목록을 확인하라고 알린다', (t) async {
       final ci = ci0()..mergeReply = const MergeResult(MergeOutcome.unknown);
       await show(t, ci);
+      await pick(t, 1);
       await t.tap(mergeBtn());
       await t.pumpAndSettle();
       await t.tap(find.descendant(of: find.byType(Dialog), matching: find.text('합치기')));
@@ -243,6 +358,7 @@ void main() {
     testWidgets('GitHub 가 막으면 GitHub 의 이유와 함께 알린다', (t) async {
       final ci = ci0()..mergeReply = const MergeResult(MergeOutcome.blocked, message: 'At least 1 approving review is required');
       await show(t, ci);
+      await pick(t, 1);
       await t.tap(mergeBtn());
       await t.pumpAndSettle();
       await t.tap(find.descendant(of: find.byType(Dialog), matching: find.text('합치기')));

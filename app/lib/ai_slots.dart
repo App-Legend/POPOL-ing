@@ -9,7 +9,7 @@ import 'package:popoling_core/ui.dart';
 /// 프로젝트 화면 안의 AI 자리(AI-02 실패 원인 분석, AI-03 헬스체크 요약, AI-05 CI 실패 원인 분석).
 ///
 /// `runner` 는 `ai/` 를 모르므로 `app/` 이 채워 [ProjectPanels] 로 넘긴다. 구현은 등록이 끝난 뒤 그릴 때 꺼낸다.
-ProjectPanels projectPanels(AppRegistry app) {
+ProjectPanels projectPanels(AppRegistry app, {Future<void> Function(Uri url)? openUrl}) {
   final keys = ai.SecureApiKeyStore();
   final checkKey = ai.GeminiLlmClient(keys: keys).checkKey;
   T? tryRead<T extends Object>() {
@@ -52,6 +52,7 @@ ProjectPanels projectPanels(AppRegistry app) {
       keys: keys,
       checkKey: checkKey,
       onRecord: record,
+      openUrl: openUrl,
     ),
     qaSummary: (_, run) => Panel(
       title: 'AI 요약',
