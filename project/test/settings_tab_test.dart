@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,12 +25,12 @@ Future<void> enter(WidgetTester tester, Finder f, String text) async {
 }
 
 void main() {
-  Future<void> pump(WidgetTester tester, String id, {ProjectRepository? repo}) async {
+  Future<void> pump(WidgetTester tester, String id, {ProjectRepository? repo, Future<void> Function(String)? openFile}) async {
     tester.view.physicalSize = const Size(1280, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: SingleChildScrollView(child: SettingsTab(projectId: id, projects: repo ?? FakeProjectRepository.withSamples()))),
+      home: Scaffold(body: SingleChildScrollView(child: SettingsTab(projectId: id, projects: repo ?? FakeProjectRepository.withSamples(), openFile: openFile))),
     ));
     await tester.pumpAndSettle();
   }
@@ -39,6 +40,22 @@ void main() {
     expect(find.text('./gradlew bootRun'), findsOneWidget);
     expect(find.text('2 · db 다음'), findsOneWidget);
     expect(find.text('동아리 행사 예약 웹서비스 (2025 캡스톤)'), findsOneWidget);
+  });
+
+  testWidgets('열기 함수가 없으면 [파일 열기]가 없고, 있으면 설정 파일 경로로 부른다 (#92)', (tester) async {
+    await pump(tester, 'my-team-project');
+    expect(find.text('파일 열기'), findsNothing);
+
+    final opened = <String>[];
+    await pump(tester, 'my-team-project', openFile: (path) async => opened.add(path));
+    await tapIt(tester, find.text('파일 열기'));
+    expect(opened, ['/projects/my-team-project/popoling.yaml']);
+  });
+
+  testWidgets('파일을 열지 못하면 안내를 보여 준다 (#92)', (tester) async {
+    await pump(tester, 'my-team-project', openFile: (_) async => throw const FileSystemException('x'));
+    await tapIt(tester, find.text('파일 열기'));
+    expect(find.textContaining('파일을 열지 못했어요'), findsOneWidget);
   });
 
   testWidgets('Docker 항목은 유형을 Docker 로, 포트를 함께 보여 준다', (tester) async {
@@ -112,6 +129,27 @@ void main() {
     await tapIt(tester, find.text('다시 불러오기'));
     expect(find.text('밖에서 고친 설명'), findsOneWidget);
     expect(find.text('다시 불러오기'), findsNothing);
+    await sync.changes.close();
+  });
+
+  testWidgets('앱 밖에서 바뀐 채로는 저장하지 않고 안내한다 (#53)', (tester) async {
+    final repo = FakeProjectRepository.withSamples();
+    final sync = _FakeSync(repo);
+    tester.view.physicalSize = const Size(1280, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SingleChildScrollView(child: SettingsTab(projectId: 'my-team-project', projects: repo, sync: sync))),
+    ));
+    await tester.pumpAndSettle();
+    final p = await repo.getProject('my-team-project');
+    sync.changes.add(p.copyWith(config: p.config!.copyWith(about: const About(summary: '밖에서 고친 설명'))));
+    await tester.pumpAndSettle();
+
+    await enter(tester, field('about.memo'), '덮어쓸 메모');
+    await tapIt(tester, find.text('저장'));
+    expect(find.textContaining('[다시 불러오기]를 누른 뒤'), findsOneWidget);
+    expect((await repo.getProject('my-team-project')).config!.about.summary, p.config!.about.summary, reason: '저장하지 않았다');
     await sync.changes.close();
   });
 

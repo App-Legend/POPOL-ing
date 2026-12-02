@@ -24,7 +24,7 @@ Future<bool> confirmCommandsDialog(
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: C.headBg, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(8)),
-            child: SelectableText(summarizeCommands(services), style: mono.copyWith(fontSize: 12.5, color: C.text, height: 1.6)),
+            child: SelectableText(summarizeCommandsDetailed(services), style: mono.copyWith(fontSize: 12.5, color: C.text, height: 1.6)),
           ),
           if (note != null) Text(note, style: const TextStyle(fontSize: 13, color: C.muted)),
           Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [

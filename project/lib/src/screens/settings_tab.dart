@@ -15,7 +15,7 @@ import '../file_project_repository.dart';
 ///
 /// `.env` 파일은 이름만 보여 주고 내용은 읽지 않는다.
 class SettingsTab extends StatefulWidget {
-  const SettingsTab({super.key, required this.projectId, required this.projects, this.sync, this.structure});
+  const SettingsTab({super.key, required this.projectId, required this.projects, this.sync, this.structure, this.openFile});
 
   final String projectId;
   final ProjectRepository projects;
@@ -25,6 +25,10 @@ class SettingsTab extends StatefulWidget {
 
   /// 맨 위에 끼울 "프로젝트 구조" 패널(FR-23). 없으면 숨긴다.
   final Widget Function(Project project)? structure;
+
+  /// 설정 파일을 기본 프로그램으로 여는 함수. 열기 코드는 OS마다 달라 `runner/` 에 있어야 해서 밖에서 받는다.
+  /// 없으면 [파일 열기] 버튼을 숨기고 경로 복사만 된다.
+  final Future<void> Function(String path)? openFile;
 
   @override
   State<SettingsTab> createState() => _SettingsTabState();
@@ -128,6 +132,11 @@ class _SettingsTabState extends State<SettingsTab> {
 
   Future<void> _save() async {
     final p = _project!;
+    if (_changedOutside) {
+      // 예전 화면 값으로 저장하면 밖에서 고친 내용을 덮어쓴다.
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('앱 밖에서 설정 파일이 바뀌었어요. [다시 불러오기]를 누른 뒤 고쳐 주세요.')));
+      return;
+    }
     final config = _readDraft();
     if (config == null) return;
     setState(() => _saving = true);
@@ -293,7 +302,10 @@ class _SettingsTabState extends State<SettingsTab> {
           ('메모', _input('about.memo', about['memo'], (v) => _put(about, 'memo', v.trim()), hint: '이 프로젝트에 대해 남길 메모', maxLines: 3, enabled: editable)),
           (
             '설정 파일',
-            SelectableText('${p.folderPath}/${FileProjectRepository.configFileName}', style: mono.copyWith(fontSize: 13)),
+            Row(children: [
+              Expanded(child: SelectableText('${p.folderPath}/${FileProjectRepository.configFileName}', style: mono.copyWith(fontSize: 13))),
+              if (widget.openFile != null) Btn('파일 열기', small: true, onPressed: _openConfigFile),
+            ]),
           ),
         ]),
       ),
@@ -304,6 +316,18 @@ class _SettingsTabState extends State<SettingsTab> {
           Btn('저장', primary: true, onPressed: _saving ? null : _save),
         ]),
     ]);
+  }
+
+  Future<void> _openConfigFile() async {
+    final p = _project!;
+    String message;
+    try {
+      await widget.openFile!('${p.folderPath}/${FileProjectRepository.configFileName}');
+      return;
+    } on Object {
+      message = '파일을 열지 못했어요. 위 경로를 복사해서 직접 열어 주세요.';
+    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Widget _servicesPanel(bool editable) {

@@ -28,7 +28,9 @@ Future<File> _appData(String name) async => File('${(await getApplicationSupport
 /// 프로젝트·설정의 화면(프로젝트 추가, 프로젝트 화면 설정 탭)과 구현, 등록 분석(FR-22·23)을 앱에 등록한다.
 ///
 /// 저장소·분석기는 화면을 그릴 때 읽는다. 데모 모드가 나중에 가짜로 바꿔 끼울 수 있어서.
-void register(AppRegistry app) {
+///
+/// [openFile]: 설정 파일을 기본 프로그램으로 여는 함수. OS별 코드라 `app/` 이 `runner/` 것을 넘겨 준다. 없으면 [파일 열기] 버튼이 안 보인다.
+void register(AppRegistry app, {Future<void> Function(String path)? openFile}) {
   app.provide<ProjectRepository>(FileProjectRepository(() => _appData('projects.json')));
   app.provide<ConfigValidator>(const SchemaConfigValidator());
   app.provide<ProjectAnalyzer>(RuleProjectAnalyzer(const SchemaConfigValidator()));
@@ -64,6 +66,7 @@ void register(AppRegistry app) {
         projectId: projectId,
         projects: projects,
         sync: projects is ConfigFileSync ? projects as ConfigFileSync : null,
+        openFile: openFile,
         structure: (p) => StructurePanel(project: p, store: app.read<ProjectAnalysisStore>(), controller: _setup(app), ai: _tryRead<AiProjectAnalyzer>(app)),
       );
     },
