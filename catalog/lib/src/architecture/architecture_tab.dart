@@ -172,13 +172,16 @@ StatusChip _chip(ItemState s, String? name) {
   return StatusChip(name == null ? label : '$name · $label', tone);
 }
 
+/// 구조도가 이보다 좁아지면 줄이지 않고 가로로 스크롤한다(상자 글자가 잘리지 않게).
+const _minDiagramWidth = 960.0;
+
 const _columnTitles = {
-  ArchColumn.client: '화면 (프론트엔드·앱)',
-  ArchColumn.server: '서버 (백엔드)',
-  ArchColumn.data: 'DB · 외부 연결',
+  ArchColumn.client: '화면',
+  ArchColumn.server: '서버',
+  ArchColumn.data: 'DB',
 };
 
-/// 세 줄 상자 + 그 위에 덧그린 화살표. 좁으면 한 줄로 쌓고 화살표는 상자 아래 글로만 남긴다.
+/// 사용자 → [내 컴퓨터: 화면 · 서버 · (Docker) DB] → [클라우드] 배치와 그 위에 덧그린 화살표·연결 방식 라벨.
 class _Diagram extends StatefulWidget {
   const _Diagram({required this.diagram, required this.selected, required this.onTap, required this.stateOf});
   final ArchDiagram diagram;
@@ -212,46 +215,288 @@ class _DiagramState extends State<_Diagram> {
   static bool _sameRects(Map<String, Rect> a, Map<String, Rect> b) =>
       a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
 
+  Widget _box(ArchBox b) => _BoxView(
+        key: _keyOf(b.id),
+        box: b,
+        selected: widget.selected == b.id,
+        onTap: () => widget.onTap(b.id),
+        stateOf: widget.stateOf,
+      );
+
+  List<ArchBox> _where(bool Function(ArchBox) test) => widget.diagram.boxes.where(test).toList();
+
+  Widget _column(ArchColumn col, List<Widget> children) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: [
+        Text(_columnTitles[col]!, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: C.muted)),
+        if (children.isEmpty) const Text('없음', style: TextStyle(fontSize: 13, color: C.muted)) else ...children,
+      ]);
+
   @override
   Widget build(BuildContext context) {
     WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
-    return LayoutBuilder(builder: (context, c) {
-      final narrow = c.maxWidth < 640;
-      Widget column(ArchColumn col) {
-        final boxes = widget.diagram.boxes.where((b) => b.column == col).toList();
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: [
-          Text(_columnTitles[col]!, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: C.muted)),
-          if (boxes.isEmpty) const Text('없음', style: TextStyle(fontSize: 13, color: C.muted)),
-          for (final b in boxes)
-            _BoxView(
-              key: _keyOf(b.id),
-              box: b,
-              selected: widget.selected == b.id,
-              onTap: () => widget.onTap(b.id),
-              stateOf: widget.stateOf,
-            ),
-        ]);
-      }
+    final user = _where((b) => b.kind == ArchKind.user).firstOrNull;
+    final clients = _where((b) => b.column == ArchColumn.client);
+    final servers = _where((b) => b.column == ArchColumn.server);
+    final dockerData = _where((b) => b.column == ArchColumn.data && b.place == ArchPlace.docker);
+    final localData = _where((b) => b.column == ArchColumn.data && b.place == ArchPlace.local);
+    final cloud = _where((b) => b.place == ArchPlace.cloud);
 
-      final body = narrow
-          ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 20, children: [for (final col in ArchColumn.values) column(col)])
-          : Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 56, children: [
-              for (final col in ArchColumn.values) Expanded(child: column(col)),
-            ]);
-      return Container(
+    final local = _Group(
+      icon: Icons.computer_outlined,
+      label: '내 컴퓨터',
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 56, children: [
+        Expanded(child: _column(ArchColumn.client, [for (final b in clients) _box(b)])),
+        Expanded(child: _column(ArchColumn.server, [for (final b in servers) _box(b)])),
+        Expanded(
+          child: _column(ArchColumn.data, [
+            if (dockerData.isNotEmpty)
+              _Group(
+                icon: Icons.directions_boat_outlined,
+                label: 'Docker Compose',
+                tone: C.primary,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [for (final b in dockerData) _box(b)]),
+              ),
+            for (final b in localData) _box(b),
+          ]),
+        ),
+      ]),
+    );
+
+    final body = Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 48, children: [
+      if (user != null) SizedBox(width: 104, child: Padding(padding: const EdgeInsets.only(top: 62), child: _box(user))),
+      Expanded(child: local),
+      if (cloud.isNotEmpty)
+        SizedBox(
+          width: 200,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 40),
+            child: _Group(
+              icon: Icons.cloud_outlined,
+              label: '클라우드 · 외부 서비스',
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [for (final b in cloud) _box(b)]),
+            ),
+          ),
+        ),
+    ]);
+
+    final routes = _routes(widget.diagram.arrows, _rects);
+    final lanes = routes.where((r) => r.lane).length;
+
+    return LayoutBuilder(builder: (context, c) {
+      final width = c.maxWidth < _minDiagramWidth ? _minDiagramWidth : c.maxWidth;
+      final diagram = Container(
+        width: width,
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(color: C.headBg, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(12)),
-        child: Stack(key: _stackKey, children: [
-          body,
-          if (!narrow)
-            Positioned.fill(
-              child: IgnorePointer(child: CustomPaint(painter: _ArrowPainter(widget.diagram.arrows, _rects, widget.selected))),
-            ),
+        child: Stack(key: _stackKey, clipBehavior: Clip.none, children: [
+          // 상자 아래로 돌아가는 화살표 자리
+          Padding(padding: EdgeInsets.only(bottom: lanes == 0 ? 0 : 40.0 + lanes * 14), child: body),
+          Positioned.fill(
+            child: IgnorePointer(child: CustomPaint(painter: _ArrowPainter(routes, widget.selected))),
+          ),
+          for (final r in routes)
+            if (r.arrow.label case final text?)
+              Positioned(
+                left: r.labelAt.dx,
+                top: r.labelAt.dy,
+                child: FractionalTranslation(
+                  translation: Offset(-0.5, r.lane ? -0.5 : -1.15),
+                  child: IgnorePointer(child: _ArrowLabel(text, hot: _hot(r.arrow, widget.selected))),
+                ),
+              ),
         ]),
       );
+      return c.maxWidth < _minDiagramWidth ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: diagram) : diagram;
     });
   }
 }
+
+bool _hot(ArchArrow a, String? selected) => selected != null && (a.from == selected || a.to == selected);
+
+/// 화살표 하나의 선과 라벨 자리. [lane] 이면 상자 아래 빈 줄로 돌아간다.
+class _Route {
+  const _Route(this.arrow, this.path, this.labelAt, {this.lane = false});
+  final ArchArrow arrow;
+  final Path path;
+  final Offset labelAt;
+  final bool lane;
+}
+
+/// 곧게(곡선으로) 가면 다른 상자를 가로지르는 화살표는 모든 상자 아래 빈 줄로 돌려 보낸다.
+List<_Route> _routes(List<ArchArrow> arrows, Map<String, Rect> rects) {
+  if (rects.isEmpty) return const [];
+  final bottom = rects.values.map((r) => r.bottom).reduce((a, b) => a > b ? a : b);
+  var lane = 0;
+  final out = <_Route>[];
+  for (final a in arrows) {
+    final from = rects[a.from], to = rects[a.to];
+    if (from == null || to == null) continue;
+    final (start, end) = _ends(from, to);
+    final sideways = to.left > from.right || to.right < from.left;
+    if (!sideways) {
+      // 같은 줄: 오른쪽 바깥으로 돌아간다
+      final out_ = from.right + 28;
+      out.add(_Route(
+        a,
+        Path()
+          ..moveTo(start.dx, start.dy)
+          ..cubicTo(out_, start.dy, out_, end.dy, end.dx, end.dy),
+        Offset(out_, (start.dy + end.dy) / 2),
+      ));
+      continue;
+    }
+    final mid = (start.dx + end.dx) / 2;
+    final curve = Path()
+      ..moveTo(start.dx, start.dy)
+      ..cubicTo(mid, start.dy, mid, end.dy, end.dx, end.dy);
+    final others = [
+      for (final e in rects.entries)
+        if (e.key != a.from && e.key != a.to) e.value.inflate(3),
+    ];
+    if (!_hits(curve, others)) {
+      out.add(_Route(a, curve, Offset(mid, (start.dy + end.dy) / 2)));
+      continue;
+    }
+    final right = to.left > from.right;
+    // 묶음 점선(상자 아래 약 30px)보다 아래, 화살표마다 한 칸씩 띄운다
+    final k = lane++;
+    final y = bottom + 46 + k * 14;
+    final x1 = right ? from.right + 14 + k * 6 : from.left - 14 - k * 6;
+    final x2 = right ? to.left - 14 - k * 8 : to.right + 14 + k * 8;
+    out.add(_Route(
+      a,
+      Path()
+        ..moveTo(start.dx, start.dy)
+        ..lineTo(x1, start.dy)
+        ..lineTo(x1, y)
+        ..lineTo(x2, y)
+        ..lineTo(x2, end.dy)
+        ..lineTo(end.dx, end.dy),
+      Offset((x1 + x2) / 2, y),
+      lane: true,
+    ));
+  }
+  return out;
+}
+
+/// 곡선이 [rects] 중 하나를 지나는가. 곡선 위 점을 촘촘히 짚어 본다.
+bool _hits(Path path, List<Rect> rects) {
+  for (final m in path.computeMetrics()) {
+    for (var d = 0.0; d <= m.length; d += 6) {
+      final p = m.getTangentForOffset(d)?.position;
+      if (p != null && rects.any((r) => r.contains(p))) return true;
+    }
+  }
+  return false;
+}
+
+/// 화살표 양 끝. 오른쪽으로 가면 오른쪽 변 → 왼쪽 변, 같은 줄이면 오른쪽으로 돌아간다.
+(Offset, Offset) _ends(Rect from, Rect to) {
+  if (to.left > from.right) return (Offset(from.right, from.center.dy), Offset(to.left, to.center.dy));
+  if (to.right < from.left) return (Offset(from.left, from.center.dy), Offset(to.right, to.center.dy));
+  return (Offset(from.right, from.center.dy), Offset(to.right, to.center.dy));
+}
+
+/// 점선 묶음(내 컴퓨터·Docker·클라우드).
+class _Group extends StatelessWidget {
+  const _Group({required this.icon, required this.label, required this.child, this.tone = C.muted});
+  final IconData icon;
+  final String label;
+  final Widget child;
+  final Color tone;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+        painter: _DashedBorder(tone.withValues(alpha: 0.7)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
+            Row(spacing: 6, children: [
+              Icon(icon, size: 15, color: tone),
+              Flexible(child: Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: tone))),
+            ]),
+            child,
+          ]),
+        ),
+      );
+}
+
+class _DashedBorder extends CustomPainter {
+  _DashedBorder(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.2
+      ..style = PaintingStyle.stroke;
+    final path = Path()..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(12)));
+    for (final m in path.computeMetrics()) {
+      for (var d = 0.0; d < m.length; d += 9) {
+        canvas.drawPath(m.extractPath(d, d + 5), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedBorder old) => old.color != color;
+}
+
+class _ArrowLabel extends StatelessWidget {
+  const _ArrowLabel(this.text, {required this.hot});
+  final String text;
+  final bool hot;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: C.surface,
+          border: Border.all(color: hot ? C.primary : C.border),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(text, style: mono.copyWith(fontSize: 11.5, color: hot ? C.primary : C.text2)),
+      );
+}
+
+/// 기술 로고. 없으면 이름 앞 글자 배지.
+class _Logo extends StatelessWidget {
+  const _Logo(this.box);
+  final ArchBox box;
+
+  @override
+  Widget build(BuildContext context) {
+    final logo = box.logo;
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(color: C.headBg, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(8)),
+      alignment: Alignment.center,
+      child: switch (box.kind) {
+        ArchKind.user => const Icon(Icons.person_outline, size: 20, color: C.text2),
+        _ when logo != null => Image.asset('assets/tech/$logo.png', package: 'popoling_catalog', width: 24, height: 24, semanticLabel: '${techLogos.entries.firstWhere((e) => e.value == logo).key} 로고'),
+        _ => Text(_initials(box), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: C.text2)),
+      },
+    );
+  }
+}
+
+String _initials(ArchBox b) {
+  final name = b.kind == ArchKind.part ? (b.stack.firstOrNull ?? b.title) : b.title;
+  final caps = name.replaceAll(RegExp('[^A-Za-z0-9]'), '');
+  if (caps.isEmpty) return name.characters.take(1).toString();
+  return caps.length <= 3 && caps.toUpperCase() == caps ? caps : caps.substring(0, 1).toUpperCase();
+}
+
+String _subtitle(ArchBox b, ArchDiagram d) => switch (b.kind) {
+      ArchKind.user => d.arrows.any((a) => a.from == b.id && a.label == 'HTTP') ? '브라우저' : '앱 실행',
+      ArchKind.part => switch (b.column) {
+          ArchColumn.client => '화면',
+          _ => '서버',
+        },
+      ArchKind.database => b.place == ArchPlace.docker ? 'DB · Docker' : 'DB',
+      ArchKind.external => '외부 서비스',
+    };
 
 class _BoxView extends StatelessWidget {
   const _BoxView({super.key, required this.box, required this.selected, required this.onTap, required this.stateOf});
@@ -262,12 +507,10 @@ class _BoxView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final kind = switch (box.kind) {
-      ArchKind.part => null,
-      ArchKind.database => 'DB',
-      ArchKind.external => '외부 연결',
-    };
+    final diagram = context.findAncestorStateOfType<_DiagramState>()!.widget.diagram;
     final many = box.serviceIds.length > 1;
+    final user = box.kind == ArchKind.user;
+    final image = box.evidence.map((e) => e.detail).whereType<String>().where((d) => d.contains(':')).firstOrNull;
     return Semantics(
       button: true,
       selected: selected,
@@ -280,33 +523,37 @@ class _BoxView extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
         ),
         child: InkWell(
-          onTap: onTap,
+          onTap: user ? null : onTap,
           borderRadius: BorderRadius.circular(10),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-              Row(spacing: 6, children: [
-                Icon(
-                  switch (box.kind) {
-                    ArchKind.part => Icons.folder_outlined,
-                    ArchKind.database => Icons.storage_outlined,
-                    ArchKind.external => Icons.cloud_outlined,
-                  },
-                  size: 16,
-                  color: C.text2,
-                ),
-                Expanded(
-                  child: Text(box.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-                ),
-                if (kind != null) Text(kind, style: const TextStyle(fontSize: 12, color: C.muted)),
-              ]),
-              if (box.stack.isNotEmpty) Wrap(spacing: 6, runSpacing: 6, children: [for (final s in box.stack) Tag(s)]),
-              if (box.serviceIds.isNotEmpty || box.ports.isNotEmpty)
-                Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  for (final id in box.serviceIds) _chip(stateOf(id), many ? id : null),
-                  for (final p in box.ports) Text(':$p', style: mono.copyWith(fontSize: 12.5, color: C.text2)),
-                ]),
-            ]),
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+            child: user
+                ? Column(spacing: 6, children: [
+                    _Logo(box),
+                    Text(box.title, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                    Text(_subtitle(box, diagram), style: const TextStyle(fontSize: 12, color: C.muted)),
+                  ])
+                : Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                    Row(spacing: 10, children: [
+                      _Logo(box),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(box.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                          Text(
+                            box.kind == ArchKind.database && image != null ? 'DB · $image' : _subtitle(box, diagram),
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, color: C.muted),
+                          ),
+                        ]),
+                      ),
+                    ]),
+                    if (box.stack.isNotEmpty) Wrap(spacing: 6, runSpacing: 6, children: [for (final s in box.stack) Tag(s)]),
+                    if (box.serviceIds.isNotEmpty || box.ports.isNotEmpty)
+                      Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                        for (final id in box.serviceIds) _chip(stateOf(id), many ? id : null),
+                        for (final p in box.ports) Text(':$p', style: mono.copyWith(fontSize: 12.5, color: C.text2)),
+                      ]),
+                  ]),
           ),
         ),
       ),
@@ -315,49 +562,22 @@ class _BoxView extends StatelessWidget {
 }
 
 class _ArrowPainter extends CustomPainter {
-  _ArrowPainter(this.arrows, this.rects, this.selected);
-  final List<ArchArrow> arrows;
-  final Map<String, Rect> rects;
+  _ArrowPainter(this.routes, this.selected);
+  final List<_Route> routes;
   final String? selected;
 
   @override
   void paint(Canvas canvas, Size size) {
-    for (final a in arrows) {
-      final from = rects[a.from], to = rects[a.to];
-      if (from == null || to == null) continue;
-      final hot = selected != null && (a.from == selected || a.to == selected);
+    // 강조한 화살표를 맨 위에
+    for (final r in [...routes.where((r) => !_hot(r.arrow, selected)), ...routes.where((r) => _hot(r.arrow, selected))]) {
+      final hot = _hot(r.arrow, selected);
       final paint = Paint()
         ..color = hot ? C.primary : const Color(0xFF7D8492)
         ..strokeWidth = hot ? 2.2 : 1.6
+        ..strokeJoin = StrokeJoin.round
         ..style = PaintingStyle.stroke;
-
-      late Offset start, end;
-      late Path path;
-      if (to.left > from.right) {
-        start = Offset(from.right, from.center.dy);
-        end = Offset(to.left, to.center.dy);
-        final mid = (start.dx + end.dx) / 2;
-        path = Path()
-          ..moveTo(start.dx, start.dy)
-          ..cubicTo(mid, start.dy, mid, end.dy, end.dx, end.dy);
-      } else if (to.right < from.left) {
-        start = Offset(from.left, from.center.dy);
-        end = Offset(to.right, to.center.dy);
-        final mid = (start.dx + end.dx) / 2;
-        path = Path()
-          ..moveTo(start.dx, start.dy)
-          ..cubicTo(mid, start.dy, mid, end.dy, end.dx, end.dy);
-      } else {
-        // 같은 줄: 오른쪽 바깥으로 돌아간다
-        start = Offset(from.right, from.center.dy);
-        end = Offset(to.right, to.center.dy);
-        final out = from.right + 28;
-        path = Path()
-          ..moveTo(start.dx, start.dy)
-          ..cubicTo(out, start.dy, out, end.dy, end.dx, end.dy);
-      }
-      canvas.drawPath(path, paint);
-      _head(canvas, path, paint.color);
+      canvas.drawPath(r.path, paint);
+      _head(canvas, r.path, paint.color);
     }
   }
 
@@ -380,7 +600,7 @@ class _ArrowPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_ArrowPainter old) => old.arrows != arrows || old.rects != rects || old.selected != selected;
+  bool shouldRepaint(_ArrowPainter old) => true; // 경로를 그릴 때마다 새로 만든다(상자 위치가 같으면 결과도 같다)
 }
 
 /// 고른 상자의 근거와 이어진 화살표.
@@ -395,7 +615,15 @@ class _Detail extends StatelessWidget {
     final links = [
       for (final a in diagram.arrows)
         if (a.from == box.id || a.to == box.id)
-          '${title(a.from)} → ${title(a.to)} · ${a.why == ArrowWhy.dependsOn ? '설정에 "먼저 시작할 항목"으로 적혀 있어요' : '근거 파일이 ${title(a.from)} 폴더 안에 있어요'}',
+          [
+            '${title(a.from)} → ${title(a.to)}',
+            ?a.label,
+            switch (a.why) {
+              ArrowWhy.entry => '사용자가 이 화면을 열어요',
+              ArrowWhy.dependsOn => '설정에 "먼저 시작할 항목"으로 적혀 있어요',
+              ArrowWhy.evidence => '근거 파일이 ${title(a.from)} 폴더 안에 있어요',
+            },
+          ].join(' · '),
     ];
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),

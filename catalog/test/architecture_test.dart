@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_catalog/src/architecture/architecture.dart';
 import 'package:popoling_core/models.dart';
@@ -54,7 +56,7 @@ void main() {
         analyzedAt: _at,
       );
       final d = buildArchitecture(a, null);
-      expect(d.boxes.map((b) => (b.id, b.column, b.title)), [
+      expect(d.boxes.where((b) => b.kind != ArchKind.user).map((b) => (b.id, b.column, b.title)), [
         ('part:.', ArchColumn.client, '프로젝트 폴더'),
         ('part:tools', ArchColumn.server, 'tools'),
       ]);
@@ -101,7 +103,7 @@ void main() {
         ProcessService(id: 'docs', command: ['npm', 'start'], cwd: 'docs'),
       ]);
       final d = buildArchitecture(_shop, config);
-      expect(d.boxes.length, 4);
+      expect(d.boxes.where((b) => b.kind != ArchKind.user).length, 4);
       expect(d.boxes.expand((b) => b.serviceIds), isEmpty);
     });
   });
@@ -145,7 +147,7 @@ void main() {
         databases: const [FoundThing(name: 'PostgreSQL', evidence: [Evidence(path: 'server/package.json', detail: 'pg')])],
         analyzedAt: _at,
       );
-      expect(buildArchitecture(a, null).arrows.map((a) => (a.from, a.to)), [('part:server', 'db:PostgreSQL')]);
+      expect(buildArchitecture(a, null).arrows.where((a) => a.why == ArrowWhy.evidence).map((a) => (a.from, a.to)), [('part:server', 'db:PostgreSQL')]);
     });
 
     test('dependsOn 의 양쪽이 같은 상자거나 한쪽이 상자에 없으면 긋지 않는다', () {
@@ -156,6 +158,133 @@ void main() {
       ]);
       final a = ProjectAnalysis(parts: [_part('backend', PartRole.backend, const [], 'backend/build.gradle')], analyzedAt: _at);
       expect(buildArchitecture(a, config).arrows, isEmpty);
+    });
+  });
+
+  group('사용자 시작점', () {
+    test('화면 상자가 있으면 맨 왼쪽에 사용자 상자, 웹 프론트엔드로는 HTTP', () {
+      final d = buildArchitecture(_shop, _shopConfig);
+      final user = d.boxes.singleWhere((b) => b.kind == ArchKind.user);
+      expect(user.column, ArchColumn.entry);
+      expect(user.title, '사용자');
+      final a = d.arrows.singleWhere((a) => a.from == user.id);
+      expect((a.to, a.label), ('part:frontend', 'HTTP'));
+    });
+
+    test('데스크톱·모바일 앱이면 라벨 없이 잇는다', () {
+      final a = ProjectAnalysis(parts: [_part('.', PartRole.app, const ['Flutter'], 'pubspec.yaml')], analyzedAt: _at);
+      final d = buildArchitecture(a, null);
+      expect(d.arrows.single.label, isNull);
+    });
+
+    test('화면 상자가 없으면 사용자 상자도 없다', () {
+      final a = ProjectAnalysis(parts: [_part('api', PartRole.backend, const ['Express'], 'api/package.json')], analyzedAt: _at);
+      expect(buildArchitecture(a, null).boxes.where((b) => b.kind == ArchKind.user), isEmpty);
+    });
+  });
+
+  group('묶음 (어디서 도는지)', () {
+    test('Compose 로 띄우는 DB 는 Docker, 외부 연결은 클라우드, 나머지는 내 컴퓨터', () {
+      final d = buildArchitecture(_shop, _shopConfig);
+      ArchPlace place(String id) => d.boxes.singleWhere((b) => b.id == id).place;
+      expect(place('part:frontend'), ArchPlace.local);
+      expect(place('db:MySQL'), ArchPlace.docker);
+      expect(place('ext:AWS S3'), ArchPlace.cloud);
+    });
+
+    test('Compose 서비스로 띄우는 부분은 Docker', () {
+      const config = ProjectConfig(services: [ComposeService(id: 'backend', file: 'docker-compose.yml', services: ['backend'])]);
+      final d = buildArchitecture(_shop, config);
+      expect(d.boxes.singleWhere((b) => b.id == 'part:backend').place, ArchPlace.docker);
+    });
+
+    test('드라이버로만 찾은 DB 는 Docker 로 단정하지 않는다', () {
+      final a = ProjectAnalysis(
+        parts: [_part('server', PartRole.backend, const ['Express'], 'server/package.json')],
+        databases: const [FoundThing(name: 'PostgreSQL', evidence: [Evidence(path: 'server/package.json', detail: 'pg')])],
+        analyzedAt: _at,
+      );
+      expect(buildArchitecture(a, null).boxes.singleWhere((b) => b.id == 'db:PostgreSQL').place, ArchPlace.local);
+    });
+  });
+
+  group('연결 방식 라벨 (근거로 알 수 있을 때만)', () {
+    String? label(ArchDiagram d, String from, String to) => d.arrows.singleWhere((a) => a.from == from && a.to == to).label;
+
+    test('화면 → 웹 서버 프레임워크 백엔드는 HTTP', () {
+      expect(label(buildArchitecture(_shop, _shopConfig), 'part:frontend', 'part:backend'), 'HTTP');
+    });
+
+    test('Java 빌드 파일의 DB 드라이버는 JDBC, ORM 이 있으면 ORM 이름', () {
+      expect(label(buildArchitecture(_shop, _shopConfig), 'part:backend', 'db:MySQL'), 'JDBC');
+      final a = ProjectAnalysis(
+        parts: [_part('server', PartRole.backend, const ['Express'], 'server/package.json')],
+        databases: const [
+          FoundThing(name: 'PostgreSQL', evidence: [
+            Evidence(path: 'server/package.json', detail: 'pg'),
+            Evidence(path: 'server/package.json', detail: 'prisma'),
+          ]),
+        ],
+        analyzedAt: _at,
+      );
+      expect(label(buildArchitecture(a, null), 'part:server', 'db:PostgreSQL'), 'Prisma');
+    });
+
+    test('Node·Python 드라이버만 있으면 SQL, Redis·MongoDB 드라이버는 라벨 없음', () {
+      final a = ProjectAnalysis(
+        parts: [_part('server', PartRole.backend, const ['Express'], 'server/package.json')],
+        databases: const [
+          FoundThing(name: 'MySQL', evidence: [Evidence(path: 'server/package.json', detail: 'mysql2')]),
+          FoundThing(name: 'Redis', evidence: [Evidence(path: 'server/package.json', detail: 'ioredis')]),
+        ],
+        analyzedAt: _at,
+      );
+      final d = buildArchitecture(a, null);
+      expect(label(d, 'part:server', 'db:MySQL'), 'SQL');
+      expect(label(d, 'part:server', 'db:Redis'), isNull);
+    });
+
+    test('외부 연결은 의존성으로 찾았으면 SDK, .env.example 변수 이름뿐이면 화살표 없음', () {
+      expect(label(buildArchitecture(_shop, _shopConfig), 'part:backend', 'ext:AWS S3'), 'SDK');
+    });
+
+    test('백엔드끼리·라벨을 모르는 의존은 라벨 없음', () {
+      const config = ProjectConfig(services: [
+        ProcessService(id: 'web', command: ['a'], cwd: 'frontend', dependsOn: ['api']),
+        ProcessService(id: 'api', command: ['b'], cwd: 'api'),
+      ]);
+      final a = ProjectAnalysis(
+        parts: [_part('frontend', PartRole.frontend, const ['React'], 'frontend/package.json'), _part('api', PartRole.backend, const ['Python'], 'api/requirements.txt')],
+        analyzedAt: _at,
+      );
+      expect(label(buildArchitecture(a, config), 'part:frontend', 'part:api'), isNull);
+    });
+  });
+
+  group('로고', () {
+    test('부분은 프레임워크를 언어·도구보다 먼저 (Java + Spring Boot → Spring Boot)', () {
+      final a = ProjectAnalysis(
+        parts: [
+          _part('backend', PartRole.backend, const ['Java', 'Spring Boot'], 'backend/build.gradle'),
+          _part('web', PartRole.frontend, const ['Vite', 'React'], 'web/package.json'),
+        ],
+        analyzedAt: _at,
+      );
+      final d = buildArchitecture(a, null);
+      expect(d.boxes.singleWhere((b) => b.id == 'part:backend').logo, 'springboot');
+      expect(d.boxes.singleWhere((b) => b.id == 'part:web').logo, 'react');
+    });
+
+    test('DB·외부 연결은 이름으로, 로고가 없으면 null (글자 배지)', () {
+      final d = buildArchitecture(_shop, _shopConfig);
+      expect(d.boxes.singleWhere((b) => b.id == 'db:MySQL').logo, 'mysql');
+      expect(d.boxes.singleWhere((b) => b.id == 'ext:AWS S3').logo, isNull);
+    });
+
+    test('로고 이름마다 PNG 파일이 있다', () {
+      for (final name in techLogos.values) {
+        expect(File('assets/tech/$name.png').existsSync(), isTrue, reason: name);
+      }
     });
   });
 

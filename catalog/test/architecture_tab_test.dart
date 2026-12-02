@@ -63,8 +63,31 @@ void main() {
     final db = t.getTopLeft(_box('db:MySQL')).dx;
     expect(front < back && back < db, isTrue);
     expect(find.descendant(of: _box('part:frontend'), matching: find.text('React')), findsOneWidget);
-    // web → api, api → mysql (dependsOn)
-    expect(find.textContaining('화살표 2개'), findsOneWidget);
+    // 사용자 → web, web → api, api → mysql
+    expect(find.textContaining('화살표 3개'), findsOneWidget);
+  });
+
+  testWidgets('사용자 시작점, 묶음(내 컴퓨터·Docker), 연결 방식 라벨, 기술 로고를 그린다', (t) async {
+    final env = _Env(analysis: _analysis);
+    await _pump(t, env.app());
+
+    expect(t.getTopLeft(_box('user')).dx < t.getTopLeft(_box('part:frontend')).dx, isTrue);
+    expect(find.descendant(of: _box('user'), matching: find.text('브라우저')), findsOneWidget);
+    expect(find.text('내 컴퓨터'), findsOneWidget);
+    expect(find.text('Docker Compose'), findsOneWidget);
+    expect(find.text('HTTP'), findsNWidgets(2), reason: '사용자 → frontend, frontend → backend');
+    expect(find.bySemanticsLabel('Spring Boot 로고'), findsOneWidget);
+    expect(find.descendant(of: _box('db:MySQL'), matching: find.byType(Image)), findsOneWidget);
+    expect(find.descendant(of: _box('db:MySQL'), matching: find.text('DB · mysql:8')), findsOneWidget);
+  });
+
+  testWidgets('창이 좁으면 구조도만 가로로 스크롤한다 (상자를 줄이지 않음)', (t) async {
+    final env = _Env(analysis: _analysis);
+    await _pump(t, env.app());
+    t.view.physicalSize = const Size(760, 900);
+    await t.pumpAndSettle();
+    expect(find.byWidgetPredicate((w) => w is SingleChildScrollView && w.scrollDirection == Axis.horizontal), findsOneWidget);
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('AT-43: 백엔드를 켜면 그 상자 라벨이 바뀐다 (색과 글자 함께)', (t) async {
