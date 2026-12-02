@@ -15,7 +15,7 @@ Future<String?> gitRemoteUrl(String folderPath) async {
     return null;
   }
 
-  // [remote "origin"] 블록의 url 을 찾는다. 없으면 아무 remote 의 url.
+  // [remote "origin"] 블록의 url 을 찾는다. 없으면 다른 [remote …] 의 url(서브모듈 url 은 제외).
   String? origin;
   String? any;
   String? section;
@@ -25,27 +25,32 @@ Future<String?> gitRemoteUrl(String folderPath) async {
       section = line;
       continue;
     }
+    if (section == null || !section.startsWith('[remote')) continue;
     if (!line.startsWith('url')) continue;
     final eq = line.indexOf('=');
     if (eq < 0) continue;
     final url = line.substring(eq + 1).trim();
     if (url.isEmpty) continue;
     any ??= url;
-    if (section != null && section.contains('"origin"')) origin ??= url;
+    if (section.contains('"origin"')) origin ??= url;
   }
   final url = origin ?? any;
   return url == null ? null : _toHttps(url);
 }
 
-/// SSH·git 주소를 https 로 바꾸고 끝의 `.git` 을 뗀다. 모르는 형식은 그대로 둔다.
-String _toHttps(String url) {
-  var u = url;
-  final scp = RegExp(r'^(?:ssh://)?git@([^:/]+)[:/](.+)$').firstMatch(u);
-  if (scp != null) {
-    u = 'https://${scp.group(1)}/${scp.group(2)}';
-  } else if (u.startsWith('git://')) {
-    u = 'https://${u.substring('git://'.length)}';
+/// SSH·git 주소를 https 로 바꾼다. 사용자정보(토큰 포함)·포트를 떼고 끝의 `.git` 도 뗀다.
+/// 모르는 형식(호스트를 못 읽으면)은 null.
+String? _toHttps(String url) {
+  Uri? uri;
+  if (url.contains('://')) {
+    uri = Uri.tryParse(url);
+  } else {
+    // scp 형식 user@host:path. 콜론이 host 와 path 를 가른다(스킴 없음).
+    final scp = RegExp(r'^(?:[^@/]+@)?([^:/]+):(.+)$').firstMatch(url);
+    if (scp != null) uri = Uri(scheme: 'https', host: scp.group(1), path: '/${scp.group(2)}');
   }
-  if (u.endsWith('.git')) u = u.substring(0, u.length - 4);
-  return u;
+  if (uri == null || uri.host.isEmpty) return null; // 사용자정보·포트는 uri.host 를 쓰면 저절로 빠진다
+  var path = uri.path;
+  if (path.endsWith('.git')) path = path.substring(0, path.length - 4);
+  return 'https://${uri.host}$path';
 }
