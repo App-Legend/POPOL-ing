@@ -144,7 +144,7 @@ class _CiPanelState extends State<CiPanel> {
       padding: EdgeInsets.zero,
       actions: [
         for (final MapEntry(key: state, value: n) in counts.entries)
-          if (n > 0) StatusChip('${ciStates[state]!.$1} $n', ciStates[state]!.$2),
+          if (n > 0) _CountChip(state, n),
         Btn('새로고침', small: true, onPressed: _loading ? null : _load),
         if (_user != null) Btn('연동 해제', small: true, ghost: true, onPressed: _loading ? null : _logout),
       ],
@@ -158,7 +158,7 @@ class _CiPanelState extends State<CiPanel> {
               selected: current?.head,
               onSelect: (head) => setState(() => _selected = byHead[head]?.number),
             ),
-            GraphLegend(pulls: pulls),
+            const GraphLegend(),
           ],
           switch (r) {
             null => const LinearProgressIndicator(),
@@ -296,5 +296,31 @@ class _MergeDialog extends StatelessWidget {
         Btn('합치기', primary: true, onPressed: () => Navigator.pop(context, true)),
       ]),
     ]);
+  }
+}
+
+/// 머리의 CI 결과 수 칩(목업 6-1): 동그란 배지와 `CI 실패 1`·`도는 중 1`·`통과 2`.
+class _CountChip extends StatelessWidget {
+  const _CountChip(this.state, this.count);
+
+  final CiState state;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = switch (state) {
+      CiState.failed => 'CI 실패 $count',
+      CiState.running => '도는 중 $count',
+      _ => '${ciStates[state]!.$1} $count',
+    };
+    return Container(
+      height: 30,
+      padding: const EdgeInsets.fromLTRB(6, 0, 12, 0),
+      decoration: BoxDecoration(color: Colors.white, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(15)),
+      child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
+        CiBadge(state),
+        Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: C.text)),
+      ]),
+    );
   }
 }

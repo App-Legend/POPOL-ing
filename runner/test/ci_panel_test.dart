@@ -202,11 +202,13 @@ void main() {
     testWidgets('머리에 CI 결과 수와 줄 옆 PR 번호·CI 글자, 범례가 보이고 실패한 PR 이 먼저 골라진다', (t) async {
       await showWith(t, FakeGitHubCi.withSamples());
       expect(find.text('브랜치 흐름'), findsOneWidget);
-      expect(find.text('실패 1'), findsOneWidget);
+      expect(find.text('CI 실패 1'), findsOneWidget);
       expect(find.text('도는 중 1'), findsOneWidget);
       expect(find.text('PR 12 · 실패'), findsOneWidget);
       expect(find.text('PR 11 · 도는 중'), findsOneWidget);
-      expect(find.text('CI 실패'), findsOneWidget, reason: '범례');
+      expect(find.text('CI 통과'), findsOneWidget, reason: '범례는 세 가지를 늘 보인다');
+      expect(find.text('CI 실패'), findsOneWidget);
+      expect(find.text('CI 도는 중'), findsOneWidget);
       expect(find.text('합친 지점'), findsOneWidget);
       expect(find.textContaining('CI 실패 · 2단계 test (runner)에서 멈췄어요'), findsOneWidget);
       expect(find.text('분석 자리 #12'), findsOneWidget);
