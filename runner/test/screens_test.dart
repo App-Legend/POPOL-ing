@@ -8,6 +8,7 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_runner/src/git/git_adapter.dart';
 import 'package:popoling_runner/src/log/log_store.dart';
+import 'package:popoling_runner/src/orchestrator/compose_rebuild.dart';
 import 'package:popoling_runner/src/screens/dashboard_screen.dart';
 import 'package:popoling_runner/src/screens/usage_button.dart';
 import 'package:popoling_runner/src/screens/item_log_view.dart';
@@ -51,6 +52,19 @@ class _PortBusyOrchestrator extends FakeOrchestrator {
 }
 
 /// 다시 검사한 횟수를 센다.
+/// [다시 빌드하고 시작]을 부른 항목을 적어 둔다.
+class _RebuildOrchestrator extends FakeOrchestrator implements ComposeRebuild {
+  _RebuildOrchestrator(super.projects);
+
+  final rebuilt = <ItemRef>[];
+
+  @override
+  Future<ItemResult> rebuildAndStart(ItemRef item) async {
+    rebuilt.add(item);
+    return start(item);
+  }
+}
+
 class _CountingQa extends FakeQaRunner {
   _CountingQa(super.projects);
 
@@ -345,6 +359,48 @@ void main() {
       expect(find.text('확인 필요 · Docker 가 꺼져 있어 아무 항목도 시작하지 않았어요'), findsOneWidget);
     });
 
+    testWidgets('설정 파일이 깨졌으면 머리에 설정 오류와 줄 번호를 보이고, 실행 항목이 없다고 하지 않는다 (#120)', (tester) async {
+      projects = FakeProjectRepository(projects: [
+        Project(
+          id: 'broken',
+          name: 'broken',
+          folderPath: '/p/broken',
+          registeredAt: DateTime(2026, 12, 2),
+          configIssues: const [
+            ConfigIssue(path: '', line: 4, message: '목록을 닫는 `]`가 없어요.'),
+            ConfigIssue(path: 'services[0].id', message: 'id 가 비었어요.'),
+          ],
+        ),
+      ]);
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), id: 'broken'));
+      expect(find.text('설정 오류'), findsOneWidget);
+      expect(find.text('설정 파일에 고칠 곳이 있어요. 아래 안내를 보고 설정 탭에서 고쳐 주세요.'), findsOneWidget);
+      expect(find.text('설정 파일에 문제가 있어 실행할 수 없어요: 4번째 줄: 목록을 닫는 `]`가 없어요. 외 1개'), findsOneWidget);
+      expect(find.textContaining('실행 항목이 아직 없어요'), findsNothing);
+      expect(find.text('실행 항목 없음'), findsNothing);
+    });
+
+    testWidgets('설정 탭에서는 위쪽 설정 오류 안내를 숨긴다. 설정 탭이 모두 보여 줘서 (#120)', (tester) async {
+      projects = FakeProjectRepository(projects: [
+        Project(
+          id: 'broken',
+          name: 'broken',
+          folderPath: '/p/broken',
+          registeredAt: DateTime(2026, 12, 2),
+          configIssues: const [ConfigIssue(path: '', line: 4, message: '목록을 닫는 `]`가 없어요.')],
+        ),
+      ]);
+      await pumpScreen(
+        tester,
+        dashboard(FakeOrchestrator(projects), id: 'broken', tabs: [ProjectTab(id: 'settings', label: '설정', order: 1, build: (_, _) => const Text('설정 탭 내용'))]),
+      );
+      expect(find.textContaining('설정 파일에 문제가 있어 실행할 수 없어요'), findsOneWidget);
+      await tester.tap(find.text('설정'));
+      await tester.pumpAndSettle();
+      expect(find.text('설정 탭 내용'), findsOneWidget);
+      expect(find.textContaining('설정 파일에 문제가 있어 실행할 수 없어요'), findsNothing);
+    });
+
     testWidgets('같은 Compose 파일의 Docker 항목은 한 묶음, 카드에 Docker · 포트 (#178)', (tester) async {
       projects = FakeProjectRepository(projects: [
         Project(
@@ -366,6 +422,20 @@ void main() {
       expect(find.descendant(of: group, matching: find.byKey(const ValueKey('flow-web'))), findsNothing);
       expect(find.text('Docker · 8000'), findsOneWidget);
       expect(find.text('프로세스 · 5173'), findsOneWidget);
+    });
+
+    testWidgets('Docker 항목을 고르면 [다시 빌드하고 시작]이 보이고, 누르면 그 항목을 다시 빌드한다 (#178)', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
+      expect(find.text('다시 빌드하고 시작'), findsNothing, reason: '다시 빌드를 못 하는 실행기면 숨긴다');
+
+      final runner = _RebuildOrchestrator(projects);
+      await pumpScreen(tester, dashboard(runner));
+      expect(find.text('다시 빌드하고 시작'), findsNothing, reason: '프로세스 항목에는 없다');
+      await tester.tap(find.byKey(const ValueKey('flow-db')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('다시 빌드하고 시작'));
+      await tester.pumpAndSettle();
+      expect(runner.rebuilt, [const ItemRef(projectId: 'my-team-project', serviceId: 'db')]);
     });
 
     testWidgets('머리에 프로젝트 요약 상태를 보여 주고, 전체 실행하면 실행 흐름 카드 상태가 바뀐다', (tester) async {
@@ -422,6 +492,26 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('환경 내용'), findsOneWidget);
       expect(built.last, 'my-team-project');
+    });
+
+    testWidgets('탭 안의 위젯이 ProjectTabOpener 로 다른 탭을 연다', (tester) async {
+      await pumpScreen(
+        tester,
+        dashboard(FakeOrchestrator(projects), tabs: [
+          ProjectTab(
+            id: 'env',
+            label: '환경 점검',
+            order: 10,
+            build: (_, _) => Builder(builder: (c) => TextButton(onPressed: () => ProjectTabOpener.maybeOf(c)!.open('git'), child: const Text('Git 열기'))),
+          ),
+          ProjectTab(id: 'git', label: 'Git', order: 20, build: (_, _) => const Text('Git 내용')),
+        ]),
+      );
+      await tester.tap(find.text('환경 점검'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Git 열기'));
+      await tester.pumpAndSettle();
+      expect(find.text('Git 내용'), findsOneWidget);
     });
 
     testWidgets('tab badge shows problem count', (tester) async {

@@ -58,11 +58,12 @@ services:
     late FakeProjectRepository repo;
     const db = ComposeService(id: 'db', file: './docker-compose.yml', services: ['mysql']);
     const whole = ComposeService(id: 'all', file: './docker-compose.yml');
+    const backend = ComposeService(id: 'backend', file: './docker-compose.yml', services: ['backend']);
 
     setUp(() async {
       docker = _RecordingDocker();
       repo = FakeProjectRepository(existingFolders: ['/projects/shop'])
-        ..addFolder('/projects/shop', config: const ProjectConfig(services: [db, whole]));
+        ..addFolder('/projects/shop', config: const ProjectConfig(services: [db, whole, backend]));
       await repo.addProject('/projects/shop');
       launcher = DockerItemLauncher(
         projects: () => repo,
@@ -101,6 +102,92 @@ services:
       docker.stdout['config'] = 'mysql\nredis\n';
       await launcher.stop('shop', whole);
       expect(composeCall('rm').sublist(5), ['rm', '--stop', '--force', '-v', 'mysql', 'redis']);
+    });
+
+    test('needsBuild: build 서비스 이미지가 없으면 true, 있으면 false', () async {
+      docker.stdout['config'] = '{"services":{"backend":{"build":{"context":"./backend"}}}}';
+      docker.failOn['image'] = 'Error: No such image: popoling-shop-backend';
+      expect(await launcher.needsBuild('shop', backend), isTrue);
+      expect(composeCall('config').sublist(5), ['config', '--format', 'json']);
+      expect(docker.calls.last, ['image', 'inspect', 'popoling-shop-backend']);
+      docker.failOn.remove('image');
+      expect(await launcher.needsBuild('shop', backend), isFalse);
+    });
+
+    test('needsBuild: 받기만 하는 서비스는 inspect 를 부르지 않고 false', () async {
+      docker.stdout['config'] = '{"services":{"mysql":{"image":"mysql:8"}}}';
+      expect(await launcher.needsBuild('shop', db), isFalse);
+      expect(docker.calls.where((c) => c.first == 'image'), isEmpty);
+    });
+
+    test('needsBuild: services 를 비운 항목은 파일 전체에서 build 서비스를 본다', () async {
+      docker.stdout['config'] = '{"services":{"mysql":{"image":"mysql:8"},"backend":{"build":{"context":"./backend"}}}}';
+      docker.failOn['image'] = 'No such image';
+      expect(await launcher.needsBuild('shop', whole), isTrue);
+      expect(docker.calls.where((c) => c.first == 'image').single, ['image', 'inspect', 'popoling-shop-backend']);
+    });
+
+    test('needsBuild: config 출력을 읽지 못하면 PopolingException(FormatException 이 새지 않는다)', () async {
+      docker.stdout['config'] = 'not json';
+      await expectLater(launcher.needsBuild('shop', backend), throwsA(isA<PopolingException>()));
+    });
+
+    test('needsBuild: Docker 가 꺼져 있으면 DockerNotRunningException', () async {
+      docker.daemon = false;
+      await expectLater(launcher.needsBuild('shop', backend), throwsA(isA<DockerNotRunningException>()));
+    });
+
+    test('rebuildAndStart 는 up -d --build 와 이 항목의 서비스만', () async {
+      await launcher.rebuildAndStart('shop', db);
+      expect(composeCall('up').sublist(5), ['up', '-d', '--build', 'mysql']);
+    });
+
+    test('빌드가 깨지면 ImageBuildException, 오류 줄만 담는다', () async {
+      docker.failOn['up'] = '#5 [backend 4/6] RUN ./gradlew build\n'
+          'ERROR [backend 4/6] RUN ./gradlew build\n'
+          'failed to solve: process "/bin/sh -c ./gradlew build" did not complete successfully: exit code: 1';
+      await expectLater(
+          launcher.start('shop', db),
+          throwsA(isA<ImageBuildException>().having((e) => e.errorLines, 'errorLines', [
+            'ERROR [backend 4/6] RUN ./gradlew build',
+            'failed to solve: process "/bin/sh -c ./gradlew build" did not complete successfully: exit code: 1',
+          ])));
+    });
+
+    test('다시 빌드에서 깨져도 ImageBuildException', () async {
+      docker.failOn['up'] = 'failed to solve: dockerfile parse error on line 3';
+      await expectLater(launcher.rebuildAndStart('shop', db), throwsA(isA<ImageBuildException>()));
+    });
+
+    test('이미지를 못 받으면 ImagePullException', () async {
+      docker.failOn['up'] = 'Error response from daemon: pull access denied for nope/x, repository does not exist';
+      await expectLater(launcher.start('shop', db), throwsA(isA<ImagePullException>()));
+    });
+
+    test('그 밖의 실패는 일반 ComposeCommandException(하위 타입 아님)', () async {
+      docker.failOn['up'] = 'yaml: line 3: mapping values are not allowed here';
+      await expectLater(
+          launcher.start('shop', db),
+          throwsA(predicate((e) => e is ComposeCommandException && e is! ImageBuildException && e is! ImagePullException)));
+    });
+
+    test('멈출 때 실패는 문구가 비슷해도 나누지 않는다', () async {
+      docker.failOn['rm'] = 'failed to solve: something';
+      await expectLater(launcher.stop('shop', db), throwsA(predicate((e) => e is ComposeCommandException && e is! ImageBuildException)));
+    });
+
+    test('빌드 오류 줄의 .env 값은 가린다', () async {
+      final dir = await Directory.systemTemp.createTemp('popoling-build-');
+      addTearDown(() => dir.delete(recursive: true));
+      File('${dir.path}${Platform.pathSeparator}.env').writeAsStringSync('SECRET=hunter22\n');
+      repo.addFolder(dir.path, config: const ProjectConfig(services: [db]));
+      final id = (await repo.addProject(dir.path)).id;
+      docker.failOn['up'] = 'ERROR [api 3/5] RUN echo hunter22';
+      await expectLater(
+          launcher.start(id, db),
+          throwsA(isA<ImageBuildException>()
+              .having((e) => e.errorLines, 'errorLines', ['ERROR [api 3/5] RUN echo ****'])
+              .having((e) => e.output, 'output', isNot(contains('hunter22')))));
     });
 
     test('compose 파일이 프로젝트 폴더 밖이면 거절하고 docker 를 부르지 않는다', () async {
@@ -146,6 +233,15 @@ services:
         expect(c.ports, [3306]);
       }
       expect(parseComposePs(''), isEmpty);
+    });
+
+    test('buildImages 는 build 있는 서비스만, image 가 있으면 그 이름, 없으면 <프로젝트>-<서비스>', () {
+      const json = '{"services":{"db":{"image":"mysql:8"},'
+          '"backend":{"build":{"context":"./backend"}},'
+          '"web":{"build":{"context":"./web"},"image":"my/web:dev"}}}';
+      expect(buildImages(json, 'popoling-shop', const []), {'backend': 'popoling-shop-backend', 'web': 'my/web:dev'});
+      expect(buildImages(json, 'popoling-shop', const ['db']), isEmpty);
+      expect(buildImages(json, 'popoling-shop', const ['backend']), {'backend': 'popoling-shop-backend'});
     });
 
     test('.env 값은 4글자 이상만 가린다', () {

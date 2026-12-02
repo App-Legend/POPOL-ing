@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:popoling_compose/src/docker_cli.dart';
 import 'package:popoling_compose/src/docker_item_launcher.dart';
 import 'package:popoling_compose/src/env_refs.dart';
 import 'package:popoling_core/fakes.dart';
@@ -16,6 +17,38 @@ void main() {
       File('${folder.path}/.env').writeAsStringSync('# 주석\nAPI_TOKEN="abc 123"\nexport DB_HOST=db.example.com\nEMPTY=\n');
       expect(readEnvMap('${folder.path}/.env'), {'API_TOKEN': 'abc 123', 'DB_HOST': 'db.example.com', 'EMPTY': ''});
       expect(readEnvMap('${folder.path}/없음.env'), isEmpty);
+    });
+
+    test('값 뒤 주석과 닫는 따옴표 뒤 글은 값이 아니다(#192)', () {
+      File('${folder.path}/.env').writeAsStringSync([
+        'DB_PASSWORD=hunter22 # 로컬용',
+        'API_KEY="a b" # 따옴표 뒤 주석',
+        "NAME='x y'   # 홑따옴표",
+        'export TOKEN=tok-123\t# 탭 주석',
+        'HASH=abc#def',
+        'QUOTED_HASH="p#q r"',
+        '  SPACED = v1  ',
+      ].join('\n'));
+      expect(readEnvMap('${folder.path}/.env'), {
+        'DB_PASSWORD': 'hunter22',
+        'API_KEY': 'a b',
+        'NAME': 'x y',
+        'TOKEN': 'tok-123',
+        'HASH': 'abc#def',
+        'QUOTED_HASH': 'p#q r',
+        'SPACED': 'v1',
+      });
+    });
+
+    test('가릴 값 목록도 같은 규칙이고 빈 값은 뺀다(#192)', () {
+      File('${folder.path}/.env').writeAsStringSync('A=hunter22 # x\nB="a b" # y\nC=\nD=  # 빈 값\n# E=skip\n');
+      expect(readEnvValues('${folder.path}/.env'), unorderedEquals(['hunter22', 'a b']));
+      expect(readEnvValues('${folder.path}/없음.env'), isEmpty);
+    });
+
+    test('주석이 붙은 비밀값은 로그에서 가려진다(#192)', () {
+      File('${folder.path}/.env').writeAsStringSync('DB_PASSWORD=hunter22 # 로컬용\n');
+      expect(maskSecrets('connect pw=hunter22 ok', readEnvValues('${folder.path}/.env')), 'connect pw=**** ok');
     });
 
     test('바꾸고, 없거나 빈 이름은 알려 준다', () {

@@ -27,7 +27,7 @@ Future<void> main() async {
 /// 기능 패키지의 진짜 구현을 엮는다. 새 기능이 생기면 아래 목록에 `<기능>.register(app);` 한 줄을 더한다.
 Registry buildRegistry({bool demo = _demo}) {
   final app = Registry();
-  project.register(app);
+  project.register(app, openFile: runner.openFile);
   runner.register(app, logsDir: demo ? _demoLogs : null);
   checks.register(app);
   compose.register(app);

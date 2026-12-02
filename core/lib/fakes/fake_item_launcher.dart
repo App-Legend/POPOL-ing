@@ -24,8 +24,10 @@ class FakeItemLauncher implements ItemLauncher {
     Map<String, List<int>> ports = const {},
     Set<String> reachable = const {},
     this.dockerRunning = true,
+    Set<String> needsBuild = const {},
   })  : ports = {...ports},
-        reachable = {...reachable};
+        reachable = {...reachable},
+        needsBuildIds = {...needsBuild};
 
   final ProjectRepository _projects;
   final Map<ItemRef, List<ContainerStatus>> _running = {};
@@ -37,6 +39,23 @@ class FakeItemLauncher implements ItemLauncher {
   final Set<String> reachable;
 
   bool dockerRunning;
+
+  /// 이미지를 새로 만들어야 하는 Compose 항목 id. [rebuildAndStart] 하면 빠진다.
+  final Set<String> needsBuildIds;
+
+  @override
+  Future<bool> needsBuild(String projectId, ComposeService service) async {
+    await _projects.getProject(projectId);
+    _checkDocker();
+    return needsBuildIds.contains(service.id);
+  }
+
+  @override
+  Future<LaunchStatus> rebuildAndStart(String projectId, ComposeService service) async {
+    final status = await start(projectId, service);
+    needsBuildIds.remove(service.id);
+    return status;
+  }
 
   @override
   Future<LaunchStatus> start(String projectId, ServiceConfig service) async {

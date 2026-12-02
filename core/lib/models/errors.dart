@@ -56,8 +56,9 @@ class DockerNotRunningException extends PopolingException {
 
 /// `docker compose` 명령이 실패했을 때. 예: compose 파일 오류, 이미지를 받지 못함.
 class ComposeCommandException extends PopolingException {
-  ComposeCommandException({required this.action, required this.exitCode, this.output = ''})
-      : super('Compose 를 $action 못했어요 (종료 코드 $exitCode).');
+  /// [message] 를 주면 기본 문구 대신 쓴다(하위 예외의 문구).
+  ComposeCommandException({required this.action, required this.exitCode, this.output = '', String? message})
+      : super(message ?? 'Compose 를 $action 못했어요 (종료 코드 $exitCode).');
 
   /// 하려던 일. 메시지에 그대로 들어간다. 예: `시작하지`, `멈추지`
   final String action;
@@ -66,6 +67,23 @@ class ComposeCommandException extends PopolingException {
 
   /// 명령 출력의 마지막 부분. 원인을 보여줄 때 쓴다. `.env` 값이 섞이지 않게 가린 뒤 담는다.
   final String output;
+}
+
+/// Compose 를 시작하다 `build:` 이미지를 만들지 못했을 때(기획서 §8 이미지 빌드 실패).
+/// [ComposeCommandException] 이라 기존 처리로도 잡힌다. 원인으로는 `ImageBuildFailed(evidence: errorLines)`.
+class ImageBuildException extends ComposeCommandException {
+  ImageBuildException({required super.exitCode, super.output, this.errorLines = const []})
+      : super(action: '시작하지', message: '이미지를 만들지 못했어요 (종료 코드 $exitCode).');
+
+  /// 빌드 로그의 오류 줄(오래된 줄이 앞). `.env` 값은 가린 뒤 담는다. 못 찾으면 빈 목록.
+  final List<String> errorLines;
+}
+
+/// Compose 를 시작하다 이미지를 받지 못했을 때(기획서 §8 이미지 받기 실패: 인터넷 연결·이미지 이름).
+/// 원인으로는 `ImagePullFailed`.
+class ImagePullException extends ComposeCommandException {
+  ImagePullException({required super.exitCode, super.output})
+      : super(action: '시작하지', message: '이미지를 받지 못했어요 (종료 코드 $exitCode).');
 }
 
 /// AI(LlmClient) 호출이 실패했을 때. [failure] 로 이유를 구분한다.

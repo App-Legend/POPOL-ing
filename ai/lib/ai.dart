@@ -7,10 +7,12 @@ library;
 
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:popoling_core/contracts.dart';
 
 import 'src/project_scan_source.dart';
+import 'src/project_understanding.dart';
 import 'src/code_check.dart';
 import 'src/code_check_screen.dart';
 import 'src/app_settings_screen.dart';
@@ -42,6 +44,8 @@ void register(AppRegistry app) {
   final history = AnalysisHistory(() async => File('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}ai-history.json'));
   app.provide<LlmClient>(gemini);
   app.provide<AnalysisHistory>(history);
+  // AI-01 프로젝트 파악(#157). 누를 때 등록된 것을 읽는다(데모 모드 등에서 나중에 바꿔 끼운 것을 쓰게).
+  app.provide<AiProjectAnalyzer>(_AppProjectAnalyzer(app, keys));
   // 키는 늘 Gemini 키라, 나중에 LlmClient 를 바꿔 끼워도 [연결 확인]은 Gemini 로 한다.
   final checks = CodeCheckStore(() async => File('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}ai-checks.json'));
   app.route(
@@ -58,4 +62,20 @@ void register(AppRegistry app) {
     }
     return AppSettingsScreen(keys: keys, client: app.read<LlmClient>(), checkKey: gemini.checkKey, panels: panels);
   });
+}
+
+/// [GeminiProjectAnalyzer] 를 누를 때마다 앱에 등록된 LLM·프로젝트·규칙 검사로 만든다.
+class _AppProjectAnalyzer implements AiProjectAnalyzer {
+  _AppProjectAnalyzer(this._app, this._keys);
+
+  final AppRegistry _app;
+  final ApiKeyStore _keys;
+
+  @override
+  Future<ProjectAnalysis?> analyze(BuildContext context, String folderPath, ProjectAnalysis base) => GeminiProjectAnalyzer(
+        client: _app.read<LlmClient>(),
+        projects: _app.read<ProjectRepository>(),
+        scan: _app.read<ProjectScan>(),
+        keys: _keys,
+      ).analyze(context, folderPath, base);
 }

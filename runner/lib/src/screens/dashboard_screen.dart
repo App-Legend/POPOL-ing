@@ -7,6 +7,7 @@ import 'package:popoling_core/ui.dart';
 
 import '../git/git_adapter.dart';
 import '../log/log_store.dart';
+import '../orchestrator/compose_rebuild.dart';
 import '../usage/usage_tracker.dart';
 import 'command_change_dialog.dart';
 import 'health_section.dart';
@@ -305,6 +306,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (widget.runner.stateOf(r.item) == ItemState.portBusy) await _findOwner(r.item);
       });
 
+  /// 코드를 고친 Docker 항목의 이미지를 다시 만들고 켠다(#178).
+  Future<void> _rebuild(ComposeRebuild control, ServiceConfig s) => _run(s.id, () async {
+        final r = await control.rebuildAndStart(_ref(s));
+        setState(() => _reasons[r.item] = r.reason);
+      });
+
   /// 준비 시간을 넘겨 켜져 있는 항목을 끄고 다시 켠다.
   Future<void> _restart(ServiceConfig s) => _run(s.id, () async {
         final stopped = await widget.runner.stop(_ref(s));
@@ -389,7 +396,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // [전체 종료]는 원격 항목을 멈추지 않아 연결됨으로 남는다. 띄운 항목이 없으면 연결됨은 실행 중으로 세지 않는다(catalog 와 같은 기준).
     final states = anyUp ? raw : [for (final s in raw) s == ItemState.connected ? ItemState.stopped : s];
     final alerts = _alerts(p, waitingPull);
-    final page = AppPage(
+    // 탭 안에 끼운 다른 기능의 위젯(예: 실패 안내 카드)이 탭 id 로 다른 탭을 열 수 있게 한다.
+    final page = ProjectTabOpener(
+      open: (id) {
+        final i = widget.tabs.indexWhere((t) => t.id == id);
+        if (i >= 0) setState(() => _tab = i + 1);
+      },
+      child: AppPage(
       crumbs: const [],
       header: _head(p, states, anyUp, allBusy),
       children: [
@@ -400,6 +413,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ] else
           widget.tabs[_tab - 1].build(context, _id),
       ],
+      ),
     );
     return _shortcuts(page);
   }
@@ -450,7 +464,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _head(Project p, List<ItemState> states, bool anyUp, bool allBusy) {
-    final summary = projectSummary(states, dockerDown: _dockerDown);
+    final summary = projectSummary(states, dockerDown: _dockerDown, configBroken: _configBroken);
     final about = p.config?.about;
     return Padding(
       padding: const EdgeInsets.fromLTRB(32, 16, 32, 0),
@@ -540,7 +554,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               if (sentence != null) Text(sentence, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: sentenceColor)),
               ?widget.setupPanels.headline?.call(context, p),
-              if (_services.isEmpty) ?widget.setupPanels.setup?.call(context, p),
+              if (_services.isEmpty && !_configBroken) ?widget.setupPanels.setup?.call(context, p), // 깨진 파일은 실행 방법이 없는 게 아니다
               Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 if (about?.summary case final summary?) Text(summary, style: muted),
                 if (repo != null) ...[const Text('·', style: muted), Text('저장소: $repo', style: muted)],
@@ -584,6 +598,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// 머리 요약 문장. 예: `4개 중 3개 준비 완료 · web 항목을 시작하지 못했어요`. 모두 꺼져 있으면 상태 칩 `중지`로 충분해 null.
   String? _sentence(List<ItemState> states) {
+    if (_configBroken && projectSummary(states, configBroken: true).label == '설정 오류') {
+      return '설정 파일에 고칠 곳이 있어요. 아래 안내를 보고 설정 탭에서 고쳐 주세요.';
+    }
     if (_services.isEmpty) {
       return widget.setupPanels.setup != null ? '실행 방법을 아직 못 찾았어요.' : '실행 항목이 아직 없어요. popoling.yaml 에 실행 방법을 적어 주세요.';
     }
@@ -606,14 +623,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return null; // 마지막 실행 시각은 오른쪽 버튼 아래에 있다
   }
 
+  /// popoling.yaml 에 고칠 곳이 있다(명령 확인 필요는 고칠 곳이 아니라 뺀다). 실행기는 이 프로젝트를 실행하지 않는다.
+  bool get _configBroken => _project?.configIssues.any((i) => !i.isUnconfirmedCommands) ?? false;
+
+  /// 고칠 곳 중 첫째를 줄 번호와 함께, 나머지는 개수만(#120). 모두 보기는 설정 탭.
+  static String _issueLine(List<ConfigIssue> issues) {
+    final real = [for (final i in issues) if (!i.isUnconfirmedCommands) i];
+    final first = real.firstOrNull ?? issues.first;
+    final where = first.line == null ? '' : '${first.line}번째 줄: ';
+    return '$where${first.message}${real.length > 1 ? ' 외 ${real.length - 1}개' : ''}';
+  }
+
   List<Widget> _alerts(Project p, bool waitingPull) => [
-        if (p.configIssues.isNotEmpty)
+        // 설정 탭은 고칠 곳을 모두 보여 주므로 여기서는 숨긴다. 같은 오류가 두 번 보이지 않게(#120).
+        if (p.configIssues.isNotEmpty && (_tab == 0 || widget.tabs[_tab - 1].id != 'settings'))
           Notice(
             bg: C.bad.$1,
             border: C.bad.$1,
             icon: Icons.error_outline,
             iconColor: C.bad.$2,
-            child: Text('설정 파일에 문제가 있어 실행할 수 없어요: ${p.configIssues.first.message}', style: TextStyle(fontSize: 14, color: C.bad.$2)),
+            child: Text('설정 파일에 문제가 있어 실행할 수 없어요: ${_issueLine(p.configIssues)}', style: TextStyle(fontSize: 14, color: C.bad.$2)),
           ),
         if (_dockerDown)
           _notice(C.warn, 'Docker 가 꺼져 있어 아무 항목도 시작하지 않았어요. Docker Desktop 을 켠 뒤 [전체 실행]을 다시 눌러 주세요.', const []),
@@ -813,6 +842,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             else
               _dotLabel(skipped ? const StatusChip('건너뜀', C.idle) : stateChip(state)),
             if (blocked != null) Text(blocked, style: TextStyle(fontSize: 12.5, color: C.warn.$2)),
+            // "이미지 만드는 중"·"api 와 함께 켜졌어요"(#178)
+            if (s is ComposeService && isUp(state) && _reasons[item] != null)
+              Text(_reasons[item]!, style: const TextStyle(fontSize: 12.5, color: C.muted)),
           ]),
         ),
       ),
@@ -883,6 +915,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final failure = widget.panels.failure;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
       if (failure != null && result != null && _summary != null && !isUp(widget.runner.stateOf(item))) failure(context, result, _summary!),
+      if ((s, widget.runner) case (ComposeService(), final ComposeRebuild control))
+        _notice(C.idle, '${s.id} 코드를 고쳤으면 이미지를 다시 만들어야 새 코드가 돌아요.', [
+          Btn('다시 빌드하고 시작', small: true, onPressed: _busy.contains(s.id) || widget.runner.stateOf(item) == ItemState.stopping ? null : () => _rebuild(control, s)),
+        ]),
       ItemLogView(key: ValueKey(item), item: item, service: s, runner: widget.runner, logs: logs, launcher: widget.launcher),
       ?health,
     ]);

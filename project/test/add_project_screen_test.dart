@@ -92,7 +92,7 @@ void main() {
     await pump(tester, config: const ProjectConfig(services: [_web]));
     await pickAndRegister(tester);
     expect(find.text('이 폴더의 명령을 확인해 주세요'), findsOneWidget);
-    expect(find.textContaining('web: npm run dev (작업 폴더: ./web)'), findsOneWidget);
+    expect(find.textContaining('명령: npm run dev'), findsOneWidget);
     expect(await repo.listProjects(), isEmpty, reason: '확인 전에는 등록하지 않는다');
 
     await tester.tap(find.descendant(of: find.byType(Dialog), matching: find.text('취소')));

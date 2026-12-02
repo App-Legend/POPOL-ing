@@ -50,6 +50,7 @@ void main() {
     expect(app.routes.keys, contains('/ai'));
     expect(app.routes.keys, contains('/app-settings'));
     expect(app.read<ai.AnalysisHistory>(), isA<ai.AnalysisHistory>());
+    expect(app.read<AiProjectAnalyzer>(), isNot(isA<FakeAiProjectAnalyzer>()), reason: 'AI-01 진짜 구현을 등록한다');
   });
 
   testWidgets('/ai 는 OS 보안 저장소에 둔 키를 읽어 보여 준다', (tester) async {

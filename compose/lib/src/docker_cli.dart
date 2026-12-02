@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:popoling_core/models.dart';
 
+import 'env_refs.dart';
+
 /// `docker` 명령을 셸 없이 인자 배열로 실행한다. 테스트에서는 [run]·[start] 를 바꿔 끼운다.
 class DockerCli {
   DockerCli({this.executable = 'docker', RunProcess? run, StartProcess? start})
@@ -114,20 +116,8 @@ String maskSecrets(String text, Iterable<String> secrets) {
   return out;
 }
 
-/// `.env` 파일의 값들. 파일이 없거나 읽을 수 없으면 빈 목록.
-List<String> readEnvValues(String path) {
-  try {
-    final file = File(path);
-    if (!file.existsSync()) return const [];
-    return [
-      for (final line in file.readAsLinesSync())
-        if (!line.trimLeft().startsWith('#') && line.contains('='))
-          line.substring(line.indexOf('=') + 1).trim().replaceAll(RegExp(r'''^["']|["']$'''), ''),
-    ].where((v) => v.isNotEmpty).toList();
-  } on FileSystemException {
-    return const [];
-  }
-}
+/// `.env` 파일의 값들(빈 값 제외). 파일이 없거나 읽을 수 없으면 빈 목록. 읽는 규칙은 [readEnvMap] 하나만 쓴다.
+List<String> readEnvValues(String path) => [for (final v in readEnvMap(path).values) if (v.isNotEmpty) v];
 
 /// 프로세스의 stdout·stderr 를 줄 단위로 합쳐 흘려보낸다. 둘 다 끝나면 닫힌다.
 Stream<String> processLines(Process process) {
@@ -145,3 +135,39 @@ Stream<String> processLines(Process process) {
   }
   return controller.stream;
 }
+
+/// `docker compose config --format json` 출력에서 이미지를 만드는(`build:` 있는) 서비스 → 이미지 이름.
+///
+/// 이미지 이름은 서비스의 `image:` 가 있으면 그 값, 없으면 compose 가 붙이는 `<compose 프로젝트>-<서비스>`.
+/// [services] 가 비면 파일 전체를 본다.
+Map<String, String> buildImages(String configJson, String composeProject, List<String> services) {
+  final root = jsonDecode(configJson);
+  final all = root is Map<String, Object?> && root['services'] is Map<String, Object?>
+      ? root['services'] as Map<String, Object?>
+      : const <String, Object?>{};
+  return {
+    for (final MapEntry(key: name, value: svc) in all.entries)
+      if ((services.isEmpty || services.contains(name)) && svc is Map<String, Object?> && svc['build'] != null)
+        name: svc['image'] is String ? svc['image'] as String : '$composeProject-$name',
+  };
+}
+
+/// `docker compose up` 실패 출력에서 이미지 빌드 실패·이미지 받기 실패를 가려낸다(기획서 v1.8 §8).
+///
+/// 출력 전체를 줄마다 본다. 빌드 오류는 끝 몇 줄 밖에 있을 수 있어서다. 빌드 실패면 그 줄들(최대 [maxLines]줄)을
+/// [errorLines] 에 담는다. 둘 다 아니면 둘 다 false 다. Docker 문구가 바뀌면 일반 실패로 떨어진다.
+({bool build, bool pull, List<String> errorLines}) classifyUpFailure(String output, {int maxLines = 10}) {
+  final lines = [for (final l in const LineSplitter().convert(output)) if (l.trim().isNotEmpty) l.trim()];
+  final buildLines = [
+    for (final l in lines)
+      if (l.startsWith('ERROR [') || _buildMarks.any(l.toLowerCase().contains)) l,
+  ];
+  if (buildLines.isNotEmpty) {
+    return (build: true, pull: false, errorLines: buildLines.take(maxLines).toList());
+  }
+  final pull = lines.any((l) => _pullMarks.any(l.toLowerCase().contains));
+  return (build: false, pull: pull, errorLines: const <String>[]);
+}
+
+const _buildMarks = ['failed to solve', 'failed to build'];
+const _pullMarks = ['pull access denied', 'manifest unknown', 'failed to resolve reference', 'manifest for'];
