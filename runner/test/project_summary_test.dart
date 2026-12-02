@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/contracts.dart';
+import 'package:popoling_core/ui.dart';
 import 'package:popoling_runner/src/screens/project_summary.dart';
 
 void main() {
@@ -18,4 +19,9 @@ void main() {
   test('대기 중이면 시작 중', () => expect(projectSummary([ItemState.ready, ItemState.waiting]).label, '시작 중 · 1/2'));
   test('건너뜀만 남으면 중지', () => expect(projectSummary([ItemState.skipped, ItemState.stopped]).label, '중지'));
   test('항목 없음', () => expect(projectSummary([]).label, '실행 항목 없음'));
+  test('설정 파일이 깨졌으면 설정 오류 (#120)', () {
+    expect(projectSummary([], configBroken: true), (label: '설정 오류', tone: C.bad));
+    expect(projectSummary([ItemState.stopped], configBroken: true).label, '설정 오류');
+  });
+  test('설정이 깨져도 켜져 있는 항목이 있으면 그 상태를 보인다', () => expect(projectSummary([ItemState.ready], configBroken: true).label, '실행 중 · 1/1'));
 }

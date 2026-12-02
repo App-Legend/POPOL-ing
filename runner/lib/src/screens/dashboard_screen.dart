@@ -464,7 +464,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _head(Project p, List<ItemState> states, bool anyUp, bool allBusy) {
-    final summary = projectSummary(states, dockerDown: _dockerDown);
+    final summary = projectSummary(states, dockerDown: _dockerDown, configBroken: _configBroken);
     final about = p.config?.about;
     return Padding(
       padding: const EdgeInsets.fromLTRB(32, 16, 32, 0),
@@ -554,7 +554,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               if (sentence != null) Text(sentence, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: sentenceColor)),
               ?widget.setupPanels.headline?.call(context, p),
-              if (_services.isEmpty) ?widget.setupPanels.setup?.call(context, p),
+              if (_services.isEmpty && !_configBroken) ?widget.setupPanels.setup?.call(context, p), // 깨진 파일은 실행 방법이 없는 게 아니다
               Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 if (about?.summary case final summary?) Text(summary, style: muted),
                 if (repo != null) ...[const Text('·', style: muted), Text('저장소: $repo', style: muted)],
@@ -598,6 +598,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// 머리 요약 문장. 예: `4개 중 3개 준비 완료 · web 항목을 시작하지 못했어요`. 모두 꺼져 있으면 상태 칩 `중지`로 충분해 null.
   String? _sentence(List<ItemState> states) {
+    if (_configBroken && projectSummary(states, configBroken: true).label == '설정 오류') {
+      return '설정 파일에 고칠 곳이 있어요. 아래 안내를 보고 설정 탭에서 고쳐 주세요.';
+    }
     if (_services.isEmpty) {
       return widget.setupPanels.setup != null ? '실행 방법을 아직 못 찾았어요.' : '실행 항목이 아직 없어요. popoling.yaml 에 실행 방법을 적어 주세요.';
     }
@@ -620,14 +623,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return null; // 마지막 실행 시각은 오른쪽 버튼 아래에 있다
   }
 
+  /// popoling.yaml 에 고칠 곳이 있다(명령 확인 필요는 고칠 곳이 아니라 뺀다). 실행기는 이 프로젝트를 실행하지 않는다.
+  bool get _configBroken => _project?.configIssues.any((i) => !i.isUnconfirmedCommands) ?? false;
+
+  /// 고칠 곳 중 첫째를 줄 번호와 함께, 나머지는 개수만(#120). 모두 보기는 설정 탭.
+  static String _issueLine(List<ConfigIssue> issues) {
+    final real = [for (final i in issues) if (!i.isUnconfirmedCommands) i];
+    final first = real.firstOrNull ?? issues.first;
+    final where = first.line == null ? '' : '${first.line}번째 줄: ';
+    return '$where${first.message}${real.length > 1 ? ' 외 ${real.length - 1}개' : ''}';
+  }
+
   List<Widget> _alerts(Project p, bool waitingPull) => [
-        if (p.configIssues.isNotEmpty)
+        // 설정 탭은 고칠 곳을 모두 보여 주므로 여기서는 숨긴다. 같은 오류가 두 번 보이지 않게(#120).
+        if (p.configIssues.isNotEmpty && (_tab == 0 || widget.tabs[_tab - 1].id != 'settings'))
           Notice(
             bg: C.bad.$1,
             border: C.bad.$1,
             icon: Icons.error_outline,
             iconColor: C.bad.$2,
-            child: Text('설정 파일에 문제가 있어 실행할 수 없어요: ${p.configIssues.first.message}', style: TextStyle(fontSize: 14, color: C.bad.$2)),
+            child: Text('설정 파일에 문제가 있어 실행할 수 없어요: ${_issueLine(p.configIssues)}', style: TextStyle(fontSize: 14, color: C.bad.$2)),
           ),
         if (_dockerDown)
           _notice(C.warn, 'Docker 가 꺼져 있어 아무 항목도 시작하지 않았어요. Docker Desktop 을 켠 뒤 [전체 실행]을 다시 눌러 주세요.', const []),
