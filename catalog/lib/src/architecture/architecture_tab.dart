@@ -89,7 +89,7 @@ class _ArchitectureTabState extends State<ArchitectureTab> {
       return _Pad(
         child: Notice(
           bg: C.bad.$1,
-          border: const Color(0xFFF6CFCB),
+          border: C.bad.$2.withValues(alpha: 0.3),
           icon: Icons.error_outline,
           iconColor: C.bad.$2,
           trailing: [Btn('다시 불러오기', small: true, onPressed: _reload)],
@@ -252,7 +252,7 @@ class _DiagramState extends State<_Diagram> {
               _Group(
                 icon: Icons.directions_boat_outlined,
                 label: 'Docker Compose',
-                tone: C.primary,
+                tone: C.text2, // 누를 수 없는 묶음이라 파랑(누르는 것)은 쓰지 않는다
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [for (final b in dockerData) _box(b)]),
               ),
             for (final b in localData) _box(b),
@@ -572,7 +572,7 @@ class _ArrowPainter extends CustomPainter {
     for (final r in [...routes.where((r) => !_hot(r.arrow, selected)), ...routes.where((r) => _hot(r.arrow, selected))]) {
       final hot = _hot(r.arrow, selected);
       final paint = Paint()
-        ..color = hot ? C.primary : const Color(0xFF7D8492)
+        ..color = hot ? C.primary : C.muted
         ..strokeWidth = hot ? 2.2 : 1.6
         ..strokeJoin = StrokeJoin.round
         ..style = PaintingStyle.stroke;
