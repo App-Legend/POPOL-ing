@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
@@ -12,7 +13,6 @@ import 'health_section.dart';
 import 'item_log_view.dart';
 import 'item_status.dart';
 import 'project_summary.dart';
-import 'usage_panel.dart';
 
 /// 3. 프로젝트 화면(목업 v2): 머리·알림 줄·실행 흐름·탭. 카탈로그의 [열기]가 `arguments` 로 프로젝트 ID 를 넘긴다.
 ///
@@ -38,6 +38,7 @@ class DashboardScreen extends StatefulWidget {
     this.usage,
     this.forget,
     this.unknownPid,
+    this.dockerDown,
   });
 
   final String projectId;
@@ -77,6 +78,9 @@ class DashboardScreen extends StatefulWidget {
   /// `확인 불가` 항목의 기록에 남은 PID. 사용자가 직접 찾아보게 알려 준다.
   final int? Function(ItemRef item)? unknownPid;
 
+  /// 마지막 전체 실행이 Docker 가 꺼져 있어 아무것도 띄우지 않았는지(AT-08). 없으면 늘 false.
+  final bool Function(String projectId)? dockerDown;
+
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
@@ -113,12 +117,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// 0 은 로그 탭, 그 뒤는 [DashboardScreen.tabs] 순서.
   var _tab = 0;
 
-  /// 사용량 카드를 열었다(제목 줄 아이콘으로 여닫는다).
-  final _usageOpen = ValueNotifier(false);
+  /// 머리 접기: 접으면 이름·요약 상태·버튼만.
+  var _folded = false;
 
-  /// 제목 줄 오른쪽에 넣은 사용량 아이콘. 제목 줄이 없는 조립이면 머리에 둔다.
-  TitleBarScope? _titleBar;
-  Widget? _titleIcon;
+  /// `F5` 를 누를 때마다 알린다. 헬스체크가 듣고 다시 검사한다.
+  final _recheck = ValueNotifier(0);
+
+  /// 이 화면이 맨 앞이면 이 프로젝트. 위에 다른 화면이 떠 있으면 null.
+  String? _viewing() => mounted && (ModalRoute.of(context)?.isCurrent ?? true) ? _id : null;
+
+  bool get _dockerDown => widget.dockerDown?.call(_id) ?? false;
 
   /// 탭 배지. 그릴 때마다 다시 점검하지 않게 한 번만 만든다.
   late final Map<String, Stream<int>> _badges = {
@@ -142,6 +150,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    widget.usage?.viewing = _viewing; // 제목 줄 사용량 카드가 이 프로젝트를 맨 위에 둔다
     _projectSub = widget.projects.watchProjects().listen((all) {
       final p = all.where((p) => p.id == _id).firstOrNull;
       if (p != null && !p.configIssues.any((i) => i.isUnconfirmedCommands)) _confirmedConfig = p.config;
@@ -176,28 +185,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (widget.usage == null || _titleIcon != null) return;
-    _titleBar = TitleBarScope.of(context);
-    final icon = _titleIcon = _UsageIcon(open: _usageOpen);
-    // 그리는 중에 제목 줄을 바꾸면 안 되니 다음 프레임에 넣는다
-    if (_titleBar case final bar?) WidgetsBinding.instance.addPostFrameCallback((_) => bar.action.value = icon);
-  }
-
-  @override
   void dispose() {
     _projectSub.cancel();
     _eventSub.cancel();
-    final bar = _titleBar;
-    final icon = _titleIcon;
-    // 다른 화면이 그새 자기 아이콘을 넣었으면 건드리지 않는다
-    if (bar != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (identical(bar.action.value, icon)) bar.action.value = null;
-      });
-    }
-    _usageOpen.dispose();
+    _recheck.dispose();
+    // 다른 프로젝트 화면이 그새 자기를 넣었으면 건드리지 않는다
+    if (widget.usage case final usage? when usage.viewing == _viewing) usage.viewing = null;
     super.dispose();
   }
 
@@ -383,7 +376,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // [전체 종료]는 원격 항목을 멈추지 않아 연결됨으로 남는다. 띄운 항목이 없으면 연결됨은 실행 중으로 세지 않는다(catalog 와 같은 기준).
     final states = anyUp ? raw : [for (final s in raw) s == ItemState.connected ? ItemState.stopped : s];
     final alerts = _alerts(p, waitingPull);
-    final page = AppPage(
+    // 탭 안에 끼운 다른 기능의 위젯(예: 실패 안내 카드)이 탭 id 로 다른 탭을 열 수 있게 한다.
+    final page = ProjectTabOpener(
+      open: (id) {
+        final i = widget.tabs.indexWhere((t) => t.id == id);
+        if (i >= 0) setState(() => _tab = i + 1);
+      },
+      child: AppPage(
       crumbs: const [],
       header: _head(p, states, anyUp, allBusy),
       children: [
@@ -394,25 +393,47 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ] else
           widget.tabs[_tab - 1].build(context, _id),
       ],
-    );
-    final usage = widget.usage;
-    if (usage == null) return page;
-    // 목업 v2: 제목 줄 아래 오른쪽에 떠 있는 카드. 화면을 밀지 않는다.
-    return Stack(children: [
-      page,
-      ValueListenableBuilder(
-        valueListenable: _usageOpen,
-        builder: (_, open, _) => !open
-            ? const SizedBox.shrink()
-            : Positioned(
-                top: 6,
-                right: 12,
-                width: 400,
-                child: UsagePanel(projectId: _id, title: p.name, services: _services, usage: usage),
-              ),
       ),
-    ]);
+    );
+    return _shortcuts(page, allBusy);
   }
+
+  /// 단축키(§9 공통 틀, AT-36): 전체 실행·전체 종료·헬스체크 다시 검사. macOS 는 Cmd, Windows 는 Ctrl.
+  /// 확인 창이 뜨면 포커스가 창으로 넘어가 여기까지 오지 않는다.
+  Widget _shortcuts(Widget child, bool allBusy) {
+    void run() {
+      if (!allBusy && _services.isNotEmpty) _runAll();
+    }
+
+    void stop() {
+      if (!_busy.contains('stopAll') && _services.isNotEmpty) _stopAll();
+    }
+
+    void recheck() {
+      if (widget.qa == null) return;
+      if (_tab == 0) {
+        _recheck.value++;
+        return;
+      }
+      // 헬스체크는 로그 탭에 있다. 탭을 바꾼 뒤 헬스체크가 그려져야 알림을 듣는다
+      setState(() => _tab = 0);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _recheck.value++);
+    }
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyR, meta: true): run,
+        const SingleActivator(LogicalKeyboardKey.keyR, control: true): run,
+        const SingleActivator(LogicalKeyboardKey.period, meta: true): stop,
+        const SingleActivator(LogicalKeyboardKey.period, control: true): stop,
+        const SingleActivator(LogicalKeyboardKey.f5): recheck,
+      },
+      child: Focus(autofocus: true, child: child),
+    );
+  }
+
+  /// 버튼 옆에 보여 줄 단축키 글자.
+  String _key(String k) => Theme.of(context).platform == TargetPlatform.macOS ? '⌘$k' : 'Ctrl $k';
 
   /// 머리 캐릭터: 프로젝트 요약 상태에 맞춘다(그림만으로 구분하지 않게 옆에 상태 글자가 있다).
   MascotPose _pose(List<ItemState> states) {
@@ -425,17 +446,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _head(Project p, List<ItemState> states, bool anyUp, bool allBusy) {
-    final summary = projectSummary(states);
+    final summary = projectSummary(states, dockerDown: _dockerDown);
     final about = p.config?.about;
-    final repo = about?.links['repo'];
-    final sentence = _sentence(states);
-    final sentenceColor = switch (summary.tone) {
-      final t when t == C.ok => C.ok.$2,
-      final t when t == C.bad => C.bad.$2,
-      final t when t == C.warn => C.primary,
-      _ => C.text,
-    };
-    const muted = TextStyle(fontSize: 13, color: C.text2);
     return Padding(
       padding: const EdgeInsets.fromLTRB(32, 16, 32, 0),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: [
@@ -450,7 +462,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ),
         Row(crossAxisAlignment: CrossAxisAlignment.center, spacing: 18, children: [
-          Mascot(_pose(states), size: 72),
+          if (!_folded) Mascot(_pose(states), size: 72),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
               Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -459,8 +471,44 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: Text(p.name, overflow: TextOverflow.ellipsis, maxLines: 1, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
                 ),
                 StatusChip(summary.label, summary.tone),
-                for (final t in about?.stack ?? const <String>[]) Tag(t),
+                if (!_folded)
+                  for (final t in about?.stack ?? const <String>[]) Tag(t),
               ]),
+              if (!_folded) ..._headDetails(p, states, summary.tone),
+            ]),
+          ),
+          if (_busy.contains('all') && _control != null)
+            _bigButton('시작 취소', Icons.close, _busy.contains('cancel') ? null : () => _cancelRun(_control!), quiet: true)
+          else if (!anyUp || allBusy)
+            _bigButton('전체 실행', Icons.play_arrow, allBusy || _services.isEmpty ? null : _runAll, hint: _key('R')),
+          // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 [전체 종료]는 테두리형으로(목업 v2 3b).
+          if (anyUp || allBusy)
+            _bigButton('전체 종료', Icons.stop, _busy.contains('stopAll') || _services.isEmpty ? null : _stopAll, quiet: summary.tone == C.bad, hint: _key('.')),
+          IconButton(
+            key: const ValueKey('fold-head'),
+            tooltip: _folded ? '머리 펼치기' : '머리 접기',
+            icon: Icon(_folded ? Icons.expand_more : Icons.expand_less, color: C.text2),
+            onPressed: () => setState(() => _folded = !_folded),
+          ),
+        ]),
+        _tabBar(),
+      ]),
+    );
+  }
+
+  /// 머리를 펼쳤을 때만 보이는 줄들: 최신 코드 알림·상태 문장·요약·저장소·메모.
+  List<Widget> _headDetails(Project p, List<ItemState> states, (Color, Color) tone) {
+    final about = p.config?.about;
+    final repo = about?.links['repo'];
+    final sentence = _sentence(states);
+    final sentenceColor = switch (tone) {
+      final t when t == C.ok => C.ok.$2,
+      final t when t == C.bad => C.bad.$2,
+      final t when t == C.warn => C.primary,
+      _ => C.text,
+    };
+    const muted = TextStyle(fontSize: 13, color: C.text2);
+    return [
               if ((_git?.behind ?? 0) > 0)
                 Container(
                   height: 26,
@@ -488,31 +536,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 if (about?.memo case final memo?) ...[const Text('·', style: muted), Text('메모 ${memo.trim().length}자', style: muted)],
                 if (_summary case final s? when s.items.isNotEmpty) ...[const Text('·', style: muted), Text(_counts(s), style: muted)],
               ]),
-            ]),
-          ),
-          if (_busy.contains('all') && _control != null)
-            _bigButton('시작 취소', Icons.close, _busy.contains('cancel') ? null : () => _cancelRun(_control!), quiet: true)
-          else if (!anyUp || allBusy)
-            _bigButton('전체 실행', Icons.play_arrow, allBusy || _services.isEmpty ? null : _runAll),
-          // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 [전체 종료]는 테두리형으로(목업 v2 3b).
-          if (anyUp || allBusy)
-            _bigButton('전체 종료', Icons.stop, _busy.contains('stopAll') || _services.isEmpty ? null : _stopAll, quiet: summary.tone == C.bad),
-          // 제목 줄이 없는 조립(화면 테스트 등)에서는 여기서 연다
-          if (_titleIcon != null && _titleBar == null) _UsageIcon(open: _usageOpen, dark: false),
-        ]),
-        _tabBar(),
-      ]),
-    );
+            ];
   }
 
-  static Widget _bigButton(String label, IconData icon, VoidCallback? onPressed, {bool quiet = false}) {
+  static Widget _bigButton(String label, IconData icon, VoidCallback? onPressed, {bool quiet = false, String? hint}) {
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(8));
     const text = TextStyle(fontFamily: bodyFont, fontSize: 15, fontWeight: FontWeight.w600);
+    // 단축키는 버튼 글자 옆에 옅게
+    final Widget title = hint == null
+        ? Text(label)
+        : Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
+            Text(label),
+            Opacity(opacity: 0.7, child: Text(hint, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500))),
+          ]);
     return quiet
         ? OutlinedButton.icon(
             onPressed: onPressed,
             icon: Icon(icon, size: 16),
-            label: Text(label),
+            label: title,
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(0, 46),
               padding: const EdgeInsets.symmetric(horizontal: 22),
@@ -525,7 +566,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         : FilledButton.icon(
             onPressed: onPressed,
             icon: Icon(icon, size: 18),
-            label: Text(label),
+            label: title,
             style: FilledButton.styleFrom(minimumSize: const Size(0, 46), padding: const EdgeInsets.symmetric(horizontal: 22), shape: shape, textStyle: text),
           );
   }
@@ -550,6 +591,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (states.any(isStarting)) return '시작하는 중 · $n개 중 $k개 준비 완료';
     if (k == n) return '실행 중 · $n개 항목이 모두 준비됐어요';
     if (k > 0) return '실행 중 · $n개 중 $k개 준비 완료';
+    if (_dockerDown) return '확인 필요 · Docker 가 꺼져 있어 아무 항목도 시작하지 않았어요';
     if (_summary case final s?) {
       final ok = s.items.every((r) => r.outcome == ItemOutcome.ok);
       return '중지 · ${_time(s.finishedAt)}에 마지막으로 실행했고 ${ok ? '성공했어요' : '일부 실패했어요'}';
@@ -566,6 +608,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             iconColor: C.bad.$2,
             child: Text('설정 파일에 문제가 있어 실행할 수 없어요: ${p.configIssues.first.message}', style: TextStyle(fontSize: 14, color: C.bad.$2)),
           ),
+        if (_dockerDown)
+          _notice(C.warn, 'Docker 가 꺼져 있어 아무 항목도 시작하지 않았어요. Docker Desktop 을 켠 뒤 [전체 실행]을 다시 눌러 주세요.', const []),
         if (waitingPull) const Text('전체 실행을 준비하고 있어요. 최신 코드를 확인하느라 1분쯤 걸릴 수 있어요.', style: TextStyle(fontSize: 13, color: C.text2)),
         for (final s in _services) ?_itemNotice(s),
       ];
@@ -640,28 +684,79 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const gap = 18.0;
           final n = _services.length;
           final wide = (box.maxWidth - gap * (n - 1)) / n >= 190;
-          if (!wide) return Wrap(spacing: 12, runSpacing: 12, children: [for (final s in _services) SizedBox(width: 220, child: _flowCard(s))]);
+          final runs = _runs();
+          if (!wide) {
+            Widget cards(List<ServiceConfig> r) =>
+                Wrap(spacing: 12, runSpacing: 12, children: [for (final s in r) SizedBox(width: 220, child: _flowCard(s))]);
+            return Wrap(spacing: 12, runSpacing: 12, children: [for (final r in runs) r.length > 1 ? _dockerGroup(r, cards(r)) : cards(r)]);
+          }
+          const link = SizedBox(width: gap, child: Center(child: Divider(color: C.borderStrong, thickness: 1.5)));
+          Widget cards(List<ServiceConfig> r) => Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                for (final (i, s) in r.indexed) ...[if (i > 0) link, Expanded(child: _flowCard(s))],
+              ]);
+          // 묶음 머리글만큼 밖의 카드를 내려 카드 줄을 맞춘다
+          final pad = EdgeInsets.only(top: runs.any((r) => r.length > 1) ? _groupHead + 12 : 0, bottom: runs.any((r) => r.length > 1) ? 8 : 0);
           return IntrinsicHeight(
             child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              for (final (i, s) in _services.indexed) ...[
-                if (i > 0) const SizedBox(width: gap, child: Center(child: Divider(color: C.borderStrong, thickness: 1.5))),
-                Expanded(child: _flowCard(s)),
+              for (final (i, r) in runs.indexed) ...[
+                if (i > 0) link,
+                Expanded(flex: r.length, child: r.length > 1 ? _dockerGroup(r, Expanded(child: cards(r))) : Padding(padding: pad, child: _flowCard(r.single))),
               ],
             ]),
           );
         }),
       ]);
 
+  static const _groupHead = 18.0;
+
+  /// 같은 Compose 파일에서 나온 Docker 항목이 이어지면 한 묶음으로 본다. 하나를 켜면 Docker 가 먼저 켤 항목도 같이 켠다.
+  List<List<ServiceConfig>> _runs() {
+    final runs = <List<ServiceConfig>>[];
+    for (final s in _services) {
+      final first = runs.lastOrNull?.first;
+      if (s is ComposeService && first is ComposeService && first.file == s.file) {
+        runs.last.add(s);
+      } else {
+        runs.add([s]);
+      }
+    }
+    return runs;
+  }
+
+  /// Docker 묶음: 옅은 파란 테두리 + `Docker Compose · 파일` 머리글.
+  Widget _dockerGroup(List<ServiceConfig> r, Widget cards) {
+    final file = (r.first as ComposeService).file.replaceFirst(RegExp(r'^\./'), '');
+    return Container(
+      key: ValueKey('docker-group-${r.first.id}'),
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+      decoration: BoxDecoration(color: const Color(0xFFF3F8FE), border: Border.all(color: const Color(0xFFCFE2F8)), borderRadius: BorderRadius.circular(14)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, spacing: 6, children: [
+        SizedBox(
+          height: _groupHead,
+          child: Row(spacing: 6, children: [
+            const Whale(),
+            Flexible(
+              child: Text('Docker Compose · $file',
+                  overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Whale.ink)),
+            ),
+          ]),
+        ),
+        cards,
+      ]),
+    );
+  }
+
   Widget _flowCard(ServiceConfig s) {
     final item = _ref(s);
     final state = widget.runner.stateOf(item);
     final busy = _busy.contains(s.id) || _busy.contains('all') || _busy.contains('stopAll');
     final selected = s.id == _selectedService?.id;
-    final skipped = !isUp(state) &&
+    // Docker 꺼짐은 아무것도 시작하지 않았으니 `중지` 그대로 두고, 왜 못 켰는지만 카드 아래 덧붙인다(AT-08)
+    final blocked = _dockerDown && !isUp(state) ? _summary?.items.where((r) => r.item == item).firstOrNull?.reason : null;
+    final skipped = blocked == null &&
+        !isUp(state) &&
         !state.isFailure &&
         (_summary?.items.any((r) => r.item == item && r.outcome == ItemOutcome.skipped) ?? false);
-    final kind = s is RemoteService ? '원격 · 연결만 확인' : kindOf(s);
-    final port = s is ProcessService && s.ports.isNotEmpty ? ' · ${s.ports.join(', ')}' : '';
     final Widget action = switch (s) {
       RemoteService() => Btn('다시 확인', small: true, onPressed: busy ? null : () => _start(s)),
       _ => _Toggle(
@@ -690,7 +785,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
                   Text(s.id, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                  Text('$kind$port', style: const TextStyle(fontSize: 12.5, color: C.muted)),
+                  Row(spacing: 5, children: [
+                    if (s is ComposeService) const Whale(),
+                    Flexible(child: Text(kindLine(s), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: C.muted))),
+                  ]),
                 ]),
               ),
               action,
@@ -700,6 +798,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Tooltip(message: '포폴링이 띄운 프로그램인지 확인할 수 없어 끄지 않았어요. 위 안내를 봐 주세요.', child: _dotLabel(stateChip(state)))
             else
               _dotLabel(skipped ? const StatusChip('건너뜀', C.idle) : stateChip(state)),
+            if (blocked != null) Text(blocked, style: TextStyle(fontSize: 12.5, color: C.warn.$2)),
           ]),
         ),
       ),
@@ -758,7 +857,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final s = _selectedService;
     final logs = widget.logs;
     final qa = widget.qa;
-    final health = qa == null ? null : HealthSection(projectId: _id, qa: qa, projects: widget.projects, summary: widget.panels.qaSummary);
+    final health = qa == null ? null : HealthSection(projectId: _id, qa: qa, projects: widget.projects, summary: widget.panels.qaSummary, recheck: _recheck);
     if (s == null || logs == null) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
         const Text('로그가 있는 실행 항목이 없어요.', style: TextStyle(color: C.muted)),
@@ -794,40 +893,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           ...actions,
         ]),
-      );
-}
-
-/// 제목 줄의 사용량 아이콘(목업 v2 `.w.uicon`). 누르면 사용량 카드를 여닫는다.
-class _UsageIcon extends StatelessWidget {
-  const _UsageIcon({required this.open, this.dark = true});
-
-  final ValueNotifier<bool> open;
-
-  /// 어두운 제목 줄 위에 있다.
-  final bool dark;
-
-  // 제목 줄은 Navigator 밖이라 Overlay 가 필요한 Tooltip 을 쓸 수 없다. 이름은 Semantics 로 알린다.
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-        valueListenable: open,
-        builder: (_, on, _) => Semantics(
-          label: on ? '사용량 닫기' : '사용량 보기',
-          button: true,
-          selected: on,
-          child: InkWell(
-            key: const ValueKey('usage-icon'),
-            onTap: () => open.value = !on,
-            child: Container(
-              width: 46,
-              height: 32,
-              decoration: BoxDecoration(
-                color: on ? (dark ? C.navActive : C.primarySoft) : Colors.transparent,
-                borderRadius: dark ? null : BorderRadius.circular(8),
-              ),
-              child: Icon(Icons.speed, size: 18, color: dark ? (on ? Colors.white : C.navText) : (on ? C.primary : C.text2)),
-            ),
-          ),
-        ),
       );
 }
 

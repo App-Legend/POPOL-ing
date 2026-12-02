@@ -27,8 +27,15 @@ bool isUp(ItemState s) => s == ItemState.starting || s == ItemState.running || s
 /// 항목 유형 이름.
 String kindOf(ServiceConfig s) => switch (s) {
       ProcessService() => '프로세스',
-      ComposeService() => 'Compose',
+      ComposeService() => 'Docker',
       RemoteService() => '원격 연결',
+    };
+
+/// 카드·사용량 줄의 유형 한 줄. 예: `Docker · 8000`, `프로세스 · 5173`, `원격 · 연결만 확인`.
+String kindLine(ServiceConfig s) => switch (s) {
+      ProcessService(:final ports) || ComposeService(:final ports) when ports.isNotEmpty => '${kindOf(s)} · ${ports.join(', ')}',
+      RemoteService() => '원격 · 연결만 확인',
+      _ => kindOf(s),
     };
 
 /// 준비 조건을 한 줄로.
@@ -57,3 +64,44 @@ String errorText(Object e) => switch (e) {
 /// 화면 아래에 잠깐 알린다.
 void toast(BuildContext context, String message) =>
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(message)));
+
+/// Docker 항목 표시. 공식 로고(상표)가 아니라 직접 그린 작은 고래라 OS 마다 같게 보인다. 옆에 항상 "Docker" 글자를 함께 쓴다.
+class Whale extends StatelessWidget {
+  const Whale({super.key, this.size = 15});
+
+  final double size;
+
+  static const ink = Color(0xFF1F6FD1);
+
+  @override
+  Widget build(BuildContext context) =>
+      ExcludeSemantics(child: CustomPaint(size: Size(size, size * 0.75), painter: const _WhalePainter()));
+}
+
+class _WhalePainter extends CustomPainter {
+  const _WhalePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24, size.height / 18); // 24×18 칸에 그린다
+    final body = Path()
+      ..moveTo(1, 9)
+      ..lineTo(18, 9)
+      ..lineTo(22.5, 4.5)
+      ..quadraticBezierTo(23, 8.5, 20.5, 10.5)
+      ..cubicTo(19, 15, 15, 17, 10, 17)
+      ..cubicTo(4, 17, 1, 13.5, 1, 9)
+      ..close();
+    canvas.drawPath(body, Paint()..color = Whale.ink);
+    canvas.drawCircle(const Offset(5.5, 12), 1.1, Paint()..color = const Color(0xFFFFFFFF));
+    final spout = Paint()
+      ..color = Whale.ink
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(const Offset(7, 6.5), const Offset(5.5, 2.5), spout);
+    canvas.drawLine(const Offset(8.5, 6.5), const Offset(10, 2.5), spout);
+  }
+
+  @override
+  bool shouldRepaint(_WhalePainter old) => false;
+}

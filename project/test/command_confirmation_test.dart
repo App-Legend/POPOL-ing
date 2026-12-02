@@ -29,7 +29,7 @@ services:
     final r = repo();
     final p = await r.addProject(dir.path);
 
-    expect(p.configIssues.any(isUnconfirmedCommands), false);
+    expect(p.configIssues.any((i) => i.isUnconfirmedCommands), false);
   });
 
   test('명령 확인 전 버전 projects.json을 읽으면 확인받지 않은 채로', () async {
@@ -49,7 +49,7 @@ services:
     final r = repo();
     final p = (await r.listProjects()).single;
 
-    expect(p.configIssues.any(isUnconfirmedCommands), true);
+    expect(p.configIssues.any((i) => i.isUnconfirmedCommands), true);
   });
 
   test('confirmCommands를 부르면 unconfirmedCommands가 빠진다', () async {
@@ -67,12 +67,12 @@ services:
     ]));
     final r = repo();
     final before = (await r.listProjects()).single;
-    expect(before.configIssues.any(isUnconfirmedCommands), true);
+    expect(before.configIssues.any((i) => i.isUnconfirmedCommands), true);
 
     final confirmed = await r.confirmCommands(before);
 
-    expect(confirmed.configIssues.any(isUnconfirmedCommands), false);
-    expect((await r.getProject(before.id)).configIssues.any(isUnconfirmedCommands), false);
+    expect(confirmed.configIssues.any((i) => i.isUnconfirmedCommands), false);
+    expect((await r.getProject(before.id)).configIssues.any((i) => i.isUnconfirmedCommands), false);
   });
 
   test('확인한 뒤 밖에서 명령을 고치면 다시 확인받아야 한다', () async {
@@ -87,7 +87,7 @@ services:
 ''');
     final r = repo();
     final added = await r.addProject(dir.path);
-    expect(added.configIssues.any(isUnconfirmedCommands), false);
+    expect(added.configIssues.any((i) => i.isUnconfirmedCommands), false);
 
     await yaml.writeAsString('''
 version: 1
@@ -98,7 +98,7 @@ services:
 ''');
     final reloaded = await r.reloadConfig(added.id);
 
-    expect(reloaded.configIssues.any(isUnconfirmedCommands), true);
+    expect(reloaded.configIssues.any((i) => i.isUnconfirmedCommands), true);
   });
 
   test('확인받은 명령이면 앱에서 메모를 저장해도 여전히 확인된 채로', () async {
@@ -112,13 +112,13 @@ services:
 ''');
     final r = repo();
     final added = await r.addProject(dir.path);
-    expect(added.configIssues.any(isUnconfirmedCommands), false);
+    expect(added.configIssues.any((i) => i.isUnconfirmedCommands), false);
 
     final a = added.about;
     final config = added.config!.copyWith(about: About(summary: a.summary, stack: a.stack, links: a.links, memo: '새 메모'));
     final saved = await r.updateProject(added.copyWith(config: config));
 
-    expect(saved.configIssues.any(isUnconfirmedCommands), false);
+    expect(saved.configIssues.any((i) => i.isUnconfirmedCommands), false);
   });
 
   test('확인받지 않은 채면 앱에서 메모를 저장해도 여전히 미확인', () async {
@@ -136,12 +136,12 @@ services:
     ]));
     final r = repo();
     final before = (await r.listProjects()).single;
-    expect(before.configIssues.any(isUnconfirmedCommands), true);
+    expect(before.configIssues.any((i) => i.isUnconfirmedCommands), true);
 
     final config = before.config!.copyWith(about: const About(memo: '메모'));
     final saved = await r.updateProject(before.copyWith(config: config));
 
-    expect(saved.configIssues.any(isUnconfirmedCommands), true);
+    expect(saved.configIssues.any((i) => i.isUnconfirmedCommands), true);
   });
 
   test('그사이 명령이 바뀌었으면 confirmCommands가 실패한다', () async {

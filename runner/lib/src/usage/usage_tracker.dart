@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:math';
 
@@ -11,6 +12,10 @@ import 'compose_usage.dart';
 
 /// 항목 하나의 지금 사용량. [cpu] 는 컴퓨터 전체 중 몫(0~1), [memory] 는 바이트.
 typedef ItemUsage = ({double cpu, int memory});
+
+/// 여러 항목 사용량의 합.
+ItemUsage sumUsage(Iterable<ItemUsage> items) =>
+    items.fold((cpu: 0.0, memory: 0), (sum, u) => (cpu: sum.cpu + u.cpu, memory: sum.memory + u.memory));
 
 /// 흐름 그래프의 점 하나: 그때 프로젝트 합계.
 typedef UsagePoint = ({DateTime at, double cpu, int memory});
@@ -70,6 +75,22 @@ class UsageTracker extends ChangeNotifier {
   /// [projectId] 합계의 최근 30분 흐름(오래된 점이 앞).
   List<UsagePoint> historyOf(String projectId) => _history[projectId] ?? const [];
 
+  /// 지금 켜진 항목이 있는 프로젝트들.
+  Iterable<String> get projectIds => _items.keys;
+
+  /// 모든 프로젝트를 더한 최근 30분 흐름. 한 번 잴 때 모든 프로젝트가 같은 시각을 쓰니 시각끼리 더한다.
+  List<UsagePoint> get totalHistory {
+    final byAt = SplayTreeMap<DateTime, UsagePoint>();
+    for (final p in _history.values.expand((h) => h)) {
+      final o = byAt[p.at];
+      byAt[p.at] = o == null ? p : (at: p.at, cpu: o.cpu + p.cpu, memory: o.memory + p.memory);
+    }
+    return [...byAt.values];
+  }
+
+  /// 지금 맨 앞에 보이는 프로젝트를 알려 주는 곳(프로젝트 화면이 넣는다). 사용량 카드가 열 때 물어 그 프로젝트를 맨 위에 둔다.
+  String? Function()? viewing;
+
   void _wake() {
     if (_timer != null) return;
     _timer = Timer.periodic(interval, (_) => tick());
@@ -122,11 +143,8 @@ class UsageTracker extends ChangeNotifier {
       for (final projectId in {...items.keys, ..._history.keys}) {
         final now = items[projectId] ?? const {};
         final history = _history[projectId] ??= [];
-        final total = (
-          at: at,
-          cpu: now.values.fold(0.0, (sum, u) => sum + u.cpu),
-          memory: now.values.fold(0, (sum, u) => sum + u.memory),
-        );
+        final sum = sumUsage(now.values);
+        final total = (at: at, cpu: sum.cpu, memory: sum.memory);
         // 다 꺼진 프로젝트는 0 점 하나만 찍어 그래프가 0 으로 내려오게 한다.
         if (now.isNotEmpty || (history.isNotEmpty && (history.last.cpu > 0 || history.last.memory > 0))) history.add(total);
         history.removeWhere((p) => at.difference(p.at) > keep);

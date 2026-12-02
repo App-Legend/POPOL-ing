@@ -6,7 +6,7 @@ import 'package:popoling_core/ui.dart';
 /// 원격 항목은 실행하는 명령이 없어 null.
 String? commandLine(ServiceConfig s) => switch (s) {
       ProcessService(:final command, :final cwd, :final envFile, :final env, :final ports) => [
-          command.join(' '),
+          shownCommand(command), // 인자 속 줄바꿈이 다른 줄처럼 보이지 않게
           if (ports.isNotEmpty) '포트 ${ports.join(', ')}',
           if (cwd != '.') '폴더 $cwd',
           ?envFile,

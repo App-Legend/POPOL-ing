@@ -234,7 +234,7 @@ class _SettingsTabState extends State<SettingsTab> {
             style: TextStyle(fontSize: 14, color: C.warn.$2),
           ),
         ),
-      if (p.configIssues.any(isUnconfirmedCommands) && p.config != null)
+      if (p.configIssues.any((i) => i.isUnconfirmedCommands) && p.config != null)
         Notice(
           bg: C.warn.$1,
           border: C.warn.$1,
@@ -251,8 +251,10 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ]),
         ),
-      if (_issues.isNotEmpty)
-        Notice(
+      ?() {
+        final realIssues = p.configIssues.where((i) => !i.isUnconfirmedCommands).toList();
+        if (realIssues.isEmpty) return null;
+        return Notice(
           bg: C.bad.$1,
           border: C.bad.$1,
           icon: Icons.error_outline,
