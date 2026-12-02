@@ -12,6 +12,7 @@ import 'package:popoling_core/contracts.dart';
 import 'src/git/git_adapter.dart';
 import 'src/git/runner_file_history.dart';
 import 'src/github/github_ci.dart';
+import 'src/github/open_url.dart';
 import 'src/github/token_store.dart';
 import 'src/log/log_store.dart';
 import 'src/log/runner_log_excerpt.dart';
@@ -112,6 +113,9 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
         ciFailure: _tryRead<ProjectPanels>(app)?.ciFailure),
   ));
 }
+
+/// 설정 파일을 OS 기본 프로그램으로 연다. `app/` 이 `project.register(openFile:)` 로 넘긴다(프로젝트 [설정] 탭의 [파일 열기]).
+Future<void> openFile(String path) => openFileWithDefaultApp(path);
 
 /// 앱 설정의 'GitHub 연동' 칸(FR-20). `app/` 이 `AppSettingsPanels.github` 로 끼운다.
 Widget gitHubSettings(AppRegistry app) => GitHubSettings(ci: app.read<GitHubCi>());
