@@ -15,6 +15,27 @@
 
 ---
 
+## Windows에서 터미널로 켠 항목을 포폴링이 못 찾음 (CI 임시 폴더 `RUNNER~1`)
+
+- **날짜:** 2026-12-02
+- **문제:** Windows CI에서 `runner/test/windows_process_launcher_test.dart`의 `findRunning`·`usageOf`·`endOutside` 테스트 3개가 `Expected: <9868> Actual: <null>`(못 찾음)로 실패했다. 사용자 컴퓨터에서도 바로가기(링크) 폴더나 짧은 이름 경로로 켠 항목은 같은 이유로 못 찾는다.
+- **원인:** 포폴링은 내 프로젝트 폴더를 `resolveSymbolicLinksSync()`로 긴 실제 경로(`C:\Users\runneradmin\…`)로 바꿔 두고 비교했다. 그런데 터미널에서 켠 프로세스 안(PEB)에는 켤 때 준 짧은 이름 경로(`C:\Users\RUNNER~1\…`)가 그대로 적혀 있어서, 같은 폴더인데 다른 폴더로 판단했다.
+- **해결:** `runner/lib/src/process/windows_process_launcher.dart`의 `findRunning`: 프로세스의 작업 폴더도 같은 방식(`_longPath`)으로 긴 실제 경로로 바꿔 비교한다. 폴더 변환은 비싸서 명령이 맞는 프로세스만 변환한다.
+
+## 포폴링 저장소를 `flutter run`으로 켠 포폴링이 자기 자신을 터미널 항목으로 보고, 끄면 포폴링도 같이 꺼짐
+
+- **날짜:** 2026-12-02 (PR #206 코멘트, Windows 11 시험)
+- **문제:** 이 저장소의 `app/`을 `flutter run`으로 켠 포폴링에 이 저장소를 등록하면, 그 `flutter run`이 `app` 항목과 같아서 포폴링이 자기 자신을 "터미널에서 켠 항목"으로 알아본다. 이때 [끄기]를 누르면 포폴링도 같이 꺼진다. 같은 시험에서, 밖에서 켠 항목의 사용량이 CPU 0%·메모리 약 10MB로 고정되어 보였다.
+- **원인:** ① 끌 대상을 찾는 `findRunning`은 `flutter run`을 실행하는 프로세스를 잡는데, 포폴링은 그 프로세스의 자식이다. 끄기 전에 "이게 나를 켠 프로세스인가"를 확인하지 않았다. ② Windows는 사용량을 Job으로 못 재서 잡은 PID 하나만 쟀는데, 그것은 가벼운 `dart.exe`이고 실제 앱(`popoling.exe`, 450~530MB)은 그 아래 자식·손자라서 숫자가 쓸모없었다.
+- **해결:** ① `ProcessLauncher.containsSelf(pid)`(macOS는 `ps`로, Windows는 부모 PID를 따라 위로)를 더하고, 끌 항목이 포폴링을 켠 프로세스면 확인 창에 "끄면 포폴링도 같이 꺼져요"를 먼저 알린다(`dashboard_screen.dart`의 `_endOutside`). 끄기는 막지 않는다. ② `windows_job.dart`의 `windowsProcessTreeUsage`: 그 PID와 자식·손자의 CPU 시간·메모리를 합친다(부모 번호 재사용을 피하려고 자식이 부모보다 늦게 만들어진 것만 따라간다).
+
+## Windows CI에서 `project` 테스트가 가끔 `PathAccessException … being used by another process`로 실패
+
+- **날짜:** 2026-12-02
+- **문제:** `project/test/file_project_repository_test.dart`의 "앱 밖에서 바뀐 popoling.yaml (FR-13)" 테스트가 Windows CI에서만 가끔 실패했다. 오류: `PathAccessException: Deletion failed, path = 'C:\Users\RUNNER~1\AppData\Local\Temp\popoling_project_test…' (OS Error: The process cannot access the file because it is being used by another process, errno = 32)`. 다시 돌리면 통과했고 코드와 상관없는 PR(#203)에서도 났다.
+- **원인:** 테스트가 폴더 감시(`Directory.watch`)를 끊자마자 `tearDown`에서 임시 폴더를 지운다. Windows는 감시 핸들을 비동기로 닫아서, 아주 잠깐 폴더가 "사용 중"으로 남는다. 앱 코드 문제가 아니라 테스트 정리 순서 문제다.
+- **해결:** `project/test/file_project_repository_test.dart`의 `tearDown`: 폴더 삭제가 `FileSystemException`으로 실패하면 0.2초 간격으로 최대 10번 다시 시도한다(PR #207).
+
 ## Flutter 업그레이드(3.50) 뒤 `flutter run -d macos`가 실패하고, 빌드되면 첫 화면에 빨간 오류
 
 - **날짜:** 2026-12-02
