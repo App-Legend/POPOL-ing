@@ -9,3 +9,17 @@ Future<void> openInBrowser(Uri url) async {
     await Process.run('rundll32', ['url.dll,FileProtocolHandler', url.toString()]);
   }
 }
+
+/// 파일을 OS 기본 프로그램으로 연다. 셸을 거치지 않고 인자 배열로 넘긴다. 열지 못하면 예외를 던져 화면이 안내하게 한다.
+Future<void> openFileWithDefaultApp(String path) async {
+  if (!await File(path).exists()) throw FileSystemException('파일이 없어요', path);
+  final ProcessResult r;
+  if (Platform.isMacOS) {
+    r = await Process.run('open', [path]);
+  } else if (Platform.isWindows) {
+    r = await Process.run('rundll32', ['url.dll,FileProtocolHandler', path]);
+  } else {
+    throw UnsupportedError('이 OS에서는 파일 열기를 지원하지 않아요');
+  }
+  if (r.exitCode != 0) throw ProcessException(Platform.isMacOS ? 'open' : 'rundll32', [path], '${r.stderr}', r.exitCode);
+}
