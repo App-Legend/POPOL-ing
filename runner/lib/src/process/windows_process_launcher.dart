@@ -25,12 +25,13 @@ class WindowsProcessLauncher implements ProcessLauncher {
   @override
   Future<int?> findRunning(List<String> command, {required String workingDirectory}) async {
     try {
-      final want = _folder(Directory(workingDirectory).resolveSymbolicLinksSync());
+      final want = _folder(_longPath(workingDirectory));
       int? shell;
       for (final id in windowsProcessIds()) {
         if (id == pid) continue;
         final info = windowsProcessInfo(id);
-        if (info == null || _folder(info.cwd) != want || !looksLike(info.commandLine, command)) continue;
+        // 폴더를 긴 이름으로 바꾸는 건 비싸니 명령이 맞는 것만 바꾼다.
+        if (info == null || !looksLike(info.commandLine, command) || _folder(_longPath(info.cwd)) != want) continue;
         if (!_isCmd(info.commandLine)) return id;
         shell ??= id;
       }
@@ -258,4 +259,13 @@ bool _isCmd(String commandLine) {
   final line = commandLine.trimLeft();
   final first = line.startsWith('"') ? line.substring(1).split('"').first : line.split(RegExp(r'\s')).first;
   return const {'cmd', 'cmd.exe'}.contains(first.split(RegExp(r'[\\/]')).last.toLowerCase());
+}
+
+/// 짧은 이름(`RUNNER~1`)·바로가기를 풀어 긴 실제 경로로. 프로세스 안에는 켤 때 준 경로가 그대로 적혀 있어 양쪽을 같게 맞춰야 한다. 못 풀면 그대로.
+String _longPath(String path) {
+  try {
+    return Directory(path).resolveSymbolicLinksSync();
+  } catch (_) {
+    return path;
+  }
 }
