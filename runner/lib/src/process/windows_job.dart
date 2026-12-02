@@ -194,6 +194,75 @@ List<int> windowsProcessIds() => using((arena) {
   }
 }
 
+/// [processId] 의 부모 PID 와 만들어진 시각(FILETIME). 열 수 없거나 물어보지 못했으면 null.
+({int parent, int created})? _basics(int processId) {
+  final process = _openProcess(_processQueryLimitedInformation, 0, processId);
+  if (process == nullptr) return null;
+  try {
+    final parent = _parentPid(process);
+    if (parent == null) return null;
+    return using((arena) {
+      final times = arena<Uint64>(4);
+      if (_getProcessTimes(process, times.cast(), (times + 1).cast(), (times + 2).cast(), (times + 3).cast()) == 0) return null;
+      return (parent: parent, created: times[0]);
+    });
+  } finally {
+    _closeHandle(process);
+  }
+}
+
+/// [rootId] 와 그 아래 자식·손자 프로세스의 PID(첫 칸이 [rootId]). 부모 번호는 다른 프로세스에 재사용될 수 있어서,
+/// 자식이 부모보다 늦게 만들어진 것만 따라간다. 읽을 수 없는 프로세스는 빠진다.
+List<int> windowsProcessTree(int rootId) {
+  final all = <int, ({int parent, int created})>{};
+  for (final id in windowsProcessIds()) {
+    if (_basics(id) case final b?) all[id] = b;
+  }
+  final tree = [rootId];
+  final seen = {rootId};
+  for (var i = 0; i < tree.length; i++) {
+    final parentCreated = all[tree[i]]?.created ?? 0;
+    for (final MapEntry(key: id, value: b) in all.entries) {
+      if (seen.contains(id) || b.parent != tree[i] || b.created < parentCreated) continue;
+      seen.add(id);
+      tree.add(id);
+    }
+  }
+  return tree;
+}
+
+/// [processId] 와 그 아래 자식·손자 프로세스의 누적 CPU 시간·메모리 합. `flutter run` 처럼 실제 일하는 앱이 아래에 있는 프로세스를 재려고 한다.
+/// 뿌리를 열 수 없으면 null. 자식이 끝나면 합이 줄 수 있다.
+({Duration cpu, int memory})? windowsProcessTreeUsage(int processId) {
+  final root = windowsProcessUsage(processId);
+  if (root == null) return null;
+  var cpu = root.cpu, memory = root.memory;
+  for (final id in windowsProcessTree(processId).skip(1)) {
+    if (windowsProcessUsage(id) case final u?) {
+      cpu += u.cpu;
+      memory += u.memory;
+    }
+  }
+  return (cpu: cpu, memory: memory);
+}
+
+/// [target] 프로세스가 이 앱 자신이거나 이 앱을 (자식·손자로) 켠 프로세스인가. 이 앱에서 위로 부모를 따라가 본다.
+bool windowsProcessContainsSelf(int target) {
+  var id = pid;
+  var childCreated = _basics(id)?.created;
+  for (var i = 0; i < 64; i++) {
+    if (id == target) return true;
+    final b = _basics(id);
+    if (b == null || b.parent == 0) return false;
+    final parent = _basics(b.parent);
+    // 부모가 자식보다 늦게 만들어졌으면 번호가 재사용된 것이다
+    if (parent == null || (childCreated != null && parent.created > childCreated)) return false;
+    id = b.parent;
+    childCreated = parent.created;
+  }
+  return false;
+}
+
 /// [process] 의 부모 PID. 물어보지 못했으면 null.
 int? _parentPid(Pointer<Void> process) {
   // PROCESS_BASIC_INFORMATION(64비트): ... UniqueProcessId(오프셋 32), InheritedFromUniqueProcessId(40). 48바이트.

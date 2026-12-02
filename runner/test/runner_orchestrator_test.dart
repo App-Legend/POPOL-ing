@@ -376,6 +376,18 @@ void main() {
     expect(launcher.signals, [(999, false), (999, true)]);
   });
 
+  test('containsSelf: 터미널에서 켠 항목이 이 포폴링을 켠 프로세스면 true, 아니거나 터미널 항목이 아니면 false', () async {
+    final project = demo(tempProject(), extra: [const ProcessService(id: 'x', command: ['sleep', '48'])]);
+    final launcher = _AttachOnly(const Gone(), running: 781);
+    final o = orchestrator(project, processes: launcher);
+    const x = ItemRef(projectId: 'demo', serviceId: 'x');
+    expect(await o.containsSelf(x), isFalse, reason: '터미널에서 켠 항목이 아직 없다');
+    await o.recheckOutside();
+    expect(await o.containsSelf(x), isFalse);
+    launcher.selfPids.add(781);
+    expect(await o.containsSelf(x), isTrue);
+  });
+
   test('endOutside: 터미널에서 켠 항목이 아니면 아무것도 하지 않는다', () async {
     final project = demo(tempProject(), extra: [const ProcessService(id: 'x', command: ['sleep', '47'])]);
     final launcher = _AttachOnly(const Gone());
@@ -1335,6 +1347,12 @@ class _AttachOnly implements ProcessLauncher {
 
   final AttachResult result;
   int? running;
+
+  /// 이 PID 는 이 포폴링 자신을 켠 프로세스로 본다([containsSelf]).
+  final selfPids = <int>{};
+
+  @override
+  Future<bool> containsSelf(int pid) async => selfPids.contains(pid);
 
   /// 이 강제 여부의 신호를 받으면 꺼진다. 받은 신호는 [signals] 에 남는다.
   final Set<bool> endsOn;

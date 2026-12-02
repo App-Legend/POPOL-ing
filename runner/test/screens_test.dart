@@ -288,7 +288,7 @@ void main() {
     setUp(() => projects = FakeProjectRepository.withSamples());
 
     DashboardScreen dashboard(Orchestrator runner,
-            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, int? Function(ItemRef)? externalPid, Future<void> Function(String)? checkExternal, Future<OutsideEnd> Function(ItemRef, {bool force})? endOutside, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
+            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, int? Function(ItemRef)? externalPid, Future<void> Function(String)? checkExternal, Future<OutsideEnd> Function(ItemRef, {bool force})? endOutside, Future<bool> Function(ItemRef)? containsSelf, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
         DashboardScreen(
           projectId: id,
           projects: projects,
@@ -307,6 +307,7 @@ void main() {
           externalPid: externalPid,
           checkExternal: checkExternal,
           endOutside: endOutside,
+          containsSelf: containsSelf,
           dockerDown: dockerDown,
         );
 
@@ -754,6 +755,33 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, '강제 종료'));
       await tester.pumpAndSettle();
       expect(calls, [(_web, false), (_web, true)]);
+    });
+
+    testWidgets('끄려는 항목이 지금 보는 포폴링을 켠 프로그램이면 확인 창에 같이 꺼진다고 미리 알린다', (tester) async {
+      await pumpScreen(
+        tester,
+        dashboard(_AllReady(projects),
+            externalPid: (item) => item == _web ? 777 : null,
+            endOutside: (item, {force = false}) async => OutsideEnd.ended,
+            containsSelf: (item) async => item == _web),
+      );
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('flow-web')), matching: find.byTooltip('중지')));
+      await tester.pumpAndSettle();
+      expect(find.text('web (PID 777)은 지금 보고 있는 포폴링을 켠 프로그램이에요. 끄면 포폴링도 같이 꺼져요.\n저장하지 않은 내용은 사라질 수 있어요.'), findsOneWidget);
+    });
+
+    testWidgets('다른 프로그램이면 같이 꺼진다는 안내가 없다', (tester) async {
+      await pumpScreen(
+        tester,
+        dashboard(_AllReady(projects),
+            externalPid: (item) => item == _web ? 777 : null,
+            endOutside: (item, {force = false}) async => OutsideEnd.ended,
+            containsSelf: (item) async => false),
+      );
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('flow-web')), matching: find.byTooltip('중지')));
+      await tester.pumpAndSettle();
+      expect(find.text('저장하지 않은 내용은 사라질 수 있어요.'), findsOneWidget);
+      expect(find.textContaining('포폴링도 같이'), findsNothing);
     });
 
     testWidgets('[전체 종료]는 터미널에서 켠 항목도 확인 창 한 번을 거쳐 함께 끄고, [취소]면 아무것도 끄지 않는다', (tester) async {

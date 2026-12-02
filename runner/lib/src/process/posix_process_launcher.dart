@@ -91,6 +91,21 @@ class PosixProcessLauncher implements ProcessLauncher {
   }
 
   @override
+  Future<bool> containsSelf(int target) async {
+    try {
+      var id = pid; // 이 앱의 PID 에서 위로
+      for (var i = 0; i < 64 && id > 1; i++) {
+        if (id == target) return true;
+        final r = await Process.run('ps', ['-o', 'ppid=', '-p', '$id']);
+        final parent = r.exitCode == 0 ? int.tryParse((r.stdout as String).trim()) : null;
+        if (parent == null) return false;
+        id = parent;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  @override
   Future<GroupUsage?> usageOf(int pid) async {
     try {
       final r = await Process.run('ps', ['-o', 'pgid=', '-p', '$pid']);

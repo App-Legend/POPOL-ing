@@ -189,6 +189,22 @@ void main() {
       expect(await launcher.usageOf(999999), isNull);
     });
 
+    test('usageOf: 그 PID 아래 자식의 메모리까지 합쳐 잰다 (flutter run 의 실제 앱은 자식이다)', () async {
+      final shell = await outside(['cmd', '/d', '/c', 'ping -n 422 127.0.0.1'], dir.path);
+      final child = await launcher.findRunning(['ping', '-n', '422', '127.0.0.1'], workingDirectory: dir.path);
+      expect(windowsProcessTree(shell.pid), contains(child), reason: '자식이 트리에 든다');
+      final all = (await launcher.usageOf(shell.pid))!.memory;
+      final childOnly = (await launcher.usageOf(child!))!.memory;
+      expect(all, greaterThan(childOnly), reason: 'cmd 자신의 메모리가 더해진다');
+    });
+
+    test('containsSelf: 이 앱 자신은 true, 상관없는 프로세스는 false', () async {
+      expect(await launcher.containsSelf(pid), isTrue);
+      final other = await outside(['ping', '-n', '423', '127.0.0.1'], dir.path);
+      expect(await launcher.containsSelf(other.pid), isFalse);
+      expect(await launcher.containsSelf(999999), isFalse);
+    });
+
     test('endOutside: 강제 종료는 그 PID 를 끄고, 없는 PID 여도 예외를 던지지 않는다', () async {
       final shell = await outside(['cmd', '/d', '/c', 'ping -n 421 127.0.0.1'], dir.path);
       final child = await launcher.findRunning(['ping', '-n', '421', '127.0.0.1'], workingDirectory: dir.path);

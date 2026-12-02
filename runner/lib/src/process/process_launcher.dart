@@ -35,8 +35,13 @@ abstract interface class ProcessLauncher {
   /// 포트가 없는 항목이 두 번 뜨지 않게 시작 전에 본다. 예외를 던지지 않는다.
   Future<int?> findRunning(List<String> command, {required String workingDirectory});
 
-  /// [findRunning] 으로 찾은 [pid] 가 든 프로세스 그룹(터미널이 명령마다 만든 묶음)의 사용량(FR-21). 못 읽으면 null. 예외를 던지지 않는다.
+  /// [findRunning] 으로 찾은 [pid] 의 사용량(FR-21). macOS 는 그 PID 가 든 프로세스 그룹(터미널이 명령마다 만든 묶음),
+  /// Windows 는 그 PID 와 자식·손자의 합이다(`flutter run` 의 실제 앱이 자식이라). 못 읽으면 null. 예외를 던지지 않는다.
   Future<GroupUsage?> usageOf(int pid);
+
+  /// [pid] 프로세스가 이 포폴링 자신이거나 이 포폴링을 켠 프로세스(부모·조상)인가. 그걸 끄면 포폴링도 같이 꺼진다.
+  /// 이 저장소를 `flutter run` 으로 켠 포폴링에 이 저장소를 등록하면 생긴다. 알 수 없으면 false. 예외를 던지지 않는다.
+  Future<bool> containsSelf(int pid);
 
   /// [findRunning] 으로 찾은 [pid] 하나에 정상 종료([force] 면 강제 종료) 신호를 보낸다. 예외를 던지지 않는다.
   /// 사용자가 확인 창에서 동의한 뒤 `RunnerOrchestrator.endOutside` 만 부른다. 그룹이 아니라 PID 하나인 이유: 실행 방식에 따라 터미널 셸이 같은 그룹일 수 있다.

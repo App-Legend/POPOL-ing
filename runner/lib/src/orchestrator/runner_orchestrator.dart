@@ -132,6 +132,12 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   /// `확인 불가` 항목의 기록에 남은 PID. 사용자가 활동 모니터·작업 관리자에서 직접 찾아보게 알려 준다(#102).
   int? unknownPid(ItemRef item) => stateOf(item) == ItemState.unknown ? _unknownPids[item] : null;
 
+  /// 터미널 등에서 켠 [item] 이 이 포폴링 자신을 켠 프로세스인가. 끄면 포폴링도 같이 꺼진다. 아니거나 알 수 없으면 false.
+  Future<bool> containsSelf(ItemRef item) async {
+    final pid = externalPid(item);
+    return pid != null && await processes.containsSelf(pid);
+  }
+
   /// 포폴링 밖(터미널 등)에서 이미 켜져 있는 항목의 PID. 아니면 null.
   int? externalPid(ItemRef item) => stateOf(item) == ItemState.ready ? _externalPids[item] : null;
 
