@@ -8,7 +8,10 @@ import 'package:popoling_core/ui.dart';
 import '../command_summary.dart';
 import '../file_project_repository.dart';
 
-/// 프로젝트 화면 설정 탭(목업 v2 6번). 지금은 메모만 고칠 수 있다. 나머지 편집은 #92.
+/// 프로젝트 화면 설정 탭(목업 v2 6번, #92). 소개·메모·실행 항목·필요한 도구를 고치고 [저장]하면 popoling.yaml 에 쓴다.
+///
+/// 고치는 동안은 popoling.yaml 과 같은 모양의 Map([_draft])을 들고 있다가, 저장할 때 [ProjectConfig.fromMap] 으로
+/// 읽어 형식을 검사한다. 화면에 칸이 없는 값(env, checks 등)도 Map 에 그대로 남아 저장 때 지워지지 않는다.
 ///
 /// `.env` 파일은 이름만 보여 주고 내용은 읽지 않는다.
 class SettingsTab extends StatefulWidget {
@@ -30,10 +33,18 @@ class SettingsTab extends StatefulWidget {
 class _SettingsTabState extends State<SettingsTab> {
   Project? _project;
   String? _error;
-  String? _open;
-  final _memo = TextEditingController();
+  int? _open;
   bool _saving = false;
   bool _confirming = false;
+
+  /// 고치는 중인 설정. popoling.yaml 과 같은 모양.
+  Map<String, Object?> _draft = {};
+
+  /// 고칠 곳. 처음엔 파일의 문제, 저장을 누른 뒤엔 저장하려던 내용의 문제.
+  List<ConfigIssue> _issues = const [];
+
+  /// 항목을 더하거나 빼면 올려서 입력칸을 [_draft] 값으로 다시 만든다(칸 위치가 바뀌어 예전 글자가 남지 않게).
+  int _gen = 0;
 
   /// 앱 밖에서 바뀐 popoling.yaml 이 있으면 true. [다시 불러오기]를 누르기 전까지 화면은 예전 값이다.
   bool _changedOutside = false;
@@ -56,7 +67,6 @@ class _SettingsTabState extends State<SettingsTab> {
   @override
   void dispose() {
     _outside?.cancel();
-    _memo.dispose();
     super.dispose();
   }
 
@@ -103,41 +113,113 @@ class _SettingsTabState extends State<SettingsTab> {
 
   void _show(Project p) {
     _project = p;
-    _memo.text = p.about.memo ?? '';
+    _draft = (p.config ?? const ProjectConfig()).toMap();
+    _issues = [...p.configIssues.where((i) => !i.isUnconfirmedCommands)];
+    _open = null;
+    _gen++;
   }
 
-  Future<void> _saveMemo() async {
+  /// 읽지 못한 설정 위에 저장하면 원래 내용이 지워지므로, 파일을 읽지 못했으면 보기만 한다.
+  bool get _editable => _project!.config != null || _project!.configIssues.isEmpty;
+
+  Future<void> _save() async {
     final p = _project!;
-    final text = _memo.text.trim();
-    final memo = text.isEmpty ? null : text;
-    final a = p.about;
-    final about = About(summary: a.summary, stack: a.stack, links: a.links, memo: memo);
-    final config = p.config?.copyWith(about: about) ?? ProjectConfig(about: about);
+    final config = _readDraft();
+    if (config == null) return;
     setState(() => _saving = true);
     String message;
     try {
       final saved = await widget.projects.updateProject(p.copyWith(config: config));
       if (mounted) setState(() => _show(saved));
-      message = '메모를 저장했어요.';
+      message = '저장했어요.';
+    } on ConfigFormatException catch (e) {
+      if (mounted) setState(() => _issues = e.issues);
+      message = '${e.message} 빨간 글씨를 확인해 주세요.';
     } on PopolingException catch (e) {
       message = e.message;
     } on FileSystemException {
       message = '저장하지 못했어요. 다른 프로그램이 popoling.yaml 을 열고 있는지 확인해 주세요.';
     } catch (e) {
-      message = '메모를 저장하지 못했어요: $e'; // 어떤 오류든 [메모 저장] 버튼이 막힌 채 남지 않게
+      message = '저장하지 못했어요: $e'; // 어떤 오류든 [저장] 버튼이 막힌 채 남지 않게
     }
     if (!mounted) return;
     setState(() => _saving = false);
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// 형식이 맞으면 설정을, 틀리면 고칠 곳을 [_issues] 에 담고 null 을 돌려준다.
+  ProjectConfig? _readDraft() {
+    final blanks = [
+      for (final (i, s) in _services.indexed)
+        for (final (j, w) in ((s as Map)['command'] as List? ?? const []).indexed)
+          if ('$w'.trim().isEmpty) ConfigIssue(path: 'services[$i].command[$j]', message: '빈 칸이에요. 단어를 적거나 × 로 지워 주세요.'),
+    ];
+    try {
+      final config = ProjectConfig.fromMap(_draft);
+      if (blanks.isEmpty) return config;
+      throw ConfigFormatException(blanks);
+    } on ConfigFormatException catch (e) {
+      final issues = [...blanks, ...e.issues.where((i) => blanks.every((b) => b.path != i.path))];
+      setState(() => _issues = issues);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('고칠 곳이 ${issues.length}군데 있어요. 빨간 글씨를 확인해 주세요.')));
+      return null;
+    }
+  }
+
+  // ── 초안(_draft) 읽고 쓰기 ──
+
+  List<Object?> get _services => (_draft['services'] ??= <Map<String, Object?>>[]) as List<Object?>;
+  List<Object?> get _requires => (_draft['requires'] ??= <Map<String, Object?>>[]) as List<Object?>;
+  Map<String, Object?> get _about => (_draft['about'] ??= <String, Object?>{}) as Map<String, Object?>;
+
+  /// 빈 값이면 키를 빼서 기본값이 되게 한다.
+  static void _put(Map<String, Object?> m, String key, Object? v) {
+    if (v == null || v == '' || (v is List && v.isEmpty)) {
+      m.remove(key);
+    } else {
+      m[key] = v;
+    }
+  }
+
+  /// 숫자로 읽히지 않으면 글자 그대로 둬서 저장할 때 그 칸에 이유가 보이게 한다.
+  static Object _num(String v) => num.tryParse(v.trim()) ?? v.trim();
+  static List<String> _split(String v) => [for (final s in v.split(',')) if (s.trim().isNotEmpty) s.trim()];
+  static String _str(Object? v) => v == null ? '' : v is List ? v.join(', ') : '$v';
+
+  static bool _at(String issuePath, String path) => issuePath == path || issuePath.startsWith('$path[') || issuePath.startsWith('$path.');
+
+  String? _errorAt(String path, {bool exact = false}) {
+    final m = [for (final i in _issues) if (exact ? i.path == path : _at(i.path, path)) i.message];
+    return m.isEmpty ? null : m.join('\n');
+  }
+
+  void _edit(String path, VoidCallback change) => setState(() {
+        change();
+        _issues = [..._issues.where((i) => !_at(i.path, path))]; // 고친 칸의 빨간 글씨는 지운다
+      });
+
+  /// 한 칸 입력. [path] 는 popoling.yaml 위치(예: `services[1].cwd`)라 그 위치의 문제가 칸 아래 보인다.
+  Widget _input(String path, Object? value, void Function(String) set, {String? hint, bool isMono = false, int maxLines = 1, bool enabled = true}) =>
+      TextFormField(
+        key: ValueKey('$_gen:$path'),
+        initialValue: _str(value),
+        enabled: enabled,
+        minLines: 1,
+        maxLines: maxLines,
+        onChanged: (v) => _edit(path, () => set(v)),
+        style: isMono ? mono.copyWith(fontSize: 13) : const TextStyle(fontSize: 14),
+        decoration: InputDecoration(isDense: true, border: const OutlineInputBorder(), hintText: hint, errorText: _errorAt(path), errorMaxLines: 4),
+      );
+
+  Widget _errorText(String? e) => e == null ? const SizedBox.shrink() : Text(e, style: TextStyle(fontSize: 12, color: C.bad.$2));
+
   @override
   Widget build(BuildContext context) {
     final p = _project;
     if (p == null) return _error == null ? const LinearProgressIndicator() : Text(_error!, style: const TextStyle(color: C.muted));
-    final config = p.config;
-    final about = p.about;
-    String orNone(String? v) => v == null || v.isEmpty ? '아직 없어요' : v;
+    final editable = _editable;
+    final about = _about;
+    final links = (about['links'] as Map?)?.cast<String, Object?>();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
       ?widget.structure?.call(p),
       if (_changedOutside)
@@ -169,107 +251,115 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ]),
         ),
-      ?() {
-        final realIssues = p.configIssues.where((i) => !i.isUnconfirmedCommands).toList();
-        if (realIssues.isEmpty) return null;
-        return Notice(
+      if (_issues.isNotEmpty)
+        Notice(
           bg: C.bad.$1,
           border: C.bad.$1,
           icon: Icons.error_outline,
           iconColor: C.bad.$2,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
-            Text('설정 파일에 고칠 곳이 ${realIssues.length}개 있어요', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.bad.$2)),
-            for (final i in realIssues)
+            Text('설정 파일에 고칠 곳이 ${_issues.length}개 있어요', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.bad.$2)),
+            for (final i in _issues)
               Text(
                 i.line != null ? '${i.line}번째 줄: ${i.message}' : (i.path.isEmpty ? i.message : '${i.path}: ${i.message}'),
                 style: TextStyle(fontSize: 13, color: C.bad.$2),
               ),
           ]),
-        );
-      }(),
+        ),
       Panel(
         title: '소개·메모',
         child: KeyValues([
-          ('한 줄 설명', Text(orNone(about.summary))),
-          ('기술', Text(about.stack.isEmpty ? '아직 없어요' : about.stack.join(', '))),
-          ('저장소', Text(orNone(about.links['repo']))),
+          ('한 줄 설명', _input('about.summary', about['summary'], (v) => _put(about, 'summary', v.trim()), enabled: editable)),
+          ('기술', _input('about.stack', about['stack'], (v) => _put(about, 'stack', _split(v)), hint: '쉼표로 나눠요. 예: React, MySQL', enabled: editable)),
           (
-            '메모',
-            // 읽지 못한 설정 위에 저장하면 원래 내용이 지워지므로, 문제가 있으면 보기만 한다.
-            p.configIssues.isNotEmpty
-                ? Text(orNone(about.memo))
-                : Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-                    TextField(
-                      key: const ValueKey('settings-memo'),
-                      controller: _memo,
-                      minLines: 1,
-                      maxLines: 3,
-                      style: const TextStyle(fontSize: 14),
-                      decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: '이 프로젝트에 대해 남길 메모'),
-                    ),
-                    Btn('메모 저장', small: true, onPressed: _saving ? null : _saveMemo),
-                  ]),
+            '저장소',
+            _input('about.links.repo', links?['repo'], (v) {
+              final l = {...?links};
+              _put(l, 'repo', v.trim());
+              _put(about, 'links', l.isEmpty ? null : l);
+            }, hint: 'https://github.com/...', enabled: editable),
           ),
-          ('설정 파일', Text('${p.folderPath}/${FileProjectRepository.configFileName}', style: mono.copyWith(fontSize: 13))),
+          ('메모', _input('about.memo', about['memo'], (v) => _put(about, 'memo', v.trim()), hint: '이 프로젝트에 대해 남길 메모', maxLines: 3, enabled: editable)),
+          (
+            '설정 파일',
+            SelectableText('${p.folderPath}/${FileProjectRepository.configFileName}', style: mono.copyWith(fontSize: 13)),
+          ),
         ]),
       ),
-      if (config == null || config.services.isEmpty)
-        const Panel(title: '실행 항목', child: Text('실행 방법이 아직 없어요', style: TextStyle(fontSize: 14)))
-      else
-        Panel(
-          title: '실행 항목 · ${config.services.length}',
-          padding: const EdgeInsets.only(top: 12),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Container(
-              color: C.headBg,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
-              child: _cells(const Text('이름'), const Text('종류'), const Text('명령'), const Text('포트'), const Text('시작 순서'), header: true),
-            ),
-            for (final (i, s) in config.services.indexed) _serviceRow(i, s),
-          ]),
-        ),
-      if (config != null && config.requires.isNotEmpty)
-        Panel(
-          title: '필요한 도구',
-          child: SimpleTable(
-            minWidth: 400,
-            columns: const ['도구', '필요 버전'],
-            rows: [
-              for (final r in config.requires)
-                switch (r) {
-                  CliRequirement(:final cli, :final version) => [Text(cli, style: mono), Text(version ?? '설치돼 있으면 돼요')],
-                  DockerRequirement() => [Text('Docker', style: mono), const Text('켜져 있어야 해요')],
-                },
-            ],
-          ),
-        ),
+      _servicesPanel(editable),
+      _requiresPanel(editable),
+      if (editable)
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          Btn('저장', primary: true, onPressed: _saving ? null : _save),
+        ]),
     ]);
   }
 
-  Widget _serviceRow(int index, ServiceConfig s) {
-    final open = _open == s.id;
-    final (kind, command, port) = switch (s) {
-      ProcessService(:final command, :final ports) => ('프로세스', command.join(' '), ports.isEmpty ? '—' : ports.join(', ')),
-      ComposeService(:final file, :final services, :final ports) => ('Docker', [file, ...services].join(' · '), ports.isEmpty ? '—' : ports.join(', ')),
-      RemoteService(:final ready) => ('원격', _readyTarget(ready), '—'),
+  Widget _servicesPanel(bool editable) {
+    final services = _services;
+    return Panel(
+      title: services.isEmpty ? '실행 항목' : '실행 항목 · ${services.length}',
+      padding: EdgeInsets.only(top: 12, bottom: editable ? 12 : 0),
+      actions: [
+        if (editable) Btn('항목 추가', small: true, icon: Icons.add, onPressed: () => setState(() => _addService(services))),
+      ],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (services.isEmpty)
+          const Padding(padding: EdgeInsets.fromLTRB(20, 4, 20, 8), child: Text('실행 방법이 아직 없어요', style: TextStyle(fontSize: 14)))
+        else ...[
+          Container(
+            color: C.headBg,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
+            child: _cells(const Text('이름'), const Text('종류'), const Text('명령'), const Text('포트'), const Text('시작 순서'), header: true),
+          ),
+          for (final (i, s) in services.indexed) _serviceRow(i, s as Map<String, Object?>, editable),
+        ],
+      ]),
+    );
+  }
+
+  void _addService(List<Object?> services) {
+    final ids = {for (final s in services) (s as Map)['id']};
+    var n = services.length + 1;
+    while (ids.contains('item$n')) {
+      n++;
+    }
+    services.add(<String, Object?>{'id': 'item$n', 'type': 'process', 'command': <String>[]});
+    _open = services.length - 1;
+    _gen++;
+  }
+
+  Widget _serviceRow(int i, Map<String, Object?> s, bool editable) {
+    final open = _open == i;
+    final ready = (s['ready'] as Map?)?.cast<String, Object?>();
+    final ports = _str(s['ports']).isEmpty ? '—' : _str(s['ports']);
+    final (kind, command, port) = switch (s['type']) {
+      'process' => ('프로세스', ((s['command'] as List?) ?? const []).join(' '), ports),
+      'compose' => ('Docker', [s['file'], ...?(s['services'] as List?)].join(' · '), ports),
+      _ => ('원격', '${ready?['url'] ?? (ready?['port'] != null ? '${ready?['host'] ?? 'localhost'}:${ready?['port']}' : '—')}', '—'),
     };
-    final order = s is RemoteService
+    final deps = (s['dependsOn'] as List?) ?? const [];
+    final order = s['type'] == 'remote'
         ? '연결만 확인'
-        : s.dependsOn.isEmpty
-            ? '${index + 1} · 가장 먼저'
-            : '${index + 1} · ${s.dependsOn.join(', ')} 다음';
+        : deps.isEmpty
+            ? '${i + 1} · 가장 먼저'
+            : '${i + 1} · ${deps.join(', ')} 다음';
+    final hasIssue = _issues.any((x) => _at(x.path, 'services[$i]'));
     return Container(
       decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.divider))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Material(
           color: open ? C.primarySoft : Colors.transparent,
           child: InkWell(
-            onTap: () => setState(() => _open = open ? null : s.id),
+            onTap: () => setState(() => _open = open ? null : i),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               child: _cells(
-                Text(s.id, style: const TextStyle(fontWeight: FontWeight.w600)),
-                s is RemoteService ? const StatusChip('원격', C.remote) : Tag(kind),
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(_str(s['id']), style: const TextStyle(fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
+                  if (hasIssue) Text('고칠 곳 있음', style: TextStyle(fontSize: 12, color: C.bad.$2)),
+                ]),
+                s['type'] == 'remote' ? const StatusChip('원격', C.remote) : Tag(kind),
                 Text(command, style: mono.copyWith(fontSize: 13), overflow: TextOverflow.ellipsis),
                 Text(port, style: mono.copyWith(fontSize: 13)),
                 Text(order, style: const TextStyle(fontSize: 13, color: C.text2)),
@@ -278,19 +368,194 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ),
         ),
-        if (open)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(52, 12, 20, 16),
-            child: KeyValues([
-              if (s case ProcessService(:final cwd, :final envFile, :final stopTimeout)) ...[
-                ('실행할 폴더', Text(cwd, style: mono)),
-                if (envFile != null) ('비밀값 파일', Text(envFile, style: mono)),
-                ('중지 대기', Text('${stopTimeout.inSeconds}초')),
-              ],
-              ('먼저 시작할 항목', Text(s.dependsOn.isEmpty ? '없음' : s.dependsOn.join(', '))),
-              ('준비 확인', Text(_readyText(s.ready))),
+        if (open) Padding(padding: const EdgeInsets.fromLTRB(52, 12, 20, 16), child: _serviceEditor(i, s, editable)),
+      ]),
+    );
+  }
+
+  Widget _serviceEditor(int i, Map<String, Object?> s, bool editable) {
+    final p = 'services[$i]';
+    final type = s['type'];
+    Widget input(String key, void Function(String) set, {String? hint, bool isMono = true}) =>
+        _input('$p.$key', s[key], set, hint: hint, isMono: isMono, enabled: editable);
+    return KeyValues([
+      ('이름', input('id', (v) => _put(s, 'id', v.trim()), hint: '영문·숫자·-·_ 만 써요', isMono: false)),
+      if (type == 'process') ...[
+        ('명령', _commandEditor(p, s, editable)),
+        ('실행할 폴더', _input('$p.cwd', s['cwd'] ?? '.', (v) => _put(s, 'cwd', v.trim() == '.' ? null : v.trim()), hint: '프로젝트 폴더 기준. 예: ./backend', isMono: true, enabled: editable)),
+      ],
+      if (type == 'compose') ('Docker Compose 파일', input('file', (v) => _put(s, 'file', v.trim()), hint: '예: ./docker-compose.yml')),
+      if (type != 'remote') ('포트', input('ports', (v) => _put(s, 'ports', [for (final x in _split(v)) _num(x)]), hint: '쉼표로 나눠요. 예: 8080, 8081')),
+      ('먼저 시작할 항목', _dependsEditor(i, s, editable)),
+      ('준비 확인', _readyEditor(p, s, editable)),
+      if (type == 'process') ...[
+        ('고급 · 비밀값 파일', input('envFile', (v) => _put(s, 'envFile', v.trim()), hint: '.env 파일 경로. 내용은 읽지 않아요')),
+        ('고급 · 중지 대기', input('stopTimeout', (v) => _put(s, 'stopTimeout', v.trim().isEmpty ? null : _num(v)), hint: '초. 비우면 10초', isMono: false)),
+      ],
+      if (editable)
+        (
+          '',
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Btn('이 항목 빼기', small: true, icon: Icons.delete_outline, onPressed: () => setState(() {
+              _services.removeAt(i);
+              _open = null;
+              _gen++;
+            })),
+          ),
+        ),
+    ]);
+  }
+
+  /// 명령은 단어마다 한 칸. 셸을 거치지 않으므로 띄어쓰기가 든 인자도 한 칸에 그대로 적는다.
+  Widget _commandEditor(String p, Map<String, Object?> s, bool editable) {
+    List<String> words() => [for (final w in (s['command'] as List?) ?? const []) '$w'];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
+      Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        for (final (j, w) in words().indexed)
+          SizedBox(
+            width: 180,
+            child: Row(children: [
+              Expanded(child: _input('$p.command[$j]', w, (v) => s['command'] = words()..[j] = v, isMono: true, enabled: editable)),
+              if (editable)
+                IconButton(
+                  tooltip: '이 단어 지우기',
+                  icon: const Icon(Icons.close, size: 16),
+                  onPressed: () => setState(() {
+                    s['command'] = words()..removeAt(j);
+                    _gen++;
+                  }),
+                ),
             ]),
           ),
+        if (editable)
+          Btn('단어 추가', small: true, icon: Icons.add, onPressed: () => setState(() {
+            s['command'] = [...words(), ''];
+            _gen++;
+          })),
+      ]),
+      _errorText(_errorAt('$p.command', exact: true)),
+    ]);
+  }
+
+  /// 같은 프로젝트의 다른 항목 중에서 고른다. 파일에 적힌 없는 이름도 보여 줘서 뺄 수 있게 한다.
+  Widget _dependsEditor(int i, Map<String, Object?> s, bool editable) {
+    final deps = [for (final d in (s['dependsOn'] as List?) ?? const []) '$d'];
+    final options = {
+      for (final (k, o) in _services.indexed)
+        if (k != i && _str((o as Map)['id']).isNotEmpty) _str(o['id']),
+      ...deps,
+    };
+    final path = 'services[$i].dependsOn';
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
+      if (options.isEmpty)
+        const Text('고를 수 있는 다른 항목이 없어요', style: TextStyle(color: C.muted))
+      else
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final id in options)
+            FilterChip(
+              label: Text(id),
+              selected: deps.contains(id),
+              onSelected: editable ? (on) => _edit(path, () => _put(s, 'dependsOn', on ? [...deps, id] : [...deps.where((d) => d != id)])) : null,
+            ),
+        ]),
+      _errorText(_errorAt(path)),
+    ]);
+  }
+
+  static const _readyLabels = {
+    'none': '시작하면 바로 준비 완료',
+    'port': '포트가 열리면',
+    'http': '주소가 응답하면',
+    'log': '로그에 글자가 나오면',
+    'compose-healthy': 'Compose healthcheck',
+  };
+
+  Widget _readyEditor(String p, Map<String, Object?> s, bool editable) {
+    final allowed = switch (s['type']) {
+      'process' => const ['none', 'port', 'http', 'log'],
+      'compose' => const ['none', 'port', 'http', 'log', 'compose-healthy'],
+      _ => const ['http', 'port'],
+    };
+    final ready = (s['ready'] as Map?)?.cast<String, Object?>();
+    final type = '${ready?['type'] ?? 'none'}';
+    final rp = '$p.ready';
+    Widget input(String key, String hint, {bool number = false}) =>
+        _input('$rp.$key', ready![key], (v) => _put(ready, key, number && v.trim().isNotEmpty ? _num(v) : v.trim()), hint: hint, isMono: true, enabled: editable);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
+      Align(
+        alignment: Alignment.centerLeft,
+        child: DropdownButton<String>(
+          value: allowed.contains(type) ? type : null, // 원격 항목은 none 이 없어 처음엔 비워 둔다
+          hint: const Text('확인 방법을 골라 주세요'),
+          items: [for (final t in allowed) DropdownMenuItem(value: t, child: Text(_readyLabels[t]!, style: const TextStyle(fontSize: 14)))],
+          onChanged: editable
+              ? (t) => _edit(rp, () {
+                    // 종류마다 적는 칸이 달라 최대 시간만 남기고 새로 시작한다.
+                    s['ready'] = <String, Object?>{'type': t, 'timeout': ?ready?['timeout']};
+                    _gen++;
+                  })
+              : null,
+        ),
+      ),
+      if (type == 'port') ...[
+        input('port', '포트 번호. 예: 5173', number: true),
+        input('host', s['type'] == 'remote' ? '연결할 곳. 예: db.example.com' : '연결할 곳. 비우면 이 컴퓨터'),
+      ],
+      if (type == 'http') input('url', '예: http://localhost:8080/health'),
+      if (type == 'log') input('pattern', '정규식. 예: Started .* in'),
+      if (ready != null && type != 'none') input('timeout', '최대 시간(초). 비우면 60초', number: true),
+      _errorText([?_errorAt(rp, exact: true), ?_errorAt('$rp.type')].join('\n').emptyToNull),
+    ]);
+  }
+
+  Widget _requiresPanel(bool editable) {
+    final reqs = _requires;
+    final docker = reqs.any((r) => (r as Map).containsKey('docker'));
+    return Panel(
+      title: '필요한 도구',
+      actions: [
+        if (editable)
+          Btn('도구 추가', small: true, icon: Icons.add, onPressed: () => setState(() {
+            reqs.add(<String, Object?>{});
+            _gen++;
+          })),
+      ],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
+        for (final (k, r) in reqs.indexed)
+          if (!(r as Map).containsKey('docker'))
+            Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+              Expanded(child: _input('requires[$k].cli', r['cli'], (v) => _put(r.cast(), 'cli', v.trim()), hint: '도구 이름. 예: node', isMono: true, enabled: editable)),
+              Expanded(
+                  child: _input('requires[$k].version', r['version'], (v) => _put(r.cast(), 'version', v.trim()),
+                      hint: '필요 버전. 예: >=20 (비우면 설치만 확인)', isMono: true, enabled: editable)),
+              if (editable)
+                IconButton(
+                  tooltip: '이 도구 빼기',
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: () => setState(() {
+                    reqs.removeAt(k);
+                    _gen++;
+                  }),
+                ),
+            ]),
+        Row(children: [
+          Checkbox(
+            value: docker,
+            onChanged: editable
+                ? (on) => setState(() {
+                      if (on == true) {
+                        reqs.add(<String, Object?>{'docker': true});
+                      } else {
+                        reqs.removeWhere((r) => (r as Map).containsKey('docker'));
+                      }
+                      _gen++;
+                    })
+                : null,
+          ),
+          const Text('Docker 가 켜져 있어야 해요', style: TextStyle(fontSize: 14)),
+        ]),
+        _errorText(_errorAt('requires', exact: true)),
       ]),
     );
   }
@@ -307,21 +572,8 @@ class _SettingsTabState extends State<SettingsTab> {
           SizedBox(width: 130, child: order),
         ]),
       );
+}
 
-  static String _readyTarget(ReadyCondition r) => switch (r) {
-        HttpReady(:final url) => url,
-        PortReady(:final host, :final port) => '${host ?? 'localhost'}:$port',
-        _ => '—',
-      };
-
-  static String _readyText(ReadyCondition r) {
-    final what = switch (r) {
-      PortReady(:final host, :final port) => '포트 ${host ?? 'localhost'}:$port 열림',
-      HttpReady(:final url) => '주소 응답 · $url',
-      LogReady(:final pattern) => '로그에 "$pattern"',
-      ComposeHealthyReady() => 'Compose healthcheck',
-      NoneReady() => '시작하면 바로 준비 완료',
-    };
-    return r is NoneReady ? what : '$what · 최대 ${r.timeout.inSeconds}초';
-  }
+extension on String {
+  String? get emptyToNull => isEmpty ? null : this;
 }
