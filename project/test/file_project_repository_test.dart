@@ -13,7 +13,17 @@ void main() {
     root = await Directory.systemTemp.createTemp('popoling_project_test');
     listFile = File('${root.path}/app/projects.json');
   });
-  tearDown(() => root.delete(recursive: true));
+  tearDown(() async {
+    // Windows 는 폴더 감시를 끊은 뒤 핸들을 비동기로 닫아, 바로 지우면 잠깐 '사용 중'으로 실패한다.
+    for (var i = 0;; i++) {
+      try {
+        return await root.delete(recursive: true);
+      } on FileSystemException {
+        if (i == 9) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    }
+  });
 
   Future<Directory> folder(String name) => Directory('${root.path}/$name').create();
   FileProjectRepository repo() => FileProjectRepository(() async => listFile);
