@@ -340,6 +340,16 @@ void main() {
     expect(theme.colorScheme.primary, C.primary);
   });
 
+  test('ShellObserver: 프레임 밖에서 화면을 그리는 도중(앱 첫 화면) 불려도 값은 그 일이 끝난 뒤 바꾼다', () async {
+    // 새 Flutter 는 첫 화면을 프레임 밖(idle)에서 그리며 didPush 를 부른다. 그때 바로 바꾸면 메뉴가 "그리는 중 다시 그리기" 오류를 낸다.
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final observer = ShellObserver();
+    observer.didPush(MaterialPageRoute<void>(settings: const RouteSettings(name: '/home'), builder: (_) => const SizedBox()), null);
+    expect(observer.current.value, isNull);
+    await Future<void>.microtask(() {});
+    expect(observer.current.value, '/home');
+  });
+
   testWidgets('AppShell: 확인 창이 떠 있으면 왼쪽 메뉴를 막고 같은 색으로 덮는다', (tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
