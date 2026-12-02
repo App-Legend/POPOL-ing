@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:popoling_core/contracts.dart';
 
+import 'src/architecture/architecture_tab.dart';
 import 'src/catalog_screen.dart';
 import 'src/category_screen.dart';
 import 'src/home_layout.dart';
@@ -15,7 +16,7 @@ import 'src/orchestrator_run_info.dart';
 import 'src/run_info.dart';
 import 'src/status_list.dart';
 
-/// 카테고리 선택(1, `/`)과 개발 홈 카탈로그(2, `/home`)를 등록한다.
+/// 카테고리 선택(1, `/`)과 개발 홈 카탈로그(2, `/home`), 프로젝트 화면의 `구조` 탭(FR-24)을 등록한다.
 ///
 /// `ProjectRepository`·`Orchestrator` 는 화면을 그릴 때 읽는다. 등록이 다 끝난 뒤라 가짜가 진짜로 바뀌어 있다.
 /// 오래된 프로젝트 [실행 점검](FR-17)은 `EnvChecker`·`QaRunner` 가 등록돼 있을 때만 보인다.
@@ -35,6 +36,18 @@ void register(AppRegistry app) {
       ),
     ),
   );
+  // 시스템 아키텍처(FR-24). 환경 점검(10)과 Git(20) 사이. 분석 저장소는 그릴 때 꺼낸다(등록이 다 끝난 뒤).
+  app.tab(ProjectTab(
+    id: 'architecture',
+    label: '구조',
+    order: 15,
+    build: (_, projectId) => ArchitectureTab(
+      projectId: projectId,
+      projects: app.read<ProjectRepository>(),
+      analyses: _tryRead<ProjectAnalysisStore>(app),
+      runner: app.read<Orchestrator>(),
+    ),
+  ));
 }
 
 T? _tryRead<T extends Object>(AppRegistry app) {

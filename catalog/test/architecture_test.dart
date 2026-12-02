@@ -1,0 +1,167 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:popoling_catalog/src/architecture/architecture.dart';
+import 'package:popoling_core/models.dart';
+
+final _at = DateTime(2026, 12, 2);
+
+ProjectPart _part(String path, PartRole role, List<String> stack, String file) =>
+    ProjectPart(path: path, role: role, stack: stack, evidence: Evidence(path: file));
+
+/// React(frontend) + Spring(backend) + MySQL(Compose) 프로젝트. AT-43 의 예.
+final _shop = ProjectAnalysis(
+  stack: const ['React', 'Spring Boot', 'MySQL'],
+  parts: [
+    _part('frontend', PartRole.frontend, const ['React'], 'frontend/package.json'),
+    _part('backend', PartRole.backend, const ['Spring Boot'], 'backend/build.gradle'),
+  ],
+  databases: const [
+    FoundThing(name: 'MySQL', evidence: [
+      Evidence(path: 'docker-compose.yml', detail: 'mysql:8'),
+      Evidence(path: 'backend/build.gradle', detail: 'mysql-connector-j'),
+    ]),
+  ],
+  externals: const [
+    FoundThing(name: 'AWS S3', evidence: [Evidence(path: 'backend/build.gradle', detail: 'aws-sdk')]),
+  ],
+  analyzedAt: _at,
+);
+
+const _shopConfig = ProjectConfig(services: [
+  ComposeService(id: 'mysql', file: 'docker-compose.yml', services: ['mysql'], ports: [3306]),
+  ProcessService(id: 'api', command: ['gradlew', 'bootRun'], cwd: 'backend', ports: [8080], dependsOn: ['mysql']),
+  ProcessService(id: 'web', command: ['npm', 'run', 'dev'], cwd: './frontend/', ports: [5173], dependsOn: ['api']),
+]);
+
+void main() {
+  group('상자', () {
+    test('부분은 역할에 따라 왼쪽(프론트엔드)·가운데(백엔드), DB·외부 연결은 오른쪽', () {
+      final d = buildArchitecture(_shop, _shopConfig);
+      ArchBox box(String id) => d.boxes.singleWhere((b) => b.id == id);
+
+      expect(box('part:frontend').column, ArchColumn.client);
+      expect(box('part:backend').column, ArchColumn.server);
+      expect(box('db:MySQL').column, ArchColumn.data);
+      expect(box('ext:AWS S3').column, ArchColumn.data);
+      expect(box('part:frontend').title, 'frontend');
+      expect(box('part:frontend').stack, ['React']);
+      expect(box('db:MySQL').kind, ArchKind.database);
+      expect(box('ext:AWS S3').kind, ArchKind.external);
+    });
+
+    test('앱(app)은 왼쪽, 기타(other)는 가운데, 루트 부분 이름은 "프로젝트 폴더"', () {
+      final a = ProjectAnalysis(
+        parts: [_part('.', PartRole.app, const ['Flutter'], 'pubspec.yaml'), _part('tools', PartRole.other, const [], 'tools/package.json')],
+        analyzedAt: _at,
+      );
+      final d = buildArchitecture(a, null);
+      expect(d.boxes.map((b) => (b.id, b.column, b.title)), [
+        ('part:.', ArchColumn.client, '프로젝트 폴더'),
+        ('part:tools', ArchColumn.server, 'tools'),
+      ]);
+    });
+
+    test('근거는 상자에 그대로 붙는다 (부분은 표지 파일, DB 는 찾은 근거 전부)', () {
+      final d = buildArchitecture(_shop, _shopConfig);
+      expect(d.boxes.singleWhere((b) => b.id == 'part:backend').evidence.map((e) => e.path), ['backend/build.gradle']);
+      expect(d.boxes.singleWhere((b) => b.id == 'db:MySQL').evidence.map((e) => e.toString()),
+          ['docker-compose.yml (mysql:8)', 'backend/build.gradle (mysql-connector-j)']);
+    });
+  });
+
+  group('실행 항목 잇기', () {
+    test('프로세스 항목은 실행 폴더(cwd)가 부분 폴더와 같으면 그 상자에 (./·/ 차이는 무시)', () {
+      final d = buildArchitecture(_shop, _shopConfig);
+      expect(d.boxes.singleWhere((b) => b.id == 'part:frontend').serviceIds, ['web']);
+      expect(d.boxes.singleWhere((b) => b.id == 'part:backend').serviceIds, ['api']);
+      expect(d.boxes.singleWhere((b) => b.id == 'part:backend').ports, [8080]);
+    });
+
+    test('Compose 항목은 서비스 이름에 DB 이미지 이름이 들어 있으면 그 DB 상자에', () {
+      final d = buildArchitecture(_shop, _shopConfig);
+      final db = d.boxes.singleWhere((b) => b.id == 'db:MySQL');
+      expect(db.serviceIds, ['mysql']);
+      expect(db.ports, [3306]);
+    });
+
+    test('Compose 서비스 이름이 DB 와 상관없으면(예: db) 잇지 않는다 — 틀린 상태보다 없는 상태', () {
+      const config = ProjectConfig(services: [ComposeService(id: 'db', file: 'docker-compose.yml', services: ['db'], ports: [3306])]);
+      final d = buildArchitecture(_shop, config);
+      expect(d.boxes.singleWhere((b) => b.id == 'db:MySQL').serviceIds, isEmpty);
+    });
+
+    test('Compose 서비스 이름이 부분 폴더 이름과 같으면 그 부분 상자에', () {
+      const config = ProjectConfig(services: [ComposeService(id: 'backend', file: 'docker-compose.yml', services: ['backend'], ports: [8080])]);
+      final d = buildArchitecture(_shop, config);
+      expect(d.boxes.singleWhere((b) => b.id == 'part:backend').serviceIds, ['backend']);
+    });
+
+    test('원격 항목과 어디에도 맞지 않는 항목은 상자를 만들지 않는다', () {
+      const config = ProjectConfig(services: [
+        RemoteService(id: 'storage', ready: HttpReady(url: 'https://example.com')),
+        ProcessService(id: 'docs', command: ['npm', 'start'], cwd: 'docs'),
+      ]);
+      final d = buildArchitecture(_shop, config);
+      expect(d.boxes.length, 4);
+      expect(d.boxes.expand((b) => b.serviceIds), isEmpty);
+    });
+  });
+
+  group('화살표 (근거가 확실할 때만)', () {
+    test('dependsOn: 의존하는 상자 → 의존받는 상자', () {
+      final d = buildArchitecture(_shop, _shopConfig);
+      expect(d.arrows.where((a) => a.why == ArrowWhy.dependsOn).map((a) => (a.from, a.to)), unorderedEquals([
+        ('part:backend', 'db:MySQL'),
+        ('part:frontend', 'part:backend'),
+      ]));
+    });
+
+    test('DB·외부 연결의 근거 파일이 부분 폴더 안에 있으면 부분 → 그것', () {
+      final d = buildArchitecture(_shop, _shopConfig);
+      expect(d.arrows.where((a) => a.why == ArrowWhy.evidence).map((a) => (a.from, a.to)), unorderedEquals([
+        ('part:backend', 'ext:AWS S3'),
+      ]));
+    });
+
+    test('같은 두 상자 사이 화살표는 하나만 (dependsOn 이 먼저)', () {
+      final d = buildArchitecture(_shop, _shopConfig);
+      expect(d.arrows.where((a) => a.from == 'part:backend' && a.to == 'db:MySQL').length, 1);
+    });
+
+    test('Compose 파일은 DB 를 정의할 뿐 쓰는 곳이 아니라 화살표 근거로 쓰지 않는다', () {
+      final a = ProjectAnalysis(
+        parts: [_part('.', PartRole.backend, const ['Express'], 'package.json')],
+        databases: const [FoundThing(name: 'Redis', evidence: [Evidence(path: 'docker-compose.yml', detail: 'redis:7')])],
+        analyzedAt: _at,
+      );
+      expect(buildArchitecture(a, null).arrows, isEmpty);
+    });
+
+    test('부분이 겹치면 가장 깊은 부분에서 긋는다', () {
+      final a = ProjectAnalysis(
+        parts: [
+          _part('.', PartRole.frontend, const ['React'], 'package.json'),
+          _part('server', PartRole.backend, const ['Express'], 'server/package.json'),
+        ],
+        databases: const [FoundThing(name: 'PostgreSQL', evidence: [Evidence(path: 'server/package.json', detail: 'pg')])],
+        analyzedAt: _at,
+      );
+      expect(buildArchitecture(a, null).arrows.map((a) => (a.from, a.to)), [('part:server', 'db:PostgreSQL')]);
+    });
+
+    test('dependsOn 의 양쪽이 같은 상자거나 한쪽이 상자에 없으면 긋지 않는다', () {
+      const config = ProjectConfig(services: [
+        ProcessService(id: 'api', command: ['a'], cwd: 'backend'),
+        ProcessService(id: 'worker', command: ['b'], cwd: 'backend', dependsOn: ['api']),
+        ProcessService(id: 'docs', command: ['c'], cwd: 'docs', dependsOn: ['api']),
+      ]);
+      final a = ProjectAnalysis(parts: [_part('backend', PartRole.backend, const [], 'backend/build.gradle')], analyzedAt: _at);
+      expect(buildArchitecture(a, config).arrows, isEmpty);
+    });
+  });
+
+  test('분석 결과가 비어 있으면 상자도 화살표도 없다', () {
+    final d = buildArchitecture(ProjectAnalysis(analyzedAt: _at), _shopConfig);
+    expect(d.boxes, isEmpty);
+    expect(d.arrows, isEmpty);
+  });
+}

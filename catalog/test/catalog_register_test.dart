@@ -61,6 +61,30 @@ theme: buildTheme(), routes: app.routes,
 }
 
 void main() {
+  test('FR-24: 프로젝트 화면에 구조 탭을 환경 점검(10)과 Git(20) 사이에 등록한다', () {
+    final (:app, repo: _, runner: _) = setUpApp();
+    final tab = app.tabs.singleWhere((t) => t.id == 'architecture');
+    expect(tab.label, '구조');
+    expect(tab.order, 15);
+  });
+
+  testWidgets('FR-24: 구조 탭은 등록된 분석 결과로 그린다', (tester) async {
+    final (:app, repo: _, runner: _) = setUpApp();
+    final store = FakeProjectAnalysisStore();
+    app.provide<ProjectAnalysisStore>(store);
+    await store.save(
+      'popoling',
+      ProjectAnalysis(
+        parts: const [ProjectPart(path: 'app', role: PartRole.app, stack: ['Flutter'], evidence: Evidence(path: 'app/pubspec.yaml'))],
+        analyzedAt: DateTime(2026, 12, 2),
+      ),
+    );
+    final tab = app.tabs.singleWhere((t) => t.id == 'architecture');
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: Scaffold(body: Builder(builder: (c) => tab.build(c, 'popoling')))));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('arch-box-part:app')), findsOneWidget);
+  });
+
   testWidgets('AT-16: 앱을 열면 카테고리 선택 화면이 나온다', (tester) async {
     final (:app, repo: _, runner: _) = setUpApp();
     await openApp(tester, app);
