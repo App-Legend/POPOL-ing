@@ -43,6 +43,7 @@ class DashboardScreen extends StatefulWidget {
     this.externalPid,
     this.checkExternal,
     this.endOutside,
+    this.containsSelf,
     this.dockerDown,
   });
 
@@ -91,6 +92,9 @@ class DashboardScreen extends StatefulWidget {
 
   /// 터미널 등에서 켠 항목을 끈다. 확인 창에서 동의한 뒤에만 부른다. 없으면 [끄기] 버튼을 두지 않는다.
   final Future<OutsideEnd> Function(ItemRef item, {bool force})? endOutside;
+
+  /// 터미널에서 켠 항목이 이 포폴링 자신을 켠 프로세스인지. 맞으면 끄기 확인 창에 "포폴링도 같이 꺼져요"를 적는다. 없으면 안내하지 않는다.
+  final Future<bool> Function(ItemRef item)? containsSelf;
 
   /// 마지막 전체 실행이 Docker 가 꺼져 있어 아무것도 띄우지 않았는지(AT-08). 없으면 늘 false.
   final bool Function(String projectId)? dockerDown;
@@ -317,8 +321,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<bool> _endOutside(List<(ServiceConfig, int)> items) async {
     final end = widget.endOutside!;
     String names(Iterable<(ServiceConfig, int)> xs) => [for (final (s, pid) in xs) '${s.id} (PID $pid)'].join(', ');
+    // 이 포폴링을 켠 `flutter run` 이면 끄는 순간 포폴링도 꺼진다. 먼저 알려 준다.
+    final self = [for (final x in items) if (await widget.containsSelf?.call(_ref(x.$1)) ?? false) x];
+    if (!mounted) return false;
     if (!await _confirmEnd('터미널에서 켠 ${names(items)}을 끌까요?',
-        '저장하지 않은 내용은 사라질 수 있어요.',
+        [
+          if (self.isNotEmpty) '${names(self)}은 지금 보고 있는 포폴링을 켠 프로그램이에요. 끄면 포폴링도 같이 꺼져요.',
+          '저장하지 않은 내용은 사라질 수 있어요.',
+        ].join('\n'),
         '끄기')) {
       return false;
     }

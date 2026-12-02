@@ -138,6 +138,16 @@ void main() {
     await launcher.endOutside(999999, force: true);
   });
 
+  test('containsSelf: 이 앱 자신과 이 앱을 켠 부모는 true, 상관없는 프로세스는 false', () async {
+    expect(await launcher.containsSelf(pid), isTrue);
+    final parent = int.parse((Process.runSync('ps', ['-o', 'ppid=', '-p', '$pid']).stdout as String).trim());
+    expect(await launcher.containsSelf(parent), isTrue, reason: '테스트를 켠 프로세스');
+    final other = await Process.start('sleep', ['421']);
+    addTearDown(other.kill);
+    expect(await launcher.containsSelf(other.pid), isFalse);
+    expect(await launcher.containsSelf(999999), isFalse);
+  });
+
   test('looksLike: flutter 처럼 실제 명령줄이 달라도 이름과 인자가 순서대로 있으면 같은 명령', () {
     const flutter = '/opt/flutter/bin/cache/dart-sdk/bin/dartvm --packages=x /opt/flutter/bin/cache/flutter_tools.snapshot run -d mac';
     expect(looksLike(flutter, ['flutter', 'run']), isTrue);

@@ -41,13 +41,23 @@ class WindowsProcessLauncher implements ProcessLauncher {
     }
   }
 
-  /// [findRunning] 으로 찾은 PID 하나의 사용량. Job 밖이라 자식(예: `flutter run` 이 띄운 앱)은 들어가지 않는다.
+  /// [findRunning] 으로 찾은 PID 와 그 자식·손자의 합. Job 밖이라 Job 으로는 못 재고, `flutter run` 이 띄운 실제 앱이 자식이라서 부모 번호를 따라 모은다.
+  /// shortcut: 매번 모든 프로세스를 훑는다(2초마다). 느려지면 PID 목록을 캐시한다.
   @override
   Future<GroupUsage?> usageOf(int pid) async {
     try {
-      return windowsProcessUsage(pid);
+      return windowsProcessTreeUsage(pid);
     } catch (_) {
       return null;
+    }
+  }
+
+  @override
+  Future<bool> containsSelf(int pid) async {
+    try {
+      return windowsProcessContainsSelf(pid);
+    } catch (_) {
+      return false;
     }
   }
 

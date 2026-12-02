@@ -100,6 +100,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
       externalPid: real ? orchestrator.externalPid : null,
       checkExternal: real ? orchestrator.checkExternal : null,
       endOutside: real ? orchestrator.endOutside : null,
+      containsSelf: real ? orchestrator.containsSelf : null,
       dockerDown: real ? orchestrator.dockerDown : null,
     );
   });
