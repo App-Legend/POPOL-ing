@@ -5,6 +5,7 @@ import 'package:popoling_core/contracts.dart';
 
 import '../file_project_repository.dart';
 import 'git_exclude.dart';
+import 'git_remote.dart';
 
 /// 프로젝트 하나의 등록 분석 상태(FR-23).
 sealed class SetupState {
@@ -118,9 +119,19 @@ class SetupController extends ChangeNotifier {
       final created = !await file.exists();
       final current = await projects.getProject(p.id);
       final config = current.config ?? const ProjectConfig();
-      final about = config.about.summary == null && config.about.stack.isEmpty
-          ? About(summary: a.summary, stack: a.stack, links: config.about.links, memo: config.about.memo)
-          : config.about;
+      final About about;
+      if (config.about.summary == null && config.about.stack.isEmpty) {
+        // 저장소 링크 기본값은 Git 원격 주소에서(FR-15, AT-15). 이미 적어 둔 링크는 두고 repo 만 채운다.
+        final repo = config.about.links['repo'] == null ? await gitRemoteUrl(p.folderPath) : null;
+        about = About(
+          summary: a.summary,
+          stack: a.stack,
+          links: repo == null ? config.about.links : {...config.about.links, 'repo': repo},
+          memo: config.about.memo,
+        );
+      } else {
+        about = config.about;
+      }
       await projects.updateProject(current.copyWith(config: config.copyWith(about: about, services: a.services)));
       if (created) {
         try {

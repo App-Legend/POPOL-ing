@@ -86,6 +86,27 @@ void main() {
     expect(await File('${folder.path}/.git/info/exclude').readAsString(), 'popoling.yaml\n');
   });
 
+  test('confirm: about 이 비어 있으면 Git 원격 주소를 저장소 링크로 채운다 (AT-15)', () async {
+    await Directory('${folder.path}/.git').create();
+    await File('${folder.path}/.git/config')
+        .writeAsString('[remote "origin"]\n\turl = git@github.com:example/shop.git\n');
+    final p = await repo.addProject(folder.path);
+    await c.analyze(p);
+    await c.confirm(p);
+    expect((await repo.getProject(p.id)).about.links['repo'], 'https://github.com/example/shop');
+  });
+
+  test('confirm: about 은 비었어도 repo 를 이미 적었으면 그대로 둔다 (AT-15)', () async {
+    await Directory('${folder.path}/.git').create();
+    await File('${folder.path}/.git/config')
+        .writeAsString('[remote "origin"]\n\turl = https://github.com/u/from-git.git\n');
+    await yaml().writeAsString('version: 1\nabout:\n  links:\n    repo: https://my.link/r\n');
+    final p = await repo.addProject(folder.path);
+    await c.analyze(p);
+    await c.confirm(p);
+    expect((await repo.getProject(p.id)).about.links['repo'], 'https://my.link/r');
+  });
+
   test('confirm: about 이 이미 있으면 덮어쓰지 않는다', () async {
     await yaml().writeAsString('version: 1\nabout:\n  summary: 내 설명\n');
     final p = await repo.addProject(folder.path);
