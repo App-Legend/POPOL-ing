@@ -272,6 +272,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// 전체 실행이 최신 코드를 기다리는 중에도 누를 수 있게 따로 막는다.
   Future<void> _stopAll() => _run('stopAll', () async {
+        final outside = [for (final s in _services) if (_outside(s) case final pid?) (s, pid)];
+        if (outside.isNotEmpty && !await _endOutside(outside)) return; // [취소]면 아무것도 끄지 않는다
+        if (!mounted) return;
         final s = await widget.runner.stopAll(_id);
         final failed = s.items.where((r) => r.outcome == ItemOutcome.failed).toList();
         if (mounted && failed.isNotEmpty) toast(context, '${failed.first.item.serviceId}: ${failed.first.reason}');
@@ -299,33 +302,49 @@ class _DashboardScreenState extends State<DashboardScreen> {
       });
 
   Future<void> _stop(ServiceConfig s) => _run(s.id, () async {
+        if (_outside(s) case final pid?) {
+          await _endOutside([(s, pid)]);
+          return;
+        }
         final r = await widget.runner.stop(_ref(s));
         setState(() => _reasons[r.item] = r.reason);
       });
 
-  /// 터미널 등에서 켠 항목을 확인 창을 거쳐 끈다. 정상 종료로 안 꺼지면 강제로 끌지 한 번 더 묻는다.
-  Future<void> _endOutside(Future<OutsideEnd> Function(ItemRef, {bool force}) end, ServiceConfig s, int pid) => _run(s.id, () async {
-        final name = '${s.id} (PID $pid)';
-        if (!await _confirmEnd('터미널에서 켠 $name을 끌까요?',
-            '포폴링이 띄운 게 아니라 터미널 등에서 켠 프로그램이에요. 끄기 직전에 같은 명령·같은 폴더의 그 프로그램이 맞는지 다시 확인해요. 그 창에서 저장하지 않은 내용이 있으면 사라질 수 있어요.',
-            '끄기')) {
-          return;
-        }
-        var r = await end(_ref(s));
-        if (r == OutsideEnd.stillRunning) {
-          if (!mounted ||
-              !await _confirmEnd('$name이 꺼지지 않았어요', '강제로 끌까요? 프로그램이 정리할 틈 없이 바로 꺼져서 저장하지 않은 내용이나 작업 중인 데이터가 사라질 수 있어요.', '강제 종료')) {
-            return;
-          }
-          r = await end(_ref(s), force: true);
-        }
-        if (!mounted) return;
-        setState(() => _reasons[_ref(s)] = switch (r) {
-              OutsideEnd.ended => '터미널에서 켠 ${s.id}을 껐어요.',
-              OutsideEnd.stillRunning => '$name을 끄지 못했어요. 그 창에서 직접 꺼 주세요.',
-              OutsideEnd.changed => '그사이 다른 프로그램이 되었거나 이미 꺼져서 끄지 않았어요.',
-            });
-      });
+  /// 터미널 등에서 켠 항목이면 그 PID. 끌 수 없는 실행기(데모 등)면 null 이라 일반 항목처럼 다루지 않는다.
+  int? _outside(ServiceConfig s) => widget.endOutside == null ? null : widget.externalPid?.call(_ref(s));
+
+  /// 터미널 등에서 켠 [items] 를 확인 창 한 번을 거쳐 끈다. 정상 종료로 안 꺼진 것은 강제로 끌지 한 번 더 묻는다. [취소]면 false.
+  Future<bool> _endOutside(List<(ServiceConfig, int)> items) async {
+    final end = widget.endOutside!;
+    String names(Iterable<(ServiceConfig, int)> xs) => [for (final (s, pid) in xs) '${s.id} (PID $pid)'].join(', ');
+    if (!await _confirmEnd('터미널에서 켠 ${names(items)}을 끌까요?',
+        '포폴링이 띄운 게 아니라 터미널 등에서 켠 프로그램이에요. 끄기 직전에 같은 명령·같은 폴더의 그 프로그램이 맞는지 다시 확인해요. 그 창에서 저장하지 않은 내용이 있으면 사라질 수 있어요.',
+        '끄기')) {
+      return false;
+    }
+    final results = [for (final (s, _) in items) await end(_ref(s))];
+    final stuck = [for (var i = 0; i < items.length; i++) if (results[i] == OutsideEnd.stillRunning) i];
+    if (stuck.isNotEmpty &&
+        mounted &&
+        await _confirmEnd('${names([for (final i in stuck) items[i]])}이 꺼지지 않았어요',
+            '강제로 끌까요? 프로그램이 정리할 틈 없이 바로 꺼져서 저장하지 않은 내용이나 작업 중인 데이터가 사라질 수 있어요.', '강제 종료')) {
+      for (final i in stuck) {
+        results[i] = await end(_ref(items[i].$1), force: true);
+      }
+    }
+    if (!mounted) return true;
+    setState(() {
+      for (var i = 0; i < items.length; i++) {
+        final (s, pid) = items[i];
+        _reasons[_ref(s)] = switch (results[i]) {
+          OutsideEnd.ended => '터미널에서 켠 ${s.id}을 껐어요.',
+          OutsideEnd.stillRunning => '${s.id} (PID $pid)을 끄지 못했어요. 그 창에서 직접 꺼 주세요.',
+          OutsideEnd.changed => '그사이 다른 프로그램이 되었거나 이미 꺼져서 끄지 않았어요.',
+        };
+      }
+    });
+    return true;
+  }
 
   Future<bool> _confirmEnd(String title, String body, String ok) async =>
       await showDialog<bool>(
@@ -436,8 +455,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         (p.config?.git.pullBeforeRun ?? false) &&
         !_services.any((s) => isUp(widget.runner.stateOf(_ref(s))));
     final raw = [for (final s in _services) widget.runner.stateOf(_ref(s))];
-    // 터미널에서 켠 항목(준비 완료로 보임)은 요약에서는 켜진 것으로 세지만 [전체 종료]로 끌 수 없으니 anyUp 에서 뺀다.
-    final anyUp = [for (final s in _services) if (!_external(s)) widget.runner.stateOf(_ref(s))].any(isUp);
+    // 터미널에서 켠 항목은 끌 수 있는 실행기일 때만 [전체 종료] 대상이라 그때만 anyUp 에 센다.
+    final anyUp = [for (final s in _services) if (!_external(s) || _outside(s) != null) widget.runner.stateOf(_ref(s))].any(isUp);
     // [전체 종료]는 원격 항목을 멈추지 않아 연결됨으로 남는다. 띄운 항목이 없으면 연결됨은 실행 중으로 세지 않는다(catalog 와 같은 기준).
     final states = anyUp ? raw : [for (final s in raw) s == ItemState.connected ? ItemState.stopped : s];
     final alerts = _alerts(p, waitingPull);
@@ -714,13 +733,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ]);
     }
     if (widget.externalPid?.call(item) case final pid?) {
-      final end = widget.endOutside;
       return _notice(
           C.ok,
-          end == null
+          widget.endOutside == null
               ? '${s.id} · 터미널 등에서 이미 켜져 있어요 (PID $pid). 포폴링이 띄운 게 아니라서 여기서 끄지 않아요. 그 창에서 끈 뒤 새로고침(F5)하면 다시 켤 수 있어요.'
-              : '${s.id} · 터미널 등에서 이미 켜져 있어요 (PID $pid). 포폴링이 띄운 게 아니에요. [끄기]를 누르면 확인한 뒤 꺼요.',
-          [if (end != null) Btn('끄기', small: true, onPressed: busy ? null : () => _endOutside(end, s, pid))]);
+              : '${s.id} · 터미널 등에서 이미 켜져 있어요 (PID $pid). 포폴링이 띄운 게 아니라서 끌 때 한 번 더 확인해요.',
+          const []);
     }
     if (state == ItemState.unknown) {
       // 남의 프로세스일 수 있으니 끄는 버튼은 주지 않는다(AT-07). 화면에 OS 분기를 두지 않으려고 두 도구 이름을 함께 쓴다.
@@ -849,7 +867,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         (_summary?.items.any((r) => r.item == item && r.outcome == ItemOutcome.skipped) ?? false);
     final external = _external(s);
     final Widget action = switch (s) {
-      _ when external => const SizedBox.shrink(), // 포폴링이 띄운 게 아니라 켜고 끌 수 없다
+      _ when external && _outside(s) == null => const SizedBox.shrink(), // 끌 수 없는 실행기면 켜고 끄지 않는다
       RemoteService() => Btn('다시 확인', small: true, onPressed: busy ? null : () => _start(s)),
       _ => _Toggle(
           on: isUp(state) || state == ItemState.stopping,
