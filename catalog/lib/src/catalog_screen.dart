@@ -157,11 +157,19 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final projects = _projects;
     final now = (widget.clock ?? DateTime.now)();
     // 검색 단축키 Ctrl K(macOS Cmd K). OS 를 가리지 않고 둘 다 받는다(화면에 OS 분기를 두지 않으려고).
+    // 새로고침 Ctrl R(macOS Cmd R)·F5: 터미널 등에서 켠 항목을 다시 찾는다. 결과는 실행 정보 갱신으로 카드에 온다.
     // 확인 창이 떠 있으면 포커스가 창에 있어 동작하지 않는다(AT-36).
+    void refresh() {
+      if (widget.runner case final OutsideRunCheck check) unawaited(check.recheckOutside());
+    }
+
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): _searchFocus.requestFocus,
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.keyR, control: true): refresh,
+        const SingleActivator(LogicalKeyboardKey.keyR, meta: true): refresh,
+        const SingleActivator(LogicalKeyboardKey.f5): refresh,
       },
       // 화면(왼쪽 메뉴 포함) 폭이 이보다 좁으면 운동장을 접는다. 펼친 채면 목록 칸이 카드 한 장보다 좁아진다.
       child: Focus(autofocus: true, child: LayoutBuilder(builder: (context, box) => _page(projects, now, narrow: box.maxWidth < _fieldNarrowBelow))),

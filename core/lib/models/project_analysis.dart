@@ -87,6 +87,7 @@ class ProjectAnalysis {
   const ProjectAnalysis({
     this.summary,
     this.stack = const [],
+    this.platforms = const [],
     this.parts = const [],
     this.databases = const [],
     this.externals = const [],
@@ -99,6 +100,9 @@ class ProjectAnalysis {
   /// 한 줄 설명.
   final String? summary;
   final List<String> stack;
+
+  /// 카테고리 뱃지. 예: `['데스크톱 앱', 'macOS', '웹']`. 못 정하면 빈 목록.
+  final List<String> platforms;
   final List<ProjectPart> parts;
   final List<FoundThing> databases;
   final List<FoundThing> externals;
@@ -119,6 +123,7 @@ class ProjectAnalysis {
   Map<String, Object?> toMap() => {
         if (summary != null) 'summary': summary,
         'stack': stack,
+        if (platforms.isNotEmpty) 'platforms': platforms,
         'parts': [for (final p in parts) p.toMap()],
         'databases': [for (final d in databases) d.toMap()],
         'externals': [for (final e in externals) e.toMap()],
@@ -134,6 +139,7 @@ class ProjectAnalysis {
     return ProjectAnalysis(
       summary: m['summary'] as String?,
       stack: [...(m['stack'] as List? ?? const []).cast<String>()],
+      platforms: [...(m['platforms'] as List? ?? const []).cast<String>()],
       parts: [for (final x in maps('parts')) ProjectPart.fromMap(x)],
       databases: [for (final x in maps('databases')) FoundThing.fromMap(x)],
       externals: [for (final x in maps('externals')) FoundThing.fromMap(x)],

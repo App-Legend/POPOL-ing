@@ -19,6 +19,10 @@ class WindowsProcessLauncher implements ProcessLauncher {
 
   final String relay;
 
+  /// shortcut: Windows 는 다른 프로세스의 작업 폴더를 쉽게 못 읽어 찾지 않는다(중복 실행을 막지 못함). 명령줄만으로 찾으면 다른 프로젝트를 잘못 막는다. 필요해지면 PEB 를 읽는 FFI 로 올린다.
+  @override
+  Future<int?> findRunning(List<String> command, {required String workingDirectory}) async => null;
+
   @override
   Future<AttachResult> attach({required int pid, required DateTime startedAt, String? jobName}) async {
     try {

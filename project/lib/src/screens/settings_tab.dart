@@ -34,6 +34,9 @@ class _SettingsTabState extends State<SettingsTab> {
   Project? _project;
   String? _error;
   int? _open;
+
+  /// 고치는 중인 이름. 앱 목록에만 저장하고 폴더 이름은 바꾸지 않는다.
+  String _name = '';
   bool _saving = false;
   bool _confirming = false;
 
@@ -113,6 +116,7 @@ class _SettingsTabState extends State<SettingsTab> {
 
   void _show(Project p) {
     _project = p;
+    _name = p.name;
     _draft = (p.config ?? const ProjectConfig()).toMap();
     _issues = [...p.configIssues.where((i) => !i.isUnconfirmedCommands)];
     _open = null;
@@ -129,7 +133,7 @@ class _SettingsTabState extends State<SettingsTab> {
     setState(() => _saving = true);
     String message;
     try {
-      final saved = await widget.projects.updateProject(p.copyWith(config: config));
+      final saved = await widget.projects.updateProject(p.copyWith(name: _name.trim().isEmpty ? p.name : _name.trim(), config: config));
       if (mounted) setState(() => _show(saved));
       message = '저장했어요.';
     } on ConfigFormatException catch (e) {
@@ -269,6 +273,13 @@ class _SettingsTabState extends State<SettingsTab> {
       Panel(
         title: '소개·메모',
         child: KeyValues([
+          (
+            '이름',
+            Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
+              _input('name', _name, (v) => _name = v, hint: '포폴링에서 보일 이름', enabled: editable),
+              const Text('포폴링 화면에서만 바뀌어요. 실제 폴더 이름은 그대로예요.', style: TextStyle(fontSize: 12.5, color: C.muted)),
+            ]),
+          ),
           ('한 줄 설명', _input('about.summary', about['summary'], (v) => _put(about, 'summary', v.trim()), enabled: editable)),
           ('기술', _input('about.stack', about['stack'], (v) => _put(about, 'stack', _split(v)), hint: '쉼표로 나눠요. 예: React, MySQL', enabled: editable)),
           (
