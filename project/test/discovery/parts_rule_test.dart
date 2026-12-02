@@ -31,10 +31,28 @@ void main() {
     expect(parts.single.evidence.path, 'package.json');
   });
 
-  test('pubspec.yaml 에 flutter 가 있으면 app 역할 Flutter', () async {
-    await writeFiles(dir, {'pubspec.yaml': 'name: a\ndependencies:\n  flutter:\n    sdk: flutter\n'});
+  test('pubspec.yaml 에 flutter 가 있고 OS 폴더가 있으면 app 역할 Flutter', () async {
+    await writeFiles(dir, {'pubspec.yaml': 'name: a\ndependencies:\n  flutter:\n    sdk: flutter\n', 'macos/Runner/a': ''});
     final p = (await findParts(FolderReader(dir.path))).single;
     expect((p.role, p.stack.join(',')), (PartRole.app, 'Flutter'));
+  });
+
+  test('OS 폴더가 없는 Flutter 폴더(라이브러리)는 app 이 아니다', () async {
+    await writeFiles(dir, {'core/pubspec.yaml': 'name: core\ndependencies:\n  flutter:\n    sdk: flutter\n'});
+    final p = (await findParts(FolderReader(dir.path))).single;
+    expect((p.role, p.stack.join(',')), (PartRole.other, 'Flutter'));
+  });
+
+  test('카테고리: Flutter 앱의 OS 폴더와 웹 프론트엔드로 정한다', () async {
+    const flutter = 'name: a\ndependencies:\n  flutter:\n    sdk: flutter\n';
+    await writeFiles(dir, {
+      'app/pubspec.yaml': flutter, 'app/macos/a': '', 'app/windows/a': '', 'app/ios/a': '',
+      'core/pubspec.yaml': flutter, 'core/lib/a.dart': '', // OS 폴더 없는 라이브러리는 세지 않는다
+    });
+    final r = FolderReader(dir.path);
+    expect(await findPlatforms(r, await findParts(r)), ['데스크톱 앱', 'Windows', 'macOS', '모바일']);
+    await writeFiles(dir, {'web/package.json': '{"dependencies":{"react":"18"}}'});
+    expect(await findPlatforms(r, await findParts(r)), ['데스크톱 앱', 'Windows', 'macOS', '모바일', '웹']);
   });
 
   test('requirements.txt 의 fastapi 는 Python·FastAPI 백엔드', () async {
@@ -59,6 +77,11 @@ void main() {
     expect(await findSummary(FolderReader(dir.path)), '작은 쇼핑몰');
     await writeFiles(dir, {'package.json': '{}', 'README.md': '# 제목\n\n${'가' * 200}\n\n둘째 문단'});
     expect(await findSummary(FolderReader(dir.path)), '가' * 120);
+  });
+
+  test('한 줄 설명은 README 의 HTML 줄을 건너뛴다', () async {
+    await writeFiles(dir, {'README.md': '<p align="center">\n  <img src="logo.svg">\n</p>\n\n작은 앱'});
+    expect(await findSummary(FolderReader(dir.path)), '작은 앱');
   });
 
   test('FolderReader 는 .env 를 읽지 않고 .env.example 은 읽는다', () async {

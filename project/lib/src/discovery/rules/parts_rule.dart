@@ -78,7 +78,9 @@ Future<ProjectPart?> _part(FolderReader r, String dir) async {
         return ProjectPart(path: dir, role: role, stack: ['Node.js', ...front, ...back], evidence: evidence);
       case 'pubspec.yaml':
         final flutter = deps.names.contains('flutter');
-        return ProjectPart(path: dir, role: flutter ? PartRole.app : PartRole.other, stack: [flutter ? 'Flutter' : 'Dart'], evidence: evidence);
+        // OS 폴더가 없는 Flutter 폴더는 라이브러리다. 실행 항목으로 만들면 `flutter run` 이 실패한다
+        final app = flutter && (await flutterPlatformDirs(r, dir)).isNotEmpty;
+        return ProjectPart(path: dir, role: app ? PartRole.app : PartRole.other, stack: [flutter ? 'Flutter' : 'Dart'], evidence: evidence);
       case 'pom.xml' || 'build.gradle' || 'build.gradle.kts':
         return ProjectPart(path: dir, role: PartRole.backend, stack: ['Java', if (deps.has('spring-boot')) 'Spring Boot'], evidence: evidence);
       default: // pyproject.toml, requirements.txt
@@ -87,6 +89,27 @@ Future<ProjectPart?> _part(FolderReader r, String dir) async {
     }
   }
   return null;
+}
+
+/// Flutter 부분에 있는 OS 폴더(`flutter create` 가 만든다).
+Future<Set<String>> flutterPlatformDirs(FolderReader r, String dir) async => {
+      for (final os in const ['windows', 'macos', 'linux', 'android', 'ios', 'web'])
+        if (await r.exists(inPart(dir, os))) os,
+    };
+
+/// 카테고리 뱃지: Flutter 앱의 OS 폴더와 웹 프론트엔드로 정한다. 순서는 데스크톱 앱 · Windows · macOS · 모바일 · 웹.
+Future<List<String>> findPlatforms(FolderReader r, List<ProjectPart> parts) async {
+  final os = <String>{
+    for (final p in parts)
+      if (p.role == PartRole.app && p.stack.contains('Flutter')) ...await flutterPlatformDirs(r, p.path),
+  };
+  return [
+    if (os.contains('windows') || os.contains('macos') || os.contains('linux')) '데스크톱 앱',
+    if (os.contains('windows')) 'Windows',
+    if (os.contains('macos')) 'macOS',
+    if (os.contains('android') || os.contains('ios')) '모바일',
+    if (os.contains('web') || parts.any((p) => p.role == PartRole.frontend)) '웹',
+  ];
 }
 
 /// 한 줄 설명: 루트 `package.json` 의 description, 없으면 README 첫 문단(제목 줄 빼고, 120자까지).
@@ -101,7 +124,7 @@ Future<String?> findSummary(FolderReader r) async {
         if (paragraph.isNotEmpty) break;
         continue;
       }
-      if (line.startsWith('#') || line.startsWith('![') || line.startsWith('[![')) continue;
+      if (line.startsWith('#') || line.startsWith('![') || line.startsWith('[![') || line.startsWith('<')) continue; // 제목·그림·HTML 줄
       paragraph.add(line);
     }
     if (paragraph.isEmpty) continue;

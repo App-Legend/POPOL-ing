@@ -133,8 +133,12 @@ void main() {
     expect(s.ports, [8000]);
   });
 
-  test('Flutter 앱은 flutter run, 포트 없음', () async {
-    await writeFiles(dir, {'pubspec.yaml': 'name: a\ndependencies:\n  flutter:\n    sdk: flutter\n'});
+  test('Flutter 앱은 flutter run, 포트 없음. 라이브러리 폴더는 항목을 만들지 않는다', () async {
+    await writeFiles(dir, {
+      'pubspec.yaml': 'name: a\ndependencies:\n  flutter:\n    sdk: flutter\n',
+      'macos/a': '',
+      'core/pubspec.yaml': 'name: core\ndependencies:\n  flutter:\n    sdk: flutter\n',
+    });
     final s = (await analyze()).services.single as ProcessService;
     expect(s.command, ['flutter', 'run']);
     expect(s.ports, isEmpty);

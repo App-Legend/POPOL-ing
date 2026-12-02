@@ -102,12 +102,21 @@ void main() {
     expect(find.text('실행 방법 확인 필요'), findsOneWidget);
   });
 
-  testWidgets('AnalysisHeadline 은 저장된 headline 을 보이고 저장소가 바뀌면 갱신', (t) async {
+  testWidgets('AnalysisHeadline 은 카테고리 뱃지와 API 개수를 보이고(스택은 빼고) 저장소가 바뀌면 갱신', (t) async {
     await t.pumpWidget(MaterialApp(home: Scaffold(body: AnalysisHeadline(project: p, store: store))));
     await t.pumpAndSettle();
     expect(find.byType(Text), findsNothing);
-    await store.save(p.id, found);
+    await store.save(
+        p.id,
+        ProjectAnalysis(
+          stack: const ['React'],
+          platforms: const ['웹'],
+          apis: const [ApiRoute(method: 'GET', path: '/a', evidence: Evidence(path: 'a.js'))],
+          analyzedAt: DateTime(2026),
+        ));
     await t.pumpAndSettle();
-    expect(find.text('React · MySQL'), findsOneWidget);
+    expect(find.text('웹'), findsOneWidget);
+    expect(find.text('API 1개'), findsOneWidget);
+    expect(find.text('React'), findsNothing, reason: '스택은 머리 뱃지에 이미 있다');
   });
 }

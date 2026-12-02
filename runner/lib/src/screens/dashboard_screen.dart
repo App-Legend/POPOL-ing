@@ -470,13 +470,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
               if (!_folded) ..._headDetails(p, states, summary.tone),
             ]),
           ),
-          if (_busy.contains('all') && _control != null)
-            _bigButton('시작 취소', Icons.close, _busy.contains('cancel') ? null : () => _cancelRun(_control!), quiet: true)
-          else if (!anyUp || allBusy)
-            _bigButton('전체 실행', Icons.play_arrow, allBusy || _services.isEmpty ? null : _runAll, hint: _key('R')),
-          // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 [전체 종료]는 테두리형으로(목업 v2 3b).
-          if (anyUp || allBusy)
-            _bigButton('전체 종료', Icons.stop, _busy.contains('stopAll') || _services.isEmpty ? null : _stopAll, quiet: summary.tone == C.bad, hint: _key('.')),
+          Column(crossAxisAlignment: CrossAxisAlignment.end, spacing: 8, children: [
+            Row(mainAxisSize: MainAxisSize.min, spacing: 18, children: [
+              if (_busy.contains('all') && _control != null)
+                _bigButton('시작 취소', Icons.close, _busy.contains('cancel') ? null : () => _cancelRun(_control!), quiet: true)
+              else if (!anyUp || allBusy)
+                _bigButton('전체 실행', Icons.play_arrow, allBusy || _services.isEmpty ? null : _runAll, hint: _key('R')),
+              // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 [전체 종료]는 테두리형으로(목업 v2 3b).
+              if (anyUp || allBusy)
+                _bigButton('전체 종료', Icons.stop, _busy.contains('stopAll') || _services.isEmpty ? null : _stopAll, quiet: summary.tone == C.bad, hint: _key('.')),
+            ]),
+            if (!_folded)
+              Text('마지막 실행 : ${_summary == null ? '없음' : _time(_summary!.startedAt)}', style: const TextStyle(fontSize: 12.5, color: C.text2)),
+          ]),
           IconButton(
             key: const ValueKey('fold-head'),
             tooltip: _folded ? '머리 펼치기' : '머리 접기',
@@ -520,7 +526,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ]),
                 ),
-              Text(sentence, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: sentenceColor)),
+              if (sentence != null) Text(sentence, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: sentenceColor)),
               ?widget.setupPanels.headline?.call(context, p),
               if (_services.isEmpty) ?widget.setupPanels.setup?.call(context, p),
               Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -564,8 +570,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           );
   }
 
-  /// 머리 요약 문장. 예: `4개 중 3개 준비 완료 · web 항목을 시작하지 못했어요`
-  String _sentence(List<ItemState> states) {
+  /// 머리 요약 문장. 예: `4개 중 3개 준비 완료 · web 항목을 시작하지 못했어요`. 모두 꺼져 있으면 상태 칩 `중지`로 충분해 null.
+  String? _sentence(List<ItemState> states) {
     if (_services.isEmpty) {
       return widget.setupPanels.setup != null ? '실행 방법을 아직 못 찾았어요.' : '실행 항목이 아직 없어요. popoling.yaml 에 실행 방법을 적어 주세요.';
     }
@@ -585,11 +591,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (k == n) return '실행 중 · $n개 항목이 모두 준비됐어요';
     if (k > 0) return '실행 중 · $n개 중 $k개 준비 완료';
     if (_dockerDown) return '확인 필요 · Docker 가 꺼져 있어 아무 항목도 시작하지 않았어요';
-    if (_summary case final s?) {
-      final ok = s.items.every((r) => r.outcome == ItemOutcome.ok);
-      return '중지 · ${_time(s.finishedAt)}에 마지막으로 실행했고 ${ok ? '성공했어요' : '일부 실패했어요'}';
-    }
-    return '중지 · 아직 전체 실행 기록이 없어요';
+    return null; // 마지막 실행 시각은 오른쪽 버튼 아래에 있다
   }
 
   List<Widget> _alerts(Project p, bool waitingPull) => [
@@ -873,8 +875,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (s.items.where((r) => r.outcome == outcome).length case final n when n > 0) '$label $n',
       ].join(' · ');
 
+  /// 예: `26.12.1 17:56`
   static String _time(DateTime t) =>
-      '${t.month}/${t.day} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+      '${t.year % 100}.${t.month}.${t.day} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
   static Widget _notice((Color, Color) tone, String text, List<Widget> actions) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

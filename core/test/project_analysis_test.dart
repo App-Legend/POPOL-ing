@@ -6,6 +6,7 @@ void main() {
   ProjectAnalysis full() => ProjectAnalysis(
         summary: '쇼핑몰',
         stack: const ['React', 'Spring Boot'],
+        platforms: const ['웹'],
         parts: const [
           ProjectPart(path: 'frontend', role: PartRole.frontend, stack: ['React'], evidence: Evidence(path: 'frontend/package.json')),
         ],

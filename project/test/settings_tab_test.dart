@@ -40,14 +40,31 @@ void main() {
     expect(find.text('항목 추가'), findsNothing);
   });
 
-  testWidgets('메모를 고치고 [메모 저장]을 누르면 저장소에 저장된다', (tester) async {
+  testWidgets('메모를 고치고 [저장]을 누르면 저장소에 저장된다', (tester) async {
     final repo = FakeProjectRepository.withSamples();
     await pump(tester, 'my-team-project', repo: repo);
     await tester.enterText(find.byKey(const ValueKey('settings-memo')), '새 메모');
-    await tester.tap(find.text('메모 저장'));
+    await tester.tap(find.text('저장'));
     await tester.pumpAndSettle();
     expect((await repo.getProject('my-team-project')).about.memo, '새 메모');
     expect((await repo.getProject('my-team-project')).about.summary, '동아리 행사 예약 웹서비스 (2025 캡스톤)', reason: '다른 소개 값은 그대로');
+  });
+
+  testWidgets('이름·한 줄 설명을 고쳐 저장한다. 이름을 비우면 원래 이름을 둔다', (tester) async {
+    final repo = FakeProjectRepository.withSamples();
+    final before = await repo.getProject('my-team-project');
+    await pump(tester, 'my-team-project', repo: repo);
+    await tester.enterText(find.byKey(const ValueKey('settings-name')), '행사 예약');
+    await tester.enterText(find.byKey(const ValueKey('settings-summary')), '새 설명');
+    await tester.tap(find.text('저장'));
+    await tester.pumpAndSettle();
+    var p = await repo.getProject('my-team-project');
+    expect((p.name, p.about.summary, p.folderPath), ('행사 예약', '새 설명', before.folderPath));
+    await tester.enterText(find.byKey(const ValueKey('settings-name')), '  ');
+    await tester.tap(find.text('저장'));
+    await tester.pumpAndSettle();
+    p = await repo.getProject('my-team-project');
+    expect(p.name, '행사 예약');
   });
 
   testWidgets('env file name only', (tester) async {
@@ -104,7 +121,7 @@ void main() {
     await pump(tester, 'bad', repo: repo);
     expect(find.text('설정 파일에 고칠 곳이 1개 있어요'), findsOneWidget);
     expect(find.text('9번째 줄: api와 web이 서로를 먼저 시작하라고 되어 있어요.'), findsOneWidget);
-    expect(find.text('메모 저장'), findsNothing, reason: '읽지 못한 설정 위에 저장하면 원래 내용이 지워진다');
+    expect(find.text('저장'), findsNothing, reason: '읽지 못한 설정 위에 저장하면 원래 내용이 지워진다');
   });
 
   testWidgets('명령 확인과 설정 오류가 함께 있으면 둘 다 보여 준다 (#120)', (tester) async {

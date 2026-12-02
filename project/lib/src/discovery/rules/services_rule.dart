@@ -97,7 +97,7 @@ Future<(List<String>, int?)?> _plan(FolderReader r, ProjectPart part) async {
           : part.stack.contains('Next.js') ? 3000 : part.stack.contains('Vite') && name == 'dev' ? 5173 : null;
       return (name == 'dev' ? [pm, 'run', 'dev'] : [pm, 'start'], port);
     case 'pubspec.yaml':
-      return part.stack.contains('Flutter') ? (['flutter', 'run'], null) : null;
+      return part.role == PartRole.app ? (['flutter', 'run'], null) : null;
     case 'pom.xml' || 'build.gradle' || 'build.gradle.kts':
       final port = part.stack.contains('Spring Boot') ? 8080 : null;
       if (await r.exists(at('gradlew'))) return (['./gradlew', 'bootRun'], port);

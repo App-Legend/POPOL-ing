@@ -8,7 +8,7 @@ import 'package:popoling_core/ui.dart';
 import '../command_summary.dart';
 import '../file_project_repository.dart';
 
-/// 프로젝트 화면 설정 탭(목업 v2 6번). 지금은 메모만 고칠 수 있다. 나머지 편집은 #92.
+/// 프로젝트 화면 설정 탭(목업 v2 6번). 지금은 이름·한 줄 설명·메모만 고칠 수 있다. 나머지 편집은 #92.
 ///
 /// `.env` 파일은 이름만 보여 주고 내용은 읽지 않는다.
 class SettingsTab extends StatefulWidget {
@@ -31,6 +31,8 @@ class _SettingsTabState extends State<SettingsTab> {
   Project? _project;
   String? _error;
   String? _open;
+  final _name = TextEditingController();
+  final _summary = TextEditingController();
   final _memo = TextEditingController();
   bool _saving = false;
   bool _confirming = false;
@@ -56,6 +58,8 @@ class _SettingsTabState extends State<SettingsTab> {
   @override
   void dispose() {
     _outside?.cancel();
+    _name.dispose();
+    _summary.dispose();
     _memo.dispose();
     super.dispose();
   }
@@ -103,28 +107,30 @@ class _SettingsTabState extends State<SettingsTab> {
 
   void _show(Project p) {
     _project = p;
+    _name.text = p.name;
+    _summary.text = p.about.summary ?? '';
     _memo.text = p.about.memo ?? '';
   }
 
-  Future<void> _saveMemo() async {
+  /// 이름은 앱 목록에만, 한 줄 설명·메모는 popoling.yaml 에 저장한다. 폴더 이름은 바꾸지 않는다.
+  Future<void> _save() async {
     final p = _project!;
-    final text = _memo.text.trim();
-    final memo = text.isEmpty ? null : text;
+    String? orNull(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
     final a = p.about;
-    final about = About(summary: a.summary, stack: a.stack, links: a.links, memo: memo);
+    final about = About(summary: orNull(_summary), stack: a.stack, links: a.links, memo: orNull(_memo));
     final config = p.config?.copyWith(about: about) ?? ProjectConfig(about: about);
     setState(() => _saving = true);
     String message;
     try {
-      final saved = await widget.projects.updateProject(p.copyWith(config: config));
+      final saved = await widget.projects.updateProject(p.copyWith(name: orNull(_name) ?? p.name, config: config));
       if (mounted) setState(() => _show(saved));
-      message = '메모를 저장했어요.';
+      message = '저장했어요.';
     } on PopolingException catch (e) {
       message = e.message;
     } on FileSystemException {
       message = '저장하지 못했어요. 다른 프로그램이 popoling.yaml 을 열고 있는지 확인해 주세요.';
     } catch (e) {
-      message = '메모를 저장하지 못했어요: $e'; // 어떤 오류든 [메모 저장] 버튼이 막힌 채 남지 않게
+      message = '저장하지 못했어요: $e'; // 어떤 오류든 [저장] 버튼이 막힌 채 남지 않게
     }
     if (!mounted) return;
     setState(() => _saving = false);
@@ -189,25 +195,30 @@ class _SettingsTabState extends State<SettingsTab> {
       }(),
       Panel(
         title: '소개·메모',
+        // 읽지 못한 설정 위에 저장하면 원래 내용이 지워지므로, 문제가 있으면 보기만 한다.
         child: KeyValues([
-          ('한 줄 설명', Text(orNone(about.summary))),
+          if (p.configIssues.isNotEmpty) ...[
+            ('이름', Text(p.name)),
+            ('한 줄 설명', Text(orNone(about.summary))),
+          ] else ...[
+            (
+              '이름',
+              Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
+                _field('settings-name', _name, '포폴링에서 보일 이름'),
+                const Text('포폴링 화면에서만 바뀌어요. 실제 폴더 이름은 그대로예요.', style: TextStyle(fontSize: 12.5, color: C.muted)),
+              ]),
+            ),
+            ('한 줄 설명', _field('settings-summary', _summary, '이 프로젝트를 한 줄로')),
+          ],
           ('기술', Text(about.stack.isEmpty ? '아직 없어요' : about.stack.join(', '))),
           ('저장소', Text(orNone(about.links['repo']))),
           (
             '메모',
-            // 읽지 못한 설정 위에 저장하면 원래 내용이 지워지므로, 문제가 있으면 보기만 한다.
             p.configIssues.isNotEmpty
                 ? Text(orNone(about.memo))
                 : Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-                    TextField(
-                      key: const ValueKey('settings-memo'),
-                      controller: _memo,
-                      minLines: 1,
-                      maxLines: 3,
-                      style: const TextStyle(fontSize: 14),
-                      decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: '이 프로젝트에 대해 남길 메모'),
-                    ),
-                    Btn('메모 저장', small: true, onPressed: _saving ? null : _saveMemo),
+                    _field('settings-memo', _memo, '이 프로젝트에 대해 남길 메모', maxLines: 3),
+                    Btn('저장', small: true, onPressed: _saving ? null : _save),
                   ]),
           ),
           ('설정 파일', Text('${p.folderPath}/${FileProjectRepository.configFileName}', style: mono.copyWith(fontSize: 13))),
@@ -245,6 +256,15 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
     ]);
   }
+
+  static Widget _field(String key, TextEditingController c, String hint, {int maxLines = 1}) => TextField(
+        key: ValueKey(key),
+        controller: c,
+        minLines: 1,
+        maxLines: maxLines,
+        style: const TextStyle(fontSize: 14),
+        decoration: InputDecoration(isDense: true, border: const OutlineInputBorder(), hintText: hint),
+      );
 
   Widget _serviceRow(int index, ServiceConfig s) {
     final open = _open == s.id;
