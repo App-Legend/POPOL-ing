@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_catalog/src/architecture/architecture_tab.dart';
 import 'package:popoling_core/contracts.dart';
@@ -53,7 +57,23 @@ Future<void> _pump(WidgetTester t, Widget w) async {
 
 Finder _box(String id) => find.byKey(ValueKey('arch-box-$id'));
 
+/// 앱과 같은 글꼴을 불러온다. 테스트 기본 글꼴(Ahem)은 글자마다 정사각형이라 실제보다 훨씬 넓어 잘림을 잴 수 없다.
+Future<void> _loadAppFonts() async {
+  Future<void> load(String family, List<String> files) async {
+    final l = FontLoader(family);
+    for (final f in files) {
+      l.addFont(Future.value(ByteData.sublistView(File('../core/fonts/$f').readAsBytesSync())));
+    }
+    await l.load();
+  }
+
+  await load('packages/popoling_core/IBMPlexSansKR', [for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold']) 'IBMPlexSansKR-$w.ttf']);
+  await load('packages/popoling_core/JetBrainsMono', ['JetBrainsMono-Regular.ttf', 'JetBrainsMono-Medium.ttf', 'JetBrainsMono-SemiBold.ttf']);
+}
+
 void main() {
+  setUpAll(_loadAppFonts);
+
   testWidgets('AT-43: 프론트엔드 → 백엔드 → DB 순서로 상자 3개, 근거 있는 곳만 화살표', (t) async {
     final env = _Env(analysis: _analysis);
     await _pump(t, env.app());
@@ -81,12 +101,56 @@ void main() {
     expect(find.descendant(of: _box('db:MySQL'), matching: find.text('DB · mysql:8')), findsOneWidget);
   });
 
-  testWidgets('창이 좁으면 구조도만 가로로 스크롤한다 (상자를 줄이지 않음)', (t) async {
-    final env = _Env(analysis: _analysis);
-    await _pump(t, env.app());
-    t.view.physicalSize = const Size(760, 900);
+  /// 실제 프로젝트 화면처럼 왼쪽 메뉴·여백이 있는 [AppPage] 안에 넣는다.
+  Future<void> pumpInPage(WidgetTester t, _Env env, double windowWidth, {ProjectAnalysis? analysis}) async {
+    t.view.physicalSize = Size(windowWidth, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: AppPage(crumbs: const [], children: [
+        ArchitectureTab(projectId: 'shop', projects: env.projects, analyses: env.store, runner: env.runner),
+      ]),
+    ));
     await t.pumpAndSettle();
-    expect(find.byWidgetPredicate((w) => w is SingleChildScrollView && w.scrollDirection == Axis.horizontal), findsOneWidget);
+  }
+
+  bool truncated(WidgetTester t, String text) => t.renderObject<RenderParagraph>(find.text(text)).didExceedMaxLines;
+
+  final cloudy = ProjectAnalysis(
+    parts: _analysis.parts,
+    databases: const [
+      FoundThing(name: 'MySQL', evidence: [Evidence(path: 'docker-compose.yml', detail: 'mysql:8')]),
+      FoundThing(name: 'PostgreSQL', evidence: [Evidence(path: 'docker-compose.yml', detail: 'postgres:16')]),
+    ],
+    externals: const [FoundThing(name: 'Google Cloud', evidence: [Evidence(path: 'backend/build.gradle', detail: 'google-cloud-storage')])],
+    analyzedAt: DateTime(2026, 12, 2),
+  );
+
+  testWidgets('창 1280px(프로젝트 화면 안)에서 상자 이름·부제목이 잘리지 않고 가로 스크롤도 없다', (t) async {
+    final env = _Env(analysis: cloudy);
+    await pumpInPage(t, env, 1280);
+    for (final name in ['frontend', 'backend', 'MySQL', 'PostgreSQL', 'Google Cloud', 'DB · postgres:16']) {
+      expect(truncated(t, name), isFalse, reason: name);
+    }
+    expect(find.byWidgetPredicate((w) => w is SingleChildScrollView && w.scrollDirection == Axis.horizontal), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('창이 좁으면 클라우드 묶음을 아래로 내린다', (t) async {
+    final env = _Env(analysis: cloudy);
+    await pumpInPage(t, env, 1180);
+    expect(t.getTopLeft(_box('ext:Google Cloud')).dy > t.getBottomLeft(_box('db:PostgreSQL')).dy, isTrue);
+    expect(truncated(t, 'Google Cloud'), isFalse);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('그래도 모자라면(최소 창 960px) 가로 스크롤 막대를 늘 보이고 안내한다', (t) async {
+    final env = _Env(analysis: cloudy);
+    await pumpInPage(t, env, 960);
+    expect(find.byWidgetPredicate((w) => w is Scrollbar && w.thumbVisibility == true), findsOneWidget);
+    expect(find.text('옆으로 밀어서 더 보기'), findsOneWidget);
+    expect(truncated(t, 'frontend'), isFalse);
     expect(t.takeException(), isNull);
   });
 

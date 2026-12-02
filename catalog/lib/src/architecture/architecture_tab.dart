@@ -130,7 +130,8 @@ class _Pad extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.fromLTRB(28, 20, 28, 28), child: child);
+  // 좌우 여백은 프로젝트 화면(AppPage)이 이미 준다. 여기서 또 주면 구조도 폭이 줄어 상자 이름이 잘린다.
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(bottom: 8), child: child);
 }
 
 class _Empty extends StatelessWidget {
@@ -172,8 +173,14 @@ StatusChip _chip(ItemState s, String? name) {
   return StatusChip(name == null ? label : '$name · $label', tone);
 }
 
-/// 구조도가 이보다 좁아지면 줄이지 않고 가로로 스크롤한다(상자 글자가 잘리지 않게).
-const _minDiagramWidth = 960.0;
+// 구조도 치수. 화면·서버·DB 칸은 [_colMin] 보다 좁아지지 않는다(상자 이름이 잘리지 않게).
+// 창 1280px 에서 프로젝트 화면 본문은 약 990px 이라 이 값들로 한 줄에 들어간다.
+const _colMin = 168.0;
+const _colGap = 28.0;
+const _groupPad = 28.0; // 점선 묶음 좌우 여백(14 + 14)
+const _outerGap = 32.0;
+const _userW = 84.0;
+const _cloudW = 176.0;
 
 const _columnTitles = {
   ArchColumn.client: '화면',
@@ -196,7 +203,14 @@ class _Diagram extends StatefulWidget {
 class _DiagramState extends State<_Diagram> {
   final _stackKey = GlobalKey();
   final _keys = <String, GlobalKey>{};
+  final _hScroll = ScrollController();
   Map<String, Rect> _rects = const {};
+
+  @override
+  void dispose() {
+    _hScroll.dispose();
+    super.dispose();
+  }
 
   GlobalKey _keyOf(String id) => _keys[id] ??= GlobalKey();
 
@@ -243,10 +257,12 @@ class _DiagramState extends State<_Diagram> {
     final local = _Group(
       icon: Icons.computer_outlined,
       label: '내 컴퓨터',
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 56, children: [
-        Expanded(child: _column(ArchColumn.client, [for (final b in clients) _box(b)])),
-        Expanded(child: _column(ArchColumn.server, [for (final b in servers) _box(b)])),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: _colGap, children: [
+        Expanded(flex: _colMin.toInt(), child: _column(ArchColumn.client, [for (final b in clients) _box(b)])),
+        Expanded(flex: _colMin.toInt(), child: _column(ArchColumn.server, [for (final b in servers) _box(b)])),
         Expanded(
+          // Docker 묶음 안 상자도 다른 칸만큼 넓게: 묶음 여백만큼 칸을 넓힌다
+          flex: (_colMin + (dockerData.isEmpty ? 0 : _groupPad)).toInt(),
           child: _column(ArchColumn.data, [
             if (dockerData.isNotEmpty)
               _Group(
@@ -261,28 +277,40 @@ class _DiagramState extends State<_Diagram> {
       ]),
     );
 
-    final body = Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 48, children: [
-      if (user != null) SizedBox(width: 104, child: Padding(padding: const EdgeInsets.only(top: 62), child: _box(user))),
-      Expanded(child: local),
-      if (cloud.isNotEmpty)
-        SizedBox(
-          width: 200,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 40),
-            child: _Group(
-              icon: Icons.cloud_outlined,
-              label: '클라우드 · 외부 서비스',
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [for (final b in cloud) _box(b)]),
-            ),
-          ),
-        ),
-    ]);
+    final cloudGroup = cloud.isEmpty
+        ? null
+        : _Group(
+            icon: Icons.cloud_outlined,
+            label: '클라우드 · 외부 서비스',
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [for (final b in cloud) _box(b)]),
+          );
+
+    // 칸이 [_colMin] 보다 좁아지지 않게 필요한 폭을 센다(상자 이름이 잘리지 않게).
+    const pad = 40.0; // 구조도 상자 안쪽 여백(좌우 20)
+    final userW = user == null ? 0.0 : _userW + _outerGap;
+    final localMin = 3 * _colMin + 2 * _colGap + _groupPad + (dockerData.isEmpty ? 0 : _groupPad);
+    final cloudW = cloudGroup == null ? 0.0 : _outerGap + _cloudW;
 
     final routes = _routes(widget.diagram.arrows, _rects);
     final lanes = routes.where((r) => r.lane).length;
 
     return LayoutBuilder(builder: (context, c) {
-      final width = c.maxWidth < _minDiagramWidth ? _minDiagramWidth : c.maxWidth;
+      // 오른쪽에 둘 자리가 없으면 클라우드 묶음을 아래로 내린다
+      final cloudRight = c.maxWidth >= pad + userW + localMin + cloudW;
+      final minWidth = pad + userW + localMin + (cloudRight ? cloudW : 0);
+      final scroll = c.maxWidth < minWidth;
+      final width = scroll ? minWidth : c.maxWidth;
+      final userBox = user == null ? null : SizedBox(width: _userW, child: Padding(padding: const EdgeInsets.only(top: 62), child: _box(user)));
+      final body = cloudRight || cloudGroup == null
+          ? Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: _outerGap, children: [
+              ?userBox,
+              Expanded(child: local),
+              if (cloudGroup != null) SizedBox(width: _cloudW, child: Padding(padding: const EdgeInsets.only(top: 40), child: cloudGroup)),
+            ])
+          : Column(crossAxisAlignment: CrossAxisAlignment.end, spacing: 20, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: _outerGap, children: [?userBox, Expanded(child: local)]),
+              SizedBox(width: _cloudW + _colMin, child: cloudGroup),
+            ]);
       final diagram = Container(
         width: width,
         padding: const EdgeInsets.all(20),
@@ -305,7 +333,23 @@ class _DiagramState extends State<_Diagram> {
               ),
         ]),
       );
-      return c.maxWidth < _minDiagramWidth ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: diagram) : diagram;
+      if (!scroll) return diagram;
+      // 데스크톱은 스크롤 막대가 평소에 숨어 있어 잘린 것처럼 보인다. 막대를 늘 보이고 글로도 알린다.
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 6, children: [
+        const Row(spacing: 4, children: [
+          Icon(Icons.swap_horiz, size: 16, color: C.muted),
+          Text('옆으로 밀어서 더 보기', style: TextStyle(fontSize: 12.5, color: C.muted)),
+        ]),
+        Scrollbar(
+          controller: _hScroll,
+          thumbVisibility: true,
+          child: SingleChildScrollView(
+            controller: _hScroll,
+            scrollDirection: Axis.horizontal,
+            child: Padding(padding: const EdgeInsets.only(bottom: 14), child: diagram),
+          ),
+        ),
+      ]);
     });
   }
 }
@@ -332,6 +376,27 @@ List<_Route> _routes(List<ArchArrow> arrows, Map<String, Rect> rects) {
     if (from == null || to == null) continue;
     final (start, end) = _ends(from, to);
     final sideways = to.left > from.right || to.right < from.left;
+    if (!sideways && (to.top > from.bottom || to.bottom < from.top)) {
+      // 아래(위)에 있는 상자(예: 아래로 내린 클라우드 묶음): 오른쪽 틈으로 내려가 상자 위(아래) 변으로 들어간다
+      final k = lane++;
+      final down = to.top > from.bottom;
+      final x1 = from.right + 14 + k * 6;
+      final y = down ? to.top - 6 - k * 3 : to.bottom + 6 + k * 3; // 묶음 제목 글자와 겹치지 않게 상자에 붙여서
+      final tip = Offset(to.center.dx, down ? to.top : to.bottom);
+      final start = Offset(from.right, from.center.dy);
+      out.add(_Route(
+        a,
+        Path()
+          ..moveTo(start.dx, start.dy)
+          ..lineTo(x1, start.dy)
+          ..lineTo(x1, y)
+          ..lineTo(tip.dx, y)
+          ..lineTo(tip.dx, tip.dy),
+        Offset(x1, (start.dy + y) / 2),
+        lane: true,
+      ));
+      continue;
+    }
     if (!sideways) {
       // 같은 줄: 오른쪽 바깥으로 돌아간다
       final out_ = from.right + 28;
@@ -468,13 +533,13 @@ class _Logo extends StatelessWidget {
   Widget build(BuildContext context) {
     final logo = box.logo;
     return Container(
-      width: 36,
-      height: 36,
+      width: 32,
+      height: 32,
       decoration: BoxDecoration(color: C.headBg, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(8)),
       alignment: Alignment.center,
       child: switch (box.kind) {
         ArchKind.user => const Icon(Icons.person_outline, size: 20, color: C.text2),
-        _ when logo != null => Image.asset('assets/tech/$logo.png', package: 'popoling_catalog', width: 24, height: 24, semanticLabel: '${techLogos.entries.firstWhere((e) => e.value == logo).key} 로고'),
+        _ when logo != null => Image.asset('assets/tech/$logo.png', package: 'popoling_catalog', width: 22, height: 22, semanticLabel: '${techLogos.entries.firstWhere((e) => e.value == logo).key} 로고'),
         _ => Text(_initials(box), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: C.text2)),
       },
     );
@@ -534,13 +599,14 @@ class _BoxView extends StatelessWidget {
                     Text(_subtitle(box, diagram), style: const TextStyle(fontSize: 12, color: C.muted)),
                   ])
                 : Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-                    Row(spacing: 10, children: [
+                    Row(spacing: 8, children: [
                       _Logo(box),
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(box.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                          Text(box.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                           Text(
                             box.kind == ArchKind.database && image != null ? 'DB · $image' : _subtitle(box, diagram),
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 12, color: C.muted),
                           ),
