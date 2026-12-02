@@ -132,6 +132,68 @@ int? windowsTotalMemory() => using((arena) {
       return _globalMemoryStatusEx(status.cast()) == 0 ? null : (status + 8).cast<Uint64>().value;
     });
 
+/// 이 컴퓨터에서 도는 프로세스의 PID 들. 물어보지 못했으면 빈 목록.
+List<int> windowsProcessIds() => using((arena) {
+      const max = 4096;
+      final ids = arena<Uint32>(max);
+      final bytes = arena<Uint32>();
+      if (_enumProcesses(ids, max * 4, bytes) == 0) return const <int>[];
+      return [for (var i = 0; i < bytes.value ~/ 4; i++) if (ids[i] != 0) ids[i]];
+    });
+
+/// [processId] 의 명령줄과 작업 폴더(프로세스 안의 PEB 에서 읽는다). 열 수 없거나(관리자·다른 사용자),
+/// 32비트 프로세스거나, 읽지 못하면 null. 터미널에서 켠 항목을 작업 폴더로 가려낼 때 쓴다.
+({String commandLine, String cwd})? windowsProcessInfo(int processId) {
+  final process = _openProcess(_processQueryInformation | _processVmRead, 0, processId);
+  if (process == nullptr) return null;
+  try {
+    return using((arena) {
+      // 32비트(WOW64) 프로세스는 64비트 쪽 PEB 의 작업 폴더가 맞지 않을 수 있어 건너뛴다.
+      final wow = arena<Uint64>();
+      if (_ntQueryInformationProcess(process, _processWow64Information, wow.cast(), 8, nullptr) != 0 || wow.value != 0) return null;
+      // PROCESS_BASIC_INFORMATION(64비트): PebBaseAddress 가 오프셋 8.
+      final basic = arena<Uint8>(48);
+      if (_ntQueryInformationProcess(process, 0, basic.cast(), 48, nullptr) != 0) return null;
+      final buf = arena<Uint8>(16);
+      int? read64(int address) => _readProcessMemory(process, Pointer.fromAddress(address), buf.cast(), 8, nullptr) == 0 ? null : buf.cast<Uint64>().value;
+      String? readString(int address) {
+        // UNICODE_STRING(64비트): Length(바이트, USHORT) 오프셋 0, Buffer 오프셋 8.
+        if (_readProcessMemory(process, Pointer.fromAddress(address), buf.cast(), 16, nullptr) == 0) return null;
+        final length = buf.cast<Uint16>().value;
+        final text = arena<Uint16>(length ~/ 2 + 1);
+        if (_readProcessMemory(process, Pointer.fromAddress((buf + 8).cast<Uint64>().value), text.cast(), length, nullptr) == 0) return null;
+        return String.fromCharCodes(text.asTypedList(length ~/ 2));
+      }
+
+      // PEB(64비트) 오프셋 0x20 ProcessParameters → RTL_USER_PROCESS_PARAMETERS 의 CurrentDirectory.DosPath(0x38)·CommandLine(0x70).
+      final params = read64((basic + 8).cast<Uint64>().value + 0x20);
+      if (params == null) return null;
+      final cwd = readString(params + 0x38), commandLine = readString(params + 0x70);
+      return cwd == null || commandLine == null ? null : (commandLine: commandLine, cwd: cwd);
+    });
+  } finally {
+    _closeHandle(process);
+  }
+}
+
+/// [processId] 프로세스 하나의 누적 CPU 시간과 메모리(작업 집합). 열 수 없으면 null.
+({Duration cpu, int memory})? windowsProcessUsage(int processId) {
+  final process = _openProcess(_processQueryLimitedInformation, 0, processId);
+  if (process == nullptr) return null;
+  try {
+    return using((arena) {
+      // FILETIME(100ns) 네 개: 만든 시각, 끝난 시각, 커널, 사용자.
+      final times = arena<Uint64>(4);
+      if (_getProcessTimes(process, times.cast(), (times + 1).cast(), (times + 2).cast(), (times + 3).cast()) == 0) return null;
+      final counters = arena<Uint8>(_memoryCountersSize);
+      if (_getProcessMemoryInfo(process, counters.cast(), _memoryCountersSize) == 0) return null;
+      return (cpu: Duration(microseconds: (times[2] + times[3]) ~/ 10), memory: (counters + 16).cast<Uint64>().value);
+    });
+  } finally {
+    _closeHandle(process);
+  }
+}
+
 /// [process] 의 부모 PID. 물어보지 못했으면 null.
 int? _parentPid(Pointer<Void> process) {
   // PROCESS_BASIC_INFORMATION(64비트): ... UniqueProcessId(오프셋 32), InheritedFromUniqueProcessId(40). 48바이트.
@@ -147,6 +209,9 @@ int? _parentPid(Pointer<Void> process) {
 const _processTerminate = 0x0001;
 const _processSetQuota = 0x0100;
 const _processQueryLimitedInformation = 0x1000;
+const _processQueryInformation = 0x0400;
+const _processVmRead = 0x0010;
+const _processWow64Information = 26;
 const _jobObjectQuery = 0x0004;
 const _jobObjectTerminate = 0x0008;
 const _stillActive = 259;
@@ -180,6 +245,13 @@ final _ntQueryInformationProcess = DynamicLibrary.open('ntdll.dll').lookupFuncti
     int Function(Pointer<Void>, int, Pointer<Void>, int, Pointer<Uint32>)>('NtQueryInformationProcess');
 final _getProcessMemoryInfo = _kernel32.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Void>, Uint32),
     int Function(Pointer<Void>, Pointer<Void>, int)>('K32GetProcessMemoryInfo');
+final _enumProcesses = _kernel32.lookupFunction<Int32 Function(Pointer<Uint32>, Uint32, Pointer<Uint32>),
+    int Function(Pointer<Uint32>, int, Pointer<Uint32>)>('K32EnumProcesses');
+final _readProcessMemory = _kernel32.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Void>, Pointer<Void>, IntPtr, Pointer<IntPtr>),
+    int Function(Pointer<Void>, Pointer<Void>, Pointer<Void>, int, Pointer<IntPtr>)>('ReadProcessMemory');
+final _getProcessTimes = _kernel32.lookupFunction<
+    Int32 Function(Pointer<Void>, Pointer<Void>, Pointer<Void>, Pointer<Void>, Pointer<Void>),
+    int Function(Pointer<Void>, Pointer<Void>, Pointer<Void>, Pointer<Void>, Pointer<Void>)>('GetProcessTimes');
 final _globalMemoryStatusEx =
     _kernel32.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('GlobalMemoryStatusEx');
 final _closeHandle =

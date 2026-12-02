@@ -15,12 +15,19 @@
 
 ---
 
+## 포폴링 저장소를 등록하면 `app`뿐 아니라 `ai`·`runner`·`project` 등 모든 폴더가 실행 항목으로 뜸
+
+- **날짜:** 2026-12-02
+- **문제:** 포폴링 저장소 자체를 등록하면 실행 항목이 9개(`ai`·`app`·`catalog`·`checks`·`compose`·`core`·`project`·`runner` 등) 생기고, 모두 `flutter run`이다. `app` 말고는 켜면 실패한다. 한 줄 설명에도 README 맨 위 HTML(`<p align="center"> <picture> …`)이 그대로 들어갔다.
+- **원인:** 등록 분석이 `pubspec.yaml`에 `flutter` 의존성만 있으면 실행할 수 있는 앱으로 봤다. 이 저장소는 기능마다 Flutter 패키지로 나뉘어 있어 폴더마다 `pubspec.yaml`이 있지만, OS 폴더(`macos/`·`windows/` 등)가 있는 건 `app/`뿐이고 나머지는 라이브러리다. 한 줄 설명은 README 첫 줄을 HTML인지 보지 않고 가져왔다.
+- **해결:** `project/lib/src/discovery/rules/parts_rule.dart`: OS 폴더가 있는 Flutter 폴더만 `PartRole.app`으로, 나머지는 `PartRole.other`로 분류하고, `services_rule.dart`는 `app`인 폴더에만 `flutter run` 항목을 만든다. README의 HTML 줄은 건너뛴다. 이미 저장된 `popoling.yaml`은 규칙을 바꿔도 그대로라, 이 저장소 것은 `app` 하나·README 문장으로 직접 고쳤다(옛 파일은 `popoling.yaml.bak`). 그 전에 등록한 다른 프로젝트도 다시 분석하거나 직접 고쳐야 한다.
+
 ## 터미널에서 직접 켠 Flutter 앱을 포폴링이 `중지`로 보이고 [시작]하면 하나 더 뜸
 
 - **날짜:** 2026-12-02
 - **문제:** 프로젝트 폴더(`app/`)에서 터미널로 `flutter run -d mac`을 켜 둔 채 포폴링을 보면 항목·머리·개발 홈 카드가 모두 `중지`다. [시작]·[전체 실행]을 누르면 같은 앱이 하나 더 뜬다.
 - **원인:** 포폴링은 "이미 켜져 있다"를 포트로만 알았다(`PortProbe.whoUses`). Flutter 데스크톱 앱 항목은 포트가 없어 검사할 게 없었고, 포폴링이 띄운 프로세스(`_running`)만 켜진 것으로 셌다. 터미널에서 친 명령은 `ps`에 `dart … flutter_tools.snapshot run -d mac`처럼 보여 설정의 `flutter run`과 글자로 같지도 않다.
-- **해결:** `runner/lib/src/process/posix_process_launcher.dart`의 `findRunning`: `ps -axo pid=,args=`에서 명령 이름이 들어 있고 설정의 나머지 인자가 순서대로 있는 프로세스를 고른 뒤(`looksLike`), `lsof -a -d cwd`로 작업 폴더가 항목 폴더와 같은 것만 남긴다. `runner_orchestrator.dart`가 포트 없는 항목을 시작하기 전과 `checkExternal`·`recheckOutside`(앱을 켤 때, 개발 홈·프로젝트 화면 새로고침 `Cmd R`·`F5`)에서 이를 불러, 찾으면 새로 띄우지 않고 `준비 완료`로 알린다(화면은 `이미 켜져 있음 · 터미널`과 PID, 끄는 버튼 없음). Windows는 다른 프로세스의 작업 폴더를 쉽게 못 읽어 아직 찾지 않는다(`windows_process_launcher.dart`의 `shortcut:`). 개발 홈 단축키는 `core/`의 `OutsideRunCheck`로 `catalog/`가 부른다.
+- **해결:** `runner/lib/src/process/posix_process_launcher.dart`의 `findRunning`: `ps -axo pid=,args=`에서 명령 이름이 들어 있고 설정의 나머지 인자가 순서대로 있는 프로세스를 고른 뒤(`looksLike`), `lsof -a -d cwd`로 작업 폴더가 항목 폴더와 같은 것만 남긴다. `runner_orchestrator.dart`가 포트 없는 항목을 시작하기 전과 `checkExternal`·`recheckOutside`(앱을 켤 때, 개발 홈·프로젝트 화면 새로고침 `Cmd R`·`F5`)에서 이를 불러, 찾으면 새로 띄우지 않고 `준비 완료`로 알린다(화면은 `이미 켜져 있음 · 터미널`과 PID, 끄는 버튼 없음). Windows는 처음엔 찾지 않았다가(12/2) `windows_job.dart`의 `windowsProcessInfo`로 프로세스 안의 PEB에서 명령줄·작업 폴더를 읽어 같은 규칙으로 찾는다(관리자·다른 사용자·32비트 프로세스는 건너뜀). 개발 홈 단축키는 `core/`의 `OutsideRunCheck`로 `catalog/`가 부른다.
 
 ## macOS CI에서 "앱 쪽 파이프가 끊겨도 중계와 서비스는 계속 돈다"가 가끔 실패
 
