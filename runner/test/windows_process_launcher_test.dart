@@ -158,4 +158,46 @@ void main() {
       expect(await launcher.attach(pid: p.pid, startedAt: p.startedAt, jobName: p.jobName), isA<Gone>());
     });
   });
+
+  group('터미널에서 켠 항목 (PEB 의 명령줄·작업 폴더)', () {
+    Future<Process> outside(List<String> command, String folder) async {
+      final p = await Process.start(command.first, command.sublist(1), workingDirectory: folder);
+      addTearDown(() => Process.runSync('taskkill', ['/PID', '${p.pid}', '/T', '/F']));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      return p;
+    }
+
+    test('findRunning: 같은 폴더에서 켠 같은 명령의 PID, 다른 폴더나 다른 인자면 null', () async {
+      final other = Directory.systemTemp.createTempSync('popoling_win_other_');
+      addTearDown(() => other.deleteSync(recursive: true));
+      final p = await outside(['ping', '-n', '417', '127.0.0.1'], dir.path);
+      expect(await launcher.findRunning(['ping', '-n', '417', '127.0.0.1'], workingDirectory: dir.path), p.pid);
+      expect(await launcher.findRunning(['ping', '-n', '417', '127.0.0.1'], workingDirectory: other.path), isNull);
+      expect(await launcher.findRunning(['ping', '-n', '418', '127.0.0.1'], workingDirectory: dir.path), isNull);
+    });
+
+    test('findRunning: cmd.exe 와 그 자식이 함께 맞으면 일하는 자식을 고른다 (PowerShell 에서 flutter.bat)', () async {
+      final shell = await outside(['cmd', '/d', '/c', 'ping -n 419 127.0.0.1'], dir.path);
+      final found = await launcher.findRunning(['ping', '-n', '419', '127.0.0.1'], workingDirectory: dir.path);
+      expect(found, isNotNull);
+      expect(found, isNot(shell.pid));
+    });
+
+    test('usageOf: 그 PID 의 메모리를 읽고, 없는 PID 면 null', () async {
+      final p = await outside(['ping', '-n', '420', '127.0.0.1'], dir.path);
+      expect((await launcher.usageOf(p.pid))!.memory, greaterThan(0));
+      expect(await launcher.usageOf(999999), isNull);
+    });
+
+    test('endOutside: 강제 종료는 그 PID 를 끄고, 없는 PID 여도 예외를 던지지 않는다', () async {
+      final shell = await outside(['cmd', '/d', '/c', 'ping -n 421 127.0.0.1'], dir.path);
+      final child = await launcher.findRunning(['ping', '-n', '421', '127.0.0.1'], workingDirectory: dir.path);
+      await launcher.endOutside(child!, force: true);
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(await launcher.findRunning(['ping', '-n', '421', '127.0.0.1'], workingDirectory: dir.path), anyOf(isNull, shell.pid),
+          reason: '자식 ping 은 꺼진다');
+      await launcher.endOutside(999999, force: false);
+    });
+  });
 }
+

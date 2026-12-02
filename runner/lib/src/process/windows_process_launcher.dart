@@ -19,17 +19,46 @@ class WindowsProcessLauncher implements ProcessLauncher {
 
   final String relay;
 
-  /// shortcut: Windows 는 다른 프로세스의 작업 폴더를 쉽게 못 읽어 찾지 않는다(중복 실행을 막지 못함). 명령줄만으로 찾으면 다른 프로젝트를 잘못 막는다. 필요해지면 PEB 를 읽는 FFI 로 올린다.
+  /// 실행 중인 프로세스마다 PEB 에서 명령줄·작업 폴더를 읽어, 작업 폴더가 같고 명령이 맞는([looksLike]) 것을 고른다.
+  /// 열 수 없는 프로세스(관리자·다른 사용자·32비트)는 건너뛴다. PowerShell 에서 켜면 `cmd.exe /c flutter.bat run` 과
+  /// 그 자식 `dart.exe … run` 이 함께 맞으니, 실제로 일하는 쪽(cmd.exe 가 아닌 것)을 먼저 고른다.
   @override
-  Future<int?> findRunning(List<String> command, {required String workingDirectory}) async => null;
+  Future<int?> findRunning(List<String> command, {required String workingDirectory}) async {
+    try {
+      final want = _folder(_longPath(workingDirectory));
+      int? shell;
+      for (final id in windowsProcessIds()) {
+        if (id == pid) continue;
+        final info = windowsProcessInfo(id);
+        // 폴더를 긴 이름으로 바꾸는 건 비싸니 명령이 맞는 것만 바꾼다.
+        if (info == null || !looksLike(info.commandLine, command) || _folder(_longPath(info.cwd)) != want) continue;
+        if (!_isCmd(info.commandLine)) return id;
+        shell ??= id;
+      }
+      return shell;
+    } catch (_) {
+      return null;
+    }
+  }
 
-  /// [findRunning] 이 찾지 않으니 잴 것도 없다.
+  /// [findRunning] 으로 찾은 PID 하나의 사용량. Job 밖이라 자식(예: `flutter run` 이 띄운 앱)은 들어가지 않는다.
   @override
-  Future<GroupUsage?> usageOf(int pid) async => null;
+  Future<GroupUsage?> usageOf(int pid) async {
+    try {
+      return windowsProcessUsage(pid);
+    } catch (_) {
+      return null;
+    }
+  }
 
-  /// [findRunning] 이 찾지 않으니 끌 것도 없다.
+  /// `/T` 로 그 PID 와 자식까지 끈다. 자식만 내려가니 터미널(부모)은 꺼지지 않고, 자식을 두면 `flutter run` 이 띄운 앱이 남는다.
+  /// 정상 종료(`/F` 없이)는 창에 닫기 요청이라 창 없는 콘솔 프로그램은 대개 안 꺼지고, 그러면 화면이 강제 종료를 다시 묻는다.
   @override
-  Future<void> endOutside(int pid, {required bool force}) async {}
+  Future<void> endOutside(int pid, {required bool force}) async {
+    try {
+      await Process.run('taskkill', ['/PID', '$pid', '/T', if (force) '/F']);
+    } catch (_) {} // 실행기가 다시 찾아 보고 판단한다
+  }
 
   @override
   Future<AttachResult> attach({required int pid, required DateTime startedAt, String? jobName}) async {
@@ -219,5 +248,24 @@ class _AttachedProcess implements RunningProcess {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
     return const StopResult(forced: true);
+  }
+}
+
+/// 경로 비교용: 끝의 `\` 를 떼고 대소문자를 무시한다(Windows 경로는 대소문자를 가리지 않는다).
+String _folder(String path) => path.replaceAll('/', r'\').replaceFirst(RegExp(r'\\+$'), '').toLowerCase();
+
+/// 명령줄 첫 칸(실행 파일)이 `cmd.exe` 인가.
+bool _isCmd(String commandLine) {
+  final line = commandLine.trimLeft();
+  final first = line.startsWith('"') ? line.substring(1).split('"').first : line.split(RegExp(r'\s')).first;
+  return const {'cmd', 'cmd.exe'}.contains(first.split(RegExp(r'[\\/]')).last.toLowerCase());
+}
+
+/// 짧은 이름(`RUNNER~1`)·바로가기를 풀어 긴 실제 경로로. 프로세스 안에는 켤 때 준 경로가 그대로 적혀 있어 양쪽을 같게 맞춰야 한다. 못 풀면 그대로.
+String _longPath(String path) {
+  try {
+    return Directory(path).resolveSymbolicLinksSync();
+  } catch (_) {
+    return path;
   }
 }
