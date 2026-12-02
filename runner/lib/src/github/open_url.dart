@@ -23,3 +23,17 @@ Future<void> openFileWithDefaultApp(String path) async {
   }
   if (r.exitCode != 0) throw ProcessException(Platform.isMacOS ? 'open' : 'rundll32', [path], '${r.stderr}', r.exitCode);
 }
+
+/// 폴더를 OS 파일 관리자(Finder·탐색기)로 연다. 셸을 거치지 않고 인자 배열로 넘긴다. 열지 못하면 예외를 던져 화면이 안내하게 한다.
+Future<void> openFolderInFileManager(String path) async {
+  if (!await Directory(path).exists()) throw FileSystemException('폴더가 없어요', path);
+  if (Platform.isMacOS) {
+    final r = await Process.run('open', [path]);
+    if (r.exitCode != 0) throw ProcessException('open', [path], '${r.stderr}', r.exitCode);
+  } else if (Platform.isWindows) {
+    await Process.run('explorer', [path]); // 탐색기는 잘 열려도 종료 코드가 1 이라 코드를 보지 않는다
+  } else {
+    throw UnsupportedError('이 OS에서는 폴더 열기를 지원하지 않아요');
+  }
+}
+

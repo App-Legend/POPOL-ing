@@ -34,7 +34,7 @@ Registry buildRegistry({bool demo = _demo}) {
   qa.register(app);
   catalog.register(app);
   ai.register(app);
-  app.provide<ProjectPanels>(projectPanels(app));
+  app.provide<ProjectPanels>(projectPanels(app, openUrl: runner.openUrl));
   app.provide<AppSettingsPanels>(AppSettingsPanels(github: (_) => runner.gitHubSettings(app)));
   if (demo) _registerDemo(app);
   return app;
