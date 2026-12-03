@@ -6,6 +6,7 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
 import '../git/git_adapter.dart';
+import '../github/open_url.dart';
 import '../log/log_store.dart';
 import '../orchestrator/compose_rebuild.dart';
 import '../orchestrator/runner_orchestrator.dart';
@@ -38,6 +39,7 @@ class DashboardScreen extends StatefulWidget {
     this.qa,
     this.fileHistory,
     this.runFlow,
+    this.openFolder = openFolderInFileManager,
     this.usage,
     this.forget,
     this.unknownPid,
@@ -78,6 +80,9 @@ class DashboardScreen extends StatefulWidget {
 
   /// 홈 카드와 같이 쓰는 [전체 실행] 앞단. 없으면 이 화면이 따로 만든다(테스트).
   final RunnerRunFlow? runFlow;
+
+  /// 프로젝트 폴더를 파일 탐색기로 연다(머리·오른쪽 띠의 폴더 아이콘).
+  final Future<void> Function(String folder) openFolder;
 
   /// 머리의 사용량 패널(FR-21). 없으면 [사용량] 버튼을 숨긴다.
   final UsageTracker? usage;
@@ -459,6 +464,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: AppPage(
       crumbs: const [],
       header: _head(p, states, anyUp, allBusy),
+      side: MediaQuery.sizeOf(context).width < _railBelow ? null : _folderRail(p),
       children: [
         if (alerts.isNotEmpty) Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: alerts),
         if (_tab == 0) ...[
@@ -517,63 +523,112 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return k > 0 ? MascotPose.running2 : MascotPose.resting;
   }
 
+  /// 이 폭보다 좁으면 캐릭터를 숨기고 여백·버튼을 줄인다. 제목 줄·왼쪽 메뉴(224)를 뺀 본문 폭이 기준이다.
+  static const _narrowBelow = 640.0;
+
+  /// 이 폭보다 좁으면 오른쪽 띠(폴더 열기)를 두지 않고 머리의 버튼 줄로 옮긴다.
+  static const _railBelow = 960.0;
+
   Widget _head(Project p, List<ItemState> states, bool anyUp, bool allBusy) {
     final summary = projectSummary(states, dockerDown: _dockerDown, configBroken: _configBroken);
     final about = p.config?.about;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(32, 16, 32, 0),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: InkWell(
-            onTap: () => go(context, '/home'),
-            child: const Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.chevron_left, size: 16, color: C.text2),
-              Text('내 프로젝트', style: TextStyle(fontSize: 13, color: C.text2)),
-            ]),
-          ),
+    return LayoutBuilder(builder: (context, box) {
+      final narrow = box.maxWidth < _narrowBelow;
+      final railInHead = MediaQuery.sizeOf(context).width < _railBelow;
+      final pad = narrow ? 16.0 : 32.0;
+      final nameStyle = TextStyle(fontSize: _folded || narrow ? 20 : 24, fontWeight: FontWeight.w700);
+      final title = Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: narrow ? box.maxWidth * 0.6 : 520),
+          child: Text(p.name, overflow: TextOverflow.ellipsis, maxLines: 1, style: nameStyle),
         ),
-        Row(crossAxisAlignment: CrossAxisAlignment.center, spacing: 18, children: [
-          if (!_folded) Mascot(_pose(states), size: 72),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
-              Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 520),
-                  child: Text(p.name, overflow: TextOverflow.ellipsis, maxLines: 1, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-                ),
-                StatusChip(summary.label, summary.tone),
-                if (!_folded)
-                  for (final t in about?.stack ?? const <String>[]) Tag(t),
+        StatusChip(summary.label, summary.tone),
+      ]);
+      final actions = Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
+        if (railInHead) _folderButton(p),
+        ..._runButtons(summary, anyUp, allBusy),
+      ]);
+      return Padding(
+        padding: EdgeInsets.fromLTRB(pad, 16, pad, 0),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
+          // 접으면 이름·상태가 [< 내 프로젝트] 줄로 올라오고, 실행·정지 아이콘 버튼은 같은 줄 오른쪽 끝에 둔다.
+          Row(crossAxisAlignment: CrossAxisAlignment.center, spacing: 16, children: [
+            InkWell(
+              onTap: () => go(context, '/home'),
+              child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.chevron_left, size: 16, color: C.text2),
+                Text('내 프로젝트', style: TextStyle(fontSize: 13, color: C.text2)),
               ]),
-              if (!_folded) ..._headDetails(p, states, summary.tone),
-            ]),
-          ),
-          Column(crossAxisAlignment: CrossAxisAlignment.end, spacing: 8, children: [
-            Row(mainAxisSize: MainAxisSize.min, spacing: 18, children: [
-              if (_busy.contains('all') && _control != null)
-                _bigButton('시작 취소', Icons.close, _busy.contains('cancel') ? null : () => _cancelRun(_control!), quiet: true)
-              else if (!anyUp || allBusy)
-                // 모두 터미널에서 켜져 있으면 띄울 게 없다
-                _bigButton('전체 실행', Icons.play_arrow, allBusy || _services.isEmpty || _services.every(_external) ? null : _runAll),
-              // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 [전체 종료]는 테두리형으로(목업 v2 3b).
-              if (anyUp || allBusy)
-                _bigButton('전체 종료', Icons.stop, _busy.contains('stopAll') || _services.isEmpty ? null : _stopAll, quiet: summary.tone == C.bad, hint: _key('.')),
-            ]),
-            if (!_folded)
-              Text('마지막 실행 : ${_summary == null ? '없음' : _time(_summary!.startedAt)}', style: const TextStyle(fontSize: 12.5, color: C.text2)),
+            ),
+            if (_folded) Expanded(child: Align(alignment: Alignment.centerLeft, child: title)) else const Spacer(),
+            if (_folded) actions,
           ]),
-          IconButton(
-            key: const ValueKey('fold-head'),
-            tooltip: _folded ? '머리 펼치기' : '머리 접기',
-            icon: Icon(_folded ? Icons.expand_more : Icons.expand_less, color: C.text2),
-            onPressed: () => setState(() => _folded = !_folded),
+          if (!_folded)
+            Row(crossAxisAlignment: CrossAxisAlignment.center, spacing: 18, children: [
+              if (!narrow) Mascot(_pose(states), size: 72),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
+                  Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    title,
+                    for (final t in about?.stack ?? const <String>[]) Tag(t),
+                  ]),
+                  ..._headDetails(p, states, summary.tone),
+                ]),
+              ),
+              Column(crossAxisAlignment: CrossAxisAlignment.end, spacing: 8, children: [
+                actions,
+                Text('마지막 실행 : ${_summary == null ? '없음' : _time(_summary!.startedAt)}', style: const TextStyle(fontSize: 12.5, color: C.text2)),
+              ]),
+            ]),
+          // 탭 메뉴와 프로젝트 소개 사이, 가운데
+          Center(
+            child: IconButton(
+              key: const ValueKey('fold-head'),
+              tooltip: _folded ? '머리 펼치기' : '머리 접기',
+              visualDensity: VisualDensity.compact,
+              icon: Icon(_folded ? Icons.expand_more : Icons.expand_less, color: C.text2),
+              onPressed: () => setState(() => _folded = !_folded),
+            ),
           ),
+          // 탭이 많아 좁아지면 옆으로 민다
+          SingleChildScrollView(scrollDirection: Axis.horizontal, child: _tabBar()),
         ]),
-        _tabBar(),
-      ]),
-    );
+      );
+    });
   }
+
+  /// 실행 전에는 재생 아이콘, 실행 중에는 정지(사각형) 아이콘. 글자는 툴팁·스크린 리더용 이름으로 둔다.
+  /// 전체 실행을 기다리는 중에는 [시작 취소]와 정지를 함께 둔다(최신 코드를 받는 중에도 멈출 수 있게).
+  List<Widget> _runButtons(({String label, (Color, Color) tone}) summary, bool anyUp, bool allBusy) {
+    final cancel = _busy.contains('all') && _control != null;
+    return [
+      if (cancel) _iconAction('시작 취소', Icons.close, _busy.contains('cancel') ? null : () => _cancelRun(_control!), quiet: true),
+      if (anyUp || allBusy)
+        // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 정지는 테두리형으로(목업 v2 3b).
+        _iconAction('전체 종료', Icons.stop, _busy.contains('stopAll') || _services.isEmpty ? null : _stopAll, quiet: summary.tone == C.bad, hint: _key('.'))
+      else
+        // 모두 터미널에서 켜져 있으면 띄울 게 없다
+        _iconAction('전체 실행', Icons.play_arrow, _services.isEmpty || _services.every(_external) ? null : _runAll),
+    ];
+  }
+
+  /// 프로젝트 폴더를 파일 탐색기(Finder)로 연다. 화면을 벗어나면 같이 사라진다.
+  Widget _folderButton(Project p) => IconButton(
+        key: const ValueKey('open-folder'),
+        tooltip: '프로젝트 폴더 열기',
+        icon: const Icon(Icons.folder_open_outlined, color: C.text2),
+        onPressed: () => _run('folder', () => widget.openFolder(p.folderPath)),
+      );
+
+  /// 오른쪽 끝 띠(넓은 창). 폴더 열기 아이콘을 둔다.
+  Widget _folderRail(Project p) => Container(
+        key: const ValueKey('folder-rail'),
+        width: 56,
+        padding: const EdgeInsets.only(top: 12),
+        decoration: const BoxDecoration(color: C.surface, border: Border(left: BorderSide(color: C.border))),
+        alignment: Alignment.topCenter,
+        child: _folderButton(p),
+      );
 
   /// 머리를 펼쳤을 때만 보이는 줄들: 최신 코드 알림·상태 문장·요약·저장소·메모.
   List<Widget> _headDetails(Project p, List<ItemState> states, (Color, Color) tone) {
@@ -618,36 +673,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ];
   }
 
-  static Widget _bigButton(String label, IconData icon, VoidCallback? onPressed, {bool quiet = false, String? hint}) {
+  /// 실행·정지·취소 아이콘 버튼. [label] 은 툴팁과 스크린 리더 이름이다(색·그림만으로 구분하지 않는다).
+  static Widget _iconAction(String label, IconData icon, VoidCallback? onPressed, {bool quiet = false, String? hint}) {
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(8));
-    const text = TextStyle(fontFamily: bodyFont, fontSize: 15, fontWeight: FontWeight.w600);
-    // 단축키는 버튼 글자 옆에 옅게
-    final Widget title = hint == null
-        ? Text(label)
-        : Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
-            Text(label),
-            Opacity(opacity: 0.7, child: Text(hint, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500))),
-          ]);
-    return quiet
-        ? OutlinedButton.icon(
+    const size = Size(46, 46);
+    final button = quiet
+        ? IconButton.outlined(
             onPressed: onPressed,
-            icon: Icon(icon, size: 16),
-            label: title,
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(0, 46),
-              padding: const EdgeInsets.symmetric(horizontal: 22),
-              shape: shape,
-              foregroundColor: C.text,
-              side: const BorderSide(color: C.borderStrong),
-              textStyle: text,
-            ),
+            icon: Icon(icon, size: 22),
+            style: IconButton.styleFrom(minimumSize: size, shape: shape, foregroundColor: C.text, side: const BorderSide(color: C.borderStrong)),
           )
-        : FilledButton.icon(
-            onPressed: onPressed,
-            icon: Icon(icon, size: 18),
-            label: title,
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 46), padding: const EdgeInsets.symmetric(horizontal: 22), shape: shape, textStyle: text),
-          );
+        : IconButton.filled(onPressed: onPressed, icon: Icon(icon, size: 24), style: IconButton.styleFrom(minimumSize: size, shape: shape));
+    return Semantics(label: label, button: true, excludeSemantics: true, child: Tooltip(message: hint == null ? label : '$label ($hint)', child: button));
   }
 
   /// 머리 요약 문장. 예: `4개 중 3개 준비 완료 · web 항목을 시작하지 못했어요`. 모두 꺼져 있으면 상태 칩 `중지`로 충분해 null.
