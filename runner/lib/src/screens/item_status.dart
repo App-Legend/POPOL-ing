@@ -5,10 +5,10 @@ import 'package:popoling_core/ui.dart';
 /// 상태 칩. 색만으로 구분하지 않게 라벨을 함께 쓴다(기획서 §6 라벨).
 StatusChip stateChip(ItemState state) => switch (state) {
       ItemState.stopped => const StatusChip('중지', C.idle),
-      ItemState.starting => const StatusChip('시작 중', C.warn),
-      ItemState.running => const StatusChip('실행 중 · 준비 대기', C.warn),
+      ItemState.starting => const StatusChip('시작 중', C.warn, loading: true),
+      ItemState.running => const StatusChip('실행 중 · 준비 대기', C.warn, loading: true),
       ItemState.ready => const StatusChip('준비 완료', C.ok),
-      ItemState.stopping => const StatusChip('종료 중', C.warn),
+      ItemState.stopping => const StatusChip('종료 중', C.warn, loading: true),
       ItemState.failed => const StatusChip('실패', C.bad),
       ItemState.connected => const StatusChip('연결됨', C.ok),
       ItemState.disconnected => const StatusChip('연결 안 됨', C.bad),

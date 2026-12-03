@@ -154,7 +154,7 @@ class _ExitDialogState extends State<_ExitDialog> {
   List<Widget> _stoppingBody() => [
         _title('종료하는 중이에요…'),
         const Text('항목이 모두 멈추면 포폴링을 닫아요.', style: TextStyle(fontSize: 14, color: C.text2)),
-        const LinearProgressIndicator(),
+        const Loading('항목을 멈추는 중이에요…'),
       ];
 
   List<Widget> _failedBody(List<String> failed) => [

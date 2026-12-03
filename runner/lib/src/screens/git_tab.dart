@@ -103,7 +103,7 @@ class _GitTabState extends State<GitTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_loaded) return const LinearProgressIndicator();
+    if (!_loaded) return const Loading('Git 정보를 불러오는 중이에요…');
     final s = _status;
     if (s == null) return const Text('이 폴더는 Git 저장소가 아니에요', style: TextStyle(color: C.muted));
     const strong = TextStyle(fontWeight: FontWeight.w700, color: C.text);
