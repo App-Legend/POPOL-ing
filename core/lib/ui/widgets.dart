@@ -201,15 +201,6 @@ class _TitleBar extends StatelessWidget {
             key: const ValueKey('title-bar'),
             height: style.height,
             child: Row(children: [
-              // 창 단추(macOS 신호등)가 있으면 그 바로 옆에, 없으면 사이드바 메뉴 아이콘과 같은 왼쪽 선(22)에 둔다
-              SizedBox(width: style.inset > 0 ? style.inset + 6 : 22),
-              InkWell(
-                onTap: onLogo,
-                child: const Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
-                  Logo(size: 16),
-                  Text('포폴링', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white)),
-                ]),
-              ),
               const Spacer(),
               ValueListenableBuilder(valueListenable: action, builder: (_, w, _) => w ?? const SizedBox.shrink()),
               const SizedBox(width: 8),
@@ -255,9 +246,8 @@ class _SideMenu extends StatelessWidget {
       width: 224,
       padding: const EdgeInsets.fromLTRB(10, 14, 10, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        // 제목 줄이 있으면 로고는 거기에 있다(목업 v2).
-        if (TitleBarScope.of(context) == null)
-          InkWell(
+        // 로고는 제목 줄이 아니라 사이드바 맨 위에 둔다(제목 줄에 두면 혼자 떠 보인다).
+        InkWell(
             onTap: () => nav().popUntil((r) => r.isFirst),
             child: const Padding(
               padding: EdgeInsets.fromLTRB(12, 2, 12, 10),
