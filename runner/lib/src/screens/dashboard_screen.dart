@@ -10,11 +10,11 @@ import '../log/log_store.dart';
 import '../orchestrator/compose_rebuild.dart';
 import '../orchestrator/runner_orchestrator.dart';
 import '../usage/usage_tracker.dart';
-import 'command_change_dialog.dart';
 import 'health_section.dart';
 import 'item_log_view.dart';
 import 'item_status.dart';
 import 'project_summary.dart';
+import 'run_flow.dart';
 
 /// 3. 프로젝트 화면(목업 v2): 머리·알림 줄·실행 흐름·탭. 카탈로그의 [열기]가 `arguments` 로 프로젝트 ID 를 넘긴다.
 ///
@@ -37,6 +37,7 @@ class DashboardScreen extends StatefulWidget {
     this.setupPanels = const ProjectSetupPanels(),
     this.qa,
     this.fileHistory,
+    this.runFlow,
     this.usage,
     this.forget,
     this.unknownPid,
@@ -75,6 +76,9 @@ class DashboardScreen extends StatefulWidget {
   /// pull 뒤 바뀐 명령 확인 창에 popoling.yaml 을 바꾼 커밋을 보여 준다(#103). 없으면 커밋 없이 묻는다.
   final FileHistory? fileHistory;
 
+  /// 홈 카드와 같이 쓰는 [전체 실행] 앞단. 없으면 이 화면이 따로 만든다(테스트).
+  final RunnerRunFlow? runFlow;
+
   /// 머리의 사용량 패널(FR-21). 없으면 [사용량] 버튼을 숨긴다.
   final UsageTracker? usage;
 
@@ -110,8 +114,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   GitStatus? _git;
   final _reasons = <ItemRef, String?>{};
 
-  /// 마지막으로 명령을 확인받은 상태의 설정. 최신 코드를 받아 명령이 바뀌면 바뀐 줄을 보여 주는 데 쓴다(#103).
-  ProjectConfig? _confirmedConfig;
+  late final RunnerRunFlow _runFlow = widget.runFlow ??
+      RunnerRunFlow(runner: () => widget.runner, projects: () => widget.projects, fileHistory: () => widget.fileHistory);
 
   /// 실패한 항목 → 로그 파일 위치.
   final _logFiles = <ItemRef, String>{};
@@ -171,7 +175,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     widget.usage?.viewing = _viewing; // 제목 줄 사용량 카드가 이 프로젝트를 맨 위에 둔다
     _projectSub = widget.projects.watchProjects().listen((all) {
       final p = all.where((p) => p.id == _id).firstOrNull;
-      if (p != null && !p.configIssues.any((i) => i.isUnconfirmedCommands)) _confirmedConfig = p.config;
+      if (p != null) _runFlow.remember(p);
       setState(() {
         _project = p;
         _loadError = p == null ? '목록에 없는 프로젝트예요: $_id' : null;
@@ -244,35 +248,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _runAll() => _run('all', () async {
-        if (await _askCommands() == false) return;
-        var s = await widget.runner.runAll(_id);
-        if (!mounted) return;
+        final s = await _runFlow.runAll(context, _id);
+        if (s == null || !mounted) return; // [취소]면 아무것도 띄우지 않았다
         setState(() => _summary = s);
         if (_project case final p?) unawaited(_loadGit(p.folderPath));
-        // 실행 전에 받은 코드에서 명령이 바뀌어 아무것도 띄우지 않았으면, 묻고 확인하면 다시 실행한다(#103)
-        if (s.items.every((r) => r.outcome == ItemOutcome.skipped) && await _askCommands() == true) {
-          s = await widget.runner.runAll(_id);
-          if (mounted) setState(() => _summary = s);
-        }
       });
-
-  /// 실행할 명령을 아직 확인받지 않았으면 확인 창으로 묻고, 확인하면 기록한다.
-  /// 확인하면 true, [취소]면 false, 물을 것이 없으면 null.
-  /// 명령 확인을 기록할 수 없는 저장소(데모 모드의 가짜)면 묻지 않는다(실행기가 설정 문제로 알린다).
-  Future<bool?> _askCommands() async {
-    final sync = switch (widget.projects) {
-      final ConfigFileSync s => s,
-      _ => null,
-    };
-    if (sync == null) return null;
-    final now = await widget.projects.getProject(_id);
-    if (!now.configIssues.any((i) => i.isUnconfirmedCommands)) return null;
-    if (now.configIssues.any((i) => !i.isUnconfirmedCommands)) return null; // 진짜 설정 오류는 실행기가 알린다
-    final commit = await widget.fileHistory?.lastCommit(_id, 'popoling.yaml').catchError((Object _) => null);
-    if (!mounted || !await confirmChangedCommands(context, before: _confirmedConfig, now: now, commit: commit)) return false;
-    await sync.confirmCommands(now); // 그사이 명령이 또 바뀌었으면 예외가 나고 _run 이 알린다
-    return true;
-  }
 
   /// 전체 실행이 최신 코드를 기다리는 중에도 누를 수 있게 따로 막는다.
   Future<void> _stopAll() => _run('stopAll', () async {

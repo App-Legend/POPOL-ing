@@ -106,7 +106,7 @@ class _GitHubSettingsState extends State<GitHubSettings> {
       const Text('연동하면 프로젝트의 Git 탭에서 PR의 CI 결과를 바로 볼 수 있어요. 한 번 연동하면 다시 묻지 않아요.', style: note),
       const Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
         Icon(Icons.lock_outline, size: 16, color: C.muted),
-        Expanded(child: Text('받은 권한(토큰)은 이 컴퓨터의 보안 저장소에만 둬요. [연동 해제]는 이 컴퓨터의 토큰만 지워요.', style: note)),
+        Expanded(child: Text('받은 권한(토큰)은 이 컴퓨터의 보안 저장소에만 둬요. [연동 해제]를 누르면 토큰을 지우고 GitHub에도 그 토큰을 폐기해 달라고 요청해요(인터넷이 끊겨 있으면 이 컴퓨터에서만 지워요).', style: note)),
       ]),
     ]);
   }

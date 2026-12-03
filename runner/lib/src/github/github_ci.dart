@@ -158,8 +158,24 @@ class RunnerGitHubCi implements GitHubCi {
     if (c != null && !c.isCompleted) c.complete();
   }
 
+  /// 이 컴퓨터의 토큰을 지우고, GitHub 에도 그 토큰을 폐기해 달라고 요청한다.
+  /// 폐기 요청(`POST /credentials/revoke`)은 앱 비밀 키 없이 토큰만으로 부를 수 있다. 로그인 없이 부르고 토큰을 보내는 건 폐기할 그 토큰뿐이다.
+  /// 오프라인이어도 로컬 토큰은 지운다. 이때는 GitHub 설정의 승인된 앱에 남을 수 있다.
   @override
-  Future<void> logout() => tokens.delete();
+  Future<void> logout() async {
+    final token = await _token();
+    try {
+      if (token != null) {
+        await _send('POST', _api.resolve('/credentials/revoke'), {'Accept': 'application/vnd.github+json'}, null, {
+          'credentials': [token],
+        });
+      }
+    } on Object {
+      // 연결 실패여도 이 컴퓨터에서는 해제한다
+    } finally {
+      await tokens.delete();
+    }
+  }
 
   @override
   Future<CiReport> pullRequests(String folder) async {

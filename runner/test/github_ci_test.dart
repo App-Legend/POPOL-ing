@@ -24,6 +24,8 @@ class FakeGitHub {
   Map<String, List<Map<String, Object?>>> checks = {};
   Map<int, List<Map<String, Object?>>> annotations = {};
   Map<int, Object> logs = {}; // job 번호 → 로그 원문(String 또는 바이트). 없으면 404
+  Map<String, Object?>? revoked; // 받은 토큰 폐기 요청 본문
+  String? revokeAuth; // 폐기 요청에 붙어 온 Authorization(없어야 한다)
   String? blobAuth; // 로그 파일(리다이렉트 뒤) 요청에 붙어 온 Authorization
 
   Uri get base => Uri.parse('http://${server.address.host}:${server.port}');
@@ -46,6 +48,13 @@ class FakeGitHub {
         ..write(jsonEncode(code == 200
             ? {'merged': true, 'sha': 'm1', 'message': 'Pull Request successfully merged'}
             : {'message': code == 405 ? 'At least 1 approving review is required by reviewers with write access.' : 'Head branch was modified. Review and try the merge again.'}));
+      await q.response.close();
+      return;
+    }
+    if (q.method == 'POST' && path == '/credentials/revoke') {
+      revoked = jsonDecode(await utf8.decoder.bind(q).join()) as Map<String, Object?>;
+      revokeAuth = q.headers.value('authorization');
+      q.response.statusCode = 202;
       await q.response.close();
       return;
     }
@@ -185,6 +194,22 @@ void main() {
   tearDown(() async {
     await gh.server.close(force: true);
     root.deleteSync(recursive: true);
+  });
+
+  test('연동 해제하면 이 컴퓨터의 토큰을 지우고 GitHub 에도 폐기를 요청한다', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    await make().logout();
+    expect(await tokens.read(), isNull);
+    expect(gh.revoked, {'credentials': ['gho_secret123']});
+    expect(gh.revokeAuth, isNull, reason: '폐기 요청은 로그인 없이 보낸다(로그인해서 보내면 GitHub 가 403)');
+  });
+
+  test('연동 해제할 때 인터넷이 끊겨 있어도 이 컴퓨터의 토큰은 지운다', () async {
+    tokens = MemoryTokenStore('gho_secret123');
+    final ci = make();
+    await gh.server.close(force: true);
+    await ci.logout();
+    expect(await tokens.read(), isNull);
   });
 
   group('약속', () {

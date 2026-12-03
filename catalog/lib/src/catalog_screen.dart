@@ -18,11 +18,14 @@ import 'stale_check.dart';
 /// [프로젝트 추가] `/add-project`. 목업 v2 개발 홈.
 /// 카드의 [전체 실행]·[전체 종료]는 [runner] 에 맡기고, 실패하면 카드에 한 줄로 남긴다.
 class CatalogScreen extends StatefulWidget {
-  const CatalogScreen({super.key, required this.projects, required this.runs, required this.runner, this.env, this.qa, this.layout, this.setup, this.clock});
+  const CatalogScreen({super.key, required this.projects, required this.runs, required this.runner, this.runFlow, this.env, this.qa, this.layout, this.setup, this.clock});
 
   final ProjectRepository projects;
   final RunInfoSource runs;
   final Orchestrator runner;
+
+  /// 프로젝트 화면과 같은 [전체 실행] 앞단(명령 확인 → 실행). 없으면 [runner] 를 바로 부른다.
+  final RunFlow? runFlow;
 
   /// 오래된 카드의 [실행 점검](FR-17)에 쓴다. 둘 중 하나라도 없으면 그 카드도 [전체 실행]만 보인다.
   final EnvChecker? env;
@@ -54,6 +57,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   /// 전체 실행·종료를 기다리는 프로젝트 ID → 종료 중인지.
   final Map<String, bool> _busy = {};
+
+  /// [시작 취소]를 누른 프로젝트 ID. 실행이 끝나면 지운다.
+  final Set<String> _cancelRequested = {};
 
   /// 마지막 전체 실행·종료에서 생긴 문제(프로젝트 ID → 한 줄). 그 카드에서 다시 누르면 지운다.
   final Map<String, String> _problems = {};
@@ -112,9 +118,13 @@ class _CatalogScreenState extends State<CatalogScreen> {
       _requestFailed.remove(p.id);
     });
     String? problem;
+    var cancelled = false; // 명령 확인 [취소] 또는 [시작 취소]
     try {
-      final summary = stop ? await widget.runner.stopAll(p.id) : await widget.runner.runAll(p.id);
-      problem = runProblemText(summary, stopping: stop);
+      final summary = stop
+          ? await widget.runner.stopAll(p.id)
+          : await (widget.runFlow?.runAll(context, p.id) ?? widget.runner.runAll(p.id));
+      cancelled = summary == null || _cancelRequested.remove(p.id);
+      if (!cancelled) problem = runProblemText(summary, stopping: stop);
     } catch (e) {
       final what = stop ? '멈추지' : '실행하지';
       problem = e is PopolingException ? '$what 못했어요. ${e.message}' : '$what 못했어요.';
@@ -125,9 +135,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
       _busy.remove(p.id);
       if (problem != null) _problems[p.id] = problem;
     });
-    if (problem == null) {
+    if (cancelled) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('${p.name}: 시작을 취소했어요.')));
+    } else if (problem == null) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('${p.name}: ${stop ? '모두 멈췄어요.' : '모두 실행됐어요.'}')));
     }
+  }
+
+  /// [시작 취소]: 이번 전체 실행이 시작한 항목까지 멈춘다. 프로젝트 화면의 같은 버튼과 같은 동작이다.
+  Future<void> _cancelRun(Project p, RunControl control) async {
+    _cancelRequested.add(p.id);
+    await control.cancelRun(p.id);
   }
 
   /// 오래된 프로젝트 [실행 점검]: 환경 점검 → 전체 실행 → 헬스체크. 통과하면 알림, 아니면 카드에 한 줄.
@@ -524,6 +542,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final canCheck = widget.env != null && widget.qa != null;
     return switch (_busy[p.id]) {
       true => const Btn('멈추는 중…', onPressed: null),
+      false when widget.runner is RunControl => Btn('시작 취소', onPressed: () => _cancelRun(p, widget.runner as RunControl)),
       false => const Btn('시작하는 중…', onPressed: null),
       null when running => Btn('전체 종료', onPressed: () => _runAll(p, stop: true)),
       null when stale && canCheck => Btn('실행 점검', onPressed: () => _staleCheck(p)),

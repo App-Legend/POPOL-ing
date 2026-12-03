@@ -28,6 +28,7 @@ void register(AppRegistry app) {
       projects: app.read<ProjectRepository>(),
       runs: _runInfo(app),
       runner: app.read<Orchestrator>(),
+      runFlow: _tryRead<RunFlow>(app),
       env: _tryRead<EnvChecker>(app),
       qa: _tryRead<QaRunner>(app),
       setup: _tryRead<ProjectSetupPanels>(app),

@@ -201,7 +201,8 @@ class _TitleBar extends StatelessWidget {
             key: const ValueKey('title-bar'),
             height: style.height,
             child: Row(children: [
-              SizedBox(width: style.inset + 14),
+              // 창 단추(macOS 신호등)가 있으면 그 바로 옆에, 없으면 사이드바 메뉴 아이콘과 같은 왼쪽 선(22)에 둔다
+              SizedBox(width: style.inset > 0 ? style.inset + 6 : 22),
               InkWell(
                 onTap: onLogo,
                 child: const Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [

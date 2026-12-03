@@ -83,6 +83,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   /// 진행 중인 전체 실행의 [시작 취소]. 누르면 완료한다.
   final _cancelRuns = <String, Completer<void>>{};
 
+  /// 진행 중인 전체 실행이 새로 시작한 항목. [시작 취소]는 이 항목만 멈춘다(실행 전에 이미 떠 있던 항목은 그대로 둔다).
+  final _runStarted = <String, List<ServiceConfig>>{};
+
   /// 프로젝트마다 Git 탭에서 받고 있는 최신 코드. 전체 실행은 이게 끝난 뒤 띄운다.
   final _pullNows = <String, Future<PullResult?>>{};
 
@@ -233,6 +236,49 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     }
   }
 
+  StreamSubscription<List<Project>>? _listSub;
+  var _known = <String>{};
+
+  /// 목록에서 빠진 프로젝트의 상태·기록을 비운다. 앱 시작 때 한 번 부른다.
+  /// 같은 폴더를 다시 등록하면 같은 ID 가 만들어져서, 비우지 않으면 지난 실패가 새 등록에 붙는다.
+  void watchRemovedProjects() {
+    _listSub ??= projects().watchProjects().listen((all) {
+      final now = {for (final p in all) p.id};
+      final removed = _known.difference(now);
+      _known = now;
+      for (final id in removed) {
+        unawaited(forgetProject(id));
+      }
+    }, onError: (Object _) {}); // 목록을 못 읽으면 비우지 않는다. 앱 시작 때 뒤에서 도니 예외로 앱을 멈추면 안 된다
+  }
+
+  /// 목록에서 뺀 프로젝트의 상태·실행 기록·로그를 비운다. 폴더와 `popoling.yaml` 은 건드리지 않는다.
+  /// 떠 있거나 시작·종료 중이거나 `확인 불가`인 항목이 있으면 아무것도 지우지 않는다(전체 종료가 멈출 수 있어야 한다).
+  Future<void> forgetProject(String projectId) async {
+    bool mine(ItemRef i) => i.projectId == projectId;
+    if (_runAlls.containsKey(projectId) || _busy(projectId) || _states.entries.any((e) => mine(e.key) && e.value == ItemState.unknown)) return;
+    for (final item in [..._states.keys.where(mine)]) {
+      if (stateOf(item) != ItemState.stopped) _set(item, ItemState.stopped); // 열려 있는 화면의 카드도 `중지`로
+    }
+    _states.removeWhere((i, _) => mine(i));
+    _causes.removeWhere((i, _) => mine(i));
+    _launched.removeWhere((i, _) => mine(i));
+    _externalPids.removeWhere((i, _) => mine(i));
+    _unknownPids.removeWhere((i, _) => mine(i));
+    _lateReady.removeWhere(mine);
+    _recovered.removeWhere(mine);
+    _dockerDown.remove(projectId);
+    _dockerChecked.remove(projectId);
+    _stopAlls.remove(projectId);
+    await store.removeProject(projectId);
+    await store.flush();
+    try {
+      await logs.deleteProject(projectId);
+    } on FileSystemException {
+      // 로그를 못 지워도 상태는 이미 비웠다
+    }
+  }
+
   /// `확인 불가` 항목의 실행 기록만 지우고 `중지`로 둔다. 프로세스는 건드리지 않는다(남의 것일 수 있다).
   Future<void> forget(ItemRef item) async {
     if (stateOf(item) != ItemState.unknown) return;
@@ -358,7 +404,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     if (_runAlls[projectId] case final running?) return running;
     late final Future<RunSummary> run;
     final cancel = _cancelRuns[projectId] = Completer<void>();
-    run = _runAll(projectId, cancel).whenComplete(() {
+    final started = _runStarted[projectId] = [];
+    run = _runAll(projectId, cancel, started).whenComplete(() {
+      if (identical(_runStarted[projectId], started)) _runStarted.remove(projectId);
       // 전체 종료 뒤 새로 누른 실행이 자리를 차지했으면 그건 지우지 않는다
       if (identical(_runAlls[projectId], run)) _runAlls.remove(projectId);
       if (identical(_cancelRuns[projectId], cancel)) _cancelRuns.remove(projectId);
@@ -366,7 +414,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     return _runAlls[projectId] = run;
   }
 
-  Future<RunSummary> _runAll(String projectId, Completer<void> cancel) async {
+  Future<RunSummary> _runAll(String projectId, Completer<void> cancel, List<ServiceConfig> started) async {
     final stopAlls = _stopAlls[projectId] ?? 0; // 첫 await 전에 읽어야 그 사이 누른 전체 종료를 놓치지 않는다
     await _pullNows[projectId]?.then((_) {}, onError: (_) {}); // 받는 도중에 띄우면 반쯤 바뀐 코드로 실행된다. 실패는 Git 탭이 보여 준다
     var project = await _project(projectId);
@@ -427,7 +475,8 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
         if (stateOf(item) == ItemState.waiting) _set(item, ItemState.skipped, reason: reason);
         results[s.id] = ItemResult(item: item, outcome: ItemOutcome.skipped, reason: reason);
       } else {
-        // 시작 취소는 기다림만 끊는다. 시작한 항목의 준비 확인은 혼자 계속 돈다.
+        // 시작 취소는 기다림을 끊고, 이번 실행이 새로 시작한 항목도 멈춘다(cancelRun).
+        if (s is! RemoteService && !_isUp(stateOf(item))) started.add(s);
         results[s.id] = await Future.any<ItemResult?>([_up(project, s), cancel.future.then((_) => null)]) ??
             ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '시작 취소를 눌러서 준비를 끝까지 기다리지 않았어요.');
       }
@@ -519,8 +568,18 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     final cancel = _cancelRuns.remove(projectId);
     if (cancel == null || cancel.isCompleted) return;
     _runAlls.remove(projectId); // 다음 [전체 실행]은 새로 시작한다
+    final started = _runStarted.remove(projectId) ?? const <ServiceConfig>[];
     cancel.complete();
+    // 이번 실행이 시작한 항목은 거꾸로 멈춘다. 일부만 뜬 채 남으면 어디까지 떴는지 알기 어렵다.
+    for (final s in started.reversed) {
+      await _down(projectId, s);
+    }
   }
+
+  static bool _isUp(ItemState s) => switch (s) {
+        ItemState.starting || ItemState.running || ItemState.ready || ItemState.stopping || ItemState.readyTimeout => true,
+        _ => false,
+      };
 
   @override
   Future<ItemResult> waitLonger(ItemRef item) async {
@@ -1042,8 +1101,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   // ---- 도우미 ----
 
   /// 시작하는 중에 멈췄다. 상태는 멈추기가 정했으니 건드리지 않는다.
+  /// 시작하다가 사용자가 멈춘 것은 실패가 아니다.
   static ItemResult _cancelled(ItemRef item) =>
-      ItemResult(item: item, outcome: ItemOutcome.failed, reason: '시작하는 중에 멈췄어요.');
+      ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '시작하는 중에 멈췄어요.');
 
   /// 실패로 바꾼다. 상태는 [cause] 를 따르고, 원인이 없으면 명령 오류(시작 실패)로 본다.
   /// 시작이 아닌 실패(멈추지 못함)는 [state] 로 옛 `failed` 를 주고 원인은 두지 않는다.

@@ -28,6 +28,7 @@ export 'contracts/project_setup_panels.dart';
 export 'contracts/project_tab.dart';
 export 'contracts/qa_runner.dart';
 export 'contracts/run_control.dart';
+export 'contracts/run_flow.dart';
 export 'contracts/runtime_query.dart';
 export 'events.dart';
 export 'models.dart';

@@ -8,11 +8,11 @@ import 'orchestrator.dart';
 /// - 쓰는 곳: 프로젝트 화면. 받은 [Orchestrator] 가 `is RunControl` 일 때만 두 버튼을 보인다.
 ///
 /// [Orchestrator] 에 넣지 않고 따로 둔 이유: 그 계약을 구현한 다른 기능의 코드(테스트 대역 등)가 깨지지 않게.
-/// 약속: [cancelRun] 은 이미 시작한 항목을 멈추지 않는다. [waitLonger] 는 프로세스를 끄지 않는다.
+/// 약속: [cancelRun] 은 이번 전체 실행이 새로 시작한 항목도 멈춘다(실행 전에 떠 있던 항목은 그대로). [waitLonger] 는 프로세스를 끄지 않는다.
 abstract interface class RunControl {
   /// 진행 중인 전체 실행을 끊는다([시작 취소], AT-27). [Orchestrator.runAll] 은 기다리지 않고 바로 끝난다.
   /// 아직 시작하지 않은 항목은 시작하지 않고(결과 [ItemOutcome.skipped], `대기 중`이던 항목은 [ItemState.stopped]),
-  /// 이미 시작한 항목은 그대로 둔다. 준비를 기다리던 항목은 혼자 계속 기다린다.
+  /// 이번 실행이 새로 시작한 항목은 거꾸로 멈춘다(실패가 아니라 `중지`). 실행 전에 이미 떠 있던 항목은 그대로 둔다.
   /// 진행 중인 전체 실행이 없으면 아무것도 하지 않는다.
   Future<void> cancelRun(String projectId);
 
