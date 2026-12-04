@@ -130,11 +130,25 @@ const _skipDirs = {
   'node_modules', 'build', 'dist', '.dart_tool', 'target', 'vendor', '.venv', '__pycache__', '.next',
 };
 
-/// `.env`·`.env.*` 는 `.gitignore` 가 없어도 세지 않는다. 예시 파일은 센다.
+/// `env.<환경>` 꼴 비밀값 파일. `env.ts` 같은 코드 파일이 빠지지 않게 환경 이름을 적어 둔다.
+const _envDotNames = {
+  'env.local', 'env.development', 'env.production', 'env.staging', 'env.test', 'env.dev', 'env.prod',
+};
+
+/// `example.env`·`local.sample.env` 처럼 `.env` 로 끝나지만 예시인 이름.
+final _exampleEnv = RegExp(r'(^|[._-])(example|sample|template|dist|defaults)\.env$');
+
+/// `.env.`·`.envrc.` 뒤가 이 말이면 예시 파일.
+const _exampleSuffixes = {'example', 'sample', 'template', 'dist', 'defaults'};
+
+/// `.env`·`.env.*`·`.envrc`·`.envrc.*`·`*.env`·`env.<환경>` 은 `.gitignore` 가 없어도 세지 않는다. 예시 파일은 센다.
 bool _isEnvFile(String name) {
   final n = name.toLowerCase();
-  if (n != '.env' && !n.startsWith('.env.')) return false;
-  return !const {'.env.example', '.env.sample', '.env.template', '.env.dist', '.env.defaults'}.contains(n);
+  if (n == '.env' || n == '.envrc' || _envDotNames.contains(n)) return true;
+  for (final base in const ['.env.', '.envrc.']) {
+    if (n.startsWith(base)) return !_exampleSuffixes.contains(n.substring(base.length));
+  }
+  return n.endsWith('.env') && !_exampleEnv.hasMatch(n);
 }
 
 Future<String?> _readText(File file) async {

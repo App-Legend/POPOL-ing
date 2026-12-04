@@ -148,6 +148,34 @@ void main() {
       expect(r.secretLines, const [SecretLine(path: '.env.example', line: 3)]);
     });
 
+    test('이름만 다른 비밀값 파일(.envrc·local.env·env.local 등)은 세지도 고르지도 않는다', () async {
+      final dir = await folder('p');
+      final text = 'export SECRET=real-looking-value\n${List.filled(700, '#').join('\n')}\n';
+      await write(dir, {
+        for (final name in const [
+          '.envrc', '.envrc.local', 'local.env','Prod.ENV', 'env.local', 'env.development', 'env.production', 'env.staging',
+          'env.test', 'env.dev', 'env.prod', 'api/docker.env',
+        ])
+          name: text,
+      });
+      final r = await scanOf(dir);
+      expect(r.secretLines, isEmpty);
+      expect(r.longFiles, isEmpty);
+      expect(r.filesToSend, isEmpty);
+    });
+
+    test('이름이 비슷한 예시 파일과 코드 파일은 센다', () async {
+      final dir = await folder('p');
+      const names = [
+        '.envrc.example', 'env.example', 'example.env', 'local.env.example', 'local.sample.env', 'src/env.ts',
+        'src/environment.ts',
+      ];
+      await write(dir, {for (final name in names) name: "const SECRET = 'real-looking-value';\n"});
+      final r = await scanOf(dir);
+      expect(r.secretLines.map((s) => s.path).toSet(), names.toSet());
+      expect(r.filesToSend.map((f) => f.path), containsAll(['src/env.ts', 'src/environment.ts']));
+    });
+
     test('바이너리 파일은 내용을 읽지 않는다', () async {
       final dir = await folder('p');
       final f = File('${dir.path}/image.png');
