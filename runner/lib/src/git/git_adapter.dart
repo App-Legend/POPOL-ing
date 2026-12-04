@@ -50,7 +50,7 @@ class GraphCommit {
 
 /// 브랜치 흐름 그래프에 그릴 브랜치와 커밋.
 class BranchHistory {
-  const BranchHistory({required this.branches, required this.commits, this.current, this.lastCommits = const {}});
+  const BranchHistory({required this.branches, required this.commits, this.current, this.lastCommits = const {}, this.defaultBranch});
 
   /// `main`·`dev` 먼저, 나머지는 최근 커밋 순으로 이름 최대 [GitAdapter.maxBranches]개(지금 브랜치는 늘 든다).
   /// 로컬과 `origin/` 의 끝이 다르면 같은 이름으로 둘 다 든다. 이 중 어느 것을 그래프 줄로 그리고 어느 것을 `이외 브랜치` 목록으로 보낼지는 화면이 정한다.
@@ -64,6 +64,9 @@ class BranchHistory {
 
   /// 지금 브랜치. detached HEAD 면 null.
   final String? current;
+
+  /// 저장소의 기본 브랜치(`origin/HEAD` 가 가리키는 이름). 알 수 없으면 null.
+  final String? defaultBranch;
 }
 
 /// git 명령을 불러 상태를 읽고, 안전할 때만 최신 코드를 받는다(FR-19). 예외를 던지지 않는다.
@@ -162,10 +165,19 @@ class GitAdapter {
     }
   }
 
+  /// `origin/HEAD` 가 가리키는 기본 브랜치 이름. 원격이 없거나 정해지지 않았으면 null.
+  Future<String?> _defaultBranch(String folder) async {
+    final ref = (await _git(folder, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']))?.trim();
+    return ref != null && ref.startsWith('origin/') && ref.length > 7 ? ref.substring(7) : null;
+  }
+
   /// 읽는 브랜치 이름의 최대 개수. 그래프에는 이 중 일부만 줄로 그리고 나머지는 `이외 브랜치` 목록에 둔다.
   static const maxBranches = 20;
 
-  /// 최근 30일, 브랜치 최대 [maxBranches]개, 커밋 최대 300개. 저장소가 아니거나 읽지 못하면 null.
+  /// 읽는 커밋의 최대 개수. 이보다 큰 저장소는 가장 오래된 쪽이 빠진다(그래프가 끝없이 길어지지 않게).
+  static const maxCommits = 1000;
+
+  /// 첫 커밋부터(개발 기간이 보이게), 브랜치 최대 [maxBranches]개, 가장 최근 커밋 [maxCommits]개까지. 저장소가 아니거나 읽지 못하면 null.
   Future<BranchHistory?> history(String folder) async {
     try {
       if (!await _isProjectRepository(folder) || await _hasLocalConfig(folder, _readCommands)) return null;
@@ -184,7 +196,10 @@ class GitAdapter {
         final time = int.tryParse(f[2]) ?? 0;
         if (time > (times[name] ?? -1)) times[name] = time;
       }
-      int rank(String n) => n == 'main' ? 0 : n == 'dev' ? 1 : 2;
+      // 기본 브랜치(모르면 main·master)가 먼저, 그다음 통합 브랜치로 흔한 이름(dev 등), 나머지는 최근 순
+      final defaultBranch = await _defaultBranch(folder);
+      bool isDefault(String n) => defaultBranch == null ? n == 'main' || n == 'master' : n == defaultBranch;
+      int rank(String n) => isDefault(n) ? 0 : const {'dev', 'develop', 'development'}.contains(n) ? 1 : 2;
       final names = tips.keys.toList()
         ..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : times[b]! - times[a]!);
       final current = (await _git(folder, ['symbolic-ref', '-q', '--short', 'HEAD']))?.trim();
@@ -196,9 +211,9 @@ class GitAdapter {
           for (final tip in tips[n]!) (name: n, tip: tip),
       ];
       final lastCommits = {for (final n in picked) n: DateTime.fromMillisecondsSinceEpoch(times[n]! * 1000)};
-      if (branches.isEmpty) return BranchHistory(branches: const [], commits: const [], current: current);
+      if (branches.isEmpty) return BranchHistory(branches: const [], commits: const [], current: current, defaultBranch: defaultBranch);
       final log = await _git(folder, [
-        'log', '--date-order', '--reverse', '--since=30.days.ago', '--max-count=300', '-z',
+        'log', '--date-order', '--reverse', '--max-count=$maxCommits', '-z',
         '--format=%H%x1f%P%x1f%ct%x1f%s', for (final b in branches) b.tip, '--',
       ]);
       if (log == null) return null;
@@ -213,7 +228,7 @@ class GitAdapter {
           subject: f[3],
         ));
       }
-      return BranchHistory(branches: branches, commits: commits, current: current?.isEmpty ?? true ? null : current, lastCommits: lastCommits);
+      return BranchHistory(branches: branches, commits: commits, current: current?.isEmpty ?? true ? null : current, lastCommits: lastCommits, defaultBranch: defaultBranch);
     } on Object {
       return null;
     }

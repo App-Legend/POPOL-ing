@@ -132,7 +132,7 @@ class AppShell extends StatelessWidget {
     final style = titleBar;
     final body = _body();
     if (style == null) return body;
-    return _TitleBarHost(style: style, onLogo: () => navigatorKey.currentState?.popUntil((r) => r.isFirst), child: body);
+    return _TitleBarHost(style: style, child: body);
   }
 
   Widget _body() => ValueListenableBuilder(
@@ -160,10 +160,9 @@ class AppShell extends StatelessWidget {
 
 /// 제목 줄 아이콘 자리를 앱이 다시 그려져도 잃지 않게 들고 있다.
 class _TitleBarHost extends StatefulWidget {
-  const _TitleBarHost({required this.style, required this.onLogo, required this.child});
+  const _TitleBarHost({required this.style, required this.child});
 
   final TitleBarStyle style;
-  final VoidCallback onLogo;
   final Widget child;
 
   @override
@@ -178,18 +177,17 @@ class _TitleBarHostState extends State<_TitleBarHost> {
   Widget build(BuildContext context) => TitleBarScope(
         action: _action,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _TitleBar(style: widget.style, action: _action, onLogo: widget.onLogo),
+          _TitleBar(style: widget.style, action: _action),
           Expanded(child: widget.child),
         ]),
       );
 }
 
 class _TitleBar extends StatelessWidget {
-  const _TitleBar({required this.style, required this.action, required this.onLogo});
+  const _TitleBar({required this.style, required this.action});
 
   final TitleBarStyle style;
   final ValueNotifier<Widget?> action;
-  final VoidCallback onLogo;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -202,14 +200,6 @@ class _TitleBar extends StatelessWidget {
             key: const ValueKey('title-bar'),
             height: style.height,
             child: Row(children: [
-              SizedBox(width: style.inset + 14),
-              InkWell(
-                onTap: onLogo,
-                child: const Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
-                  Logo(size: 16),
-                  Text('포폴링', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white)),
-                ]),
-              ),
               const Spacer(),
               ValueListenableBuilder(valueListenable: action, builder: (_, w, _) => w ?? const SizedBox.shrink()),
               const SizedBox(width: 8),
@@ -255,15 +245,14 @@ class _SideMenu extends StatelessWidget {
       width: 224,
       padding: const EdgeInsets.fromLTRB(10, 14, 10, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        // 제목 줄이 있으면 로고는 거기에 있다(목업 v2).
-        if (TitleBarScope.of(context) == null)
-          InkWell(
-            onTap: () => nav().popUntil((r) => r.isFirst),
-            child: const Padding(
-              padding: EdgeInsets.fromLTRB(12, 2, 12, 10),
-              child: Row(children: [Logo(size: 18), SizedBox(width: 8), Text('포폴링', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: Colors.white))]),
-            ),
+        // 로고는 제목 줄이 아니라 사이드바 맨 위, 왼쪽 정렬로 둔다.
+        InkWell(
+          onTap: () => nav().popUntil((r) => r.isFirst),
+          child: const Padding(
+            padding: EdgeInsets.fromLTRB(12, 2, 12, 10),
+            child: Row(children: [Logo(size: 18), SizedBox(width: 8), Text('포폴링', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: Colors.white))]),
           ),
+        ),
         InkWell(
           onTap: () => goWith(nav(), '/'),
           borderRadius: BorderRadius.circular(8),
