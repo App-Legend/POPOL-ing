@@ -437,4 +437,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('둘째 화면'), findsOneWidget);
   });
+
+  testWidgets('RunnerLoader 는 돌고, 가려지거나 움직임 줄이기가 켜지면 멈춘다', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: StatusChip('시작 중', C.warn, loading: true)));
+    expect(find.byType(RunnerLoader), findsOneWidget);
+    expect(find.text('시작 중'), findsOneWidget, reason: '글자 라벨은 함께 둔다');
+    expect(tester.hasRunningAnimations, isTrue);
+
+    await tester.pumpWidget(const MaterialApp(home: TickerMode(enabled: false, child: StatusChip('시작 중', C.warn, loading: true))));
+    expect(tester.hasRunningAnimations, isFalse, reason: '가려지면 CPU 를 쓰지 않는다');
+
+    await tester.pumpWidget(const MaterialApp(home: MediaQuery(data: MediaQueryData(disableAnimations: true), child: StatusChip('시작 중', C.warn, loading: true))));
+    expect(tester.hasRunningAnimations, isFalse);
+  });
 }

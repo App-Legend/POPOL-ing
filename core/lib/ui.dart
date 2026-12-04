@@ -4,6 +4,7 @@ library;
 export 'ui/fields.dart';
 export 'ui/mascot.dart';
 export 'ui/project_tab_opener.dart';
+export 'ui/runner_loader.dart';
 export 'ui/shell.dart';
 export 'ui/theme.dart';
 export 'ui/widgets.dart';

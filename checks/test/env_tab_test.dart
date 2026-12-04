@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_checks/src/screens/env_tab.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
+import 'package:popoling_core/ui.dart';
 import 'package:popoling_checks/src/env/env_file.dart';
 
 const _id = 'my-team-project';
@@ -283,7 +284,7 @@ void main() {
     await tester.tap(find.text('web 중지'));
     await tester.pump();
     expect(find.text('web 중지하는 중…'), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget, reason: '버튼 안에 도는 동그라미');
+    expect(find.byType(RunnerLoader), findsOneWidget, reason: '버튼 안에 달리는 캐릭터');
     runner.gate.complete();
     await tester.pumpAndSettle();
     expect(find.text('web을(를) 중지했어요'), findsOneWidget);

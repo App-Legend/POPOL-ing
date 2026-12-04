@@ -213,7 +213,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
         if (_error != null)
           _errorNotice(_error!)
         else if (projects == null)
-          const Padding(padding: EdgeInsets.symmetric(vertical: 48), child: Center(child: CircularProgressIndicator()))
+          const Padding(padding: EdgeInsets.symmetric(vertical: 48), child: Loading('프로젝트를 불러오는 중이에요…', 36, true))
         else if (projects.isEmpty)
           _noProjects()
         else
@@ -488,7 +488,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
           Expanded(
             child: Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
               Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              if (setup == null) chip,
+              if (setup == null) _waitChip(p) ?? chip,
             ]),
           ),
           if (widget.layout != null) ..._placementButtons(p),
@@ -534,6 +534,16 @@ class _CatalogScreenState extends State<CatalogScreen> {
         ]),
       ]),
     )));
+  }
+
+  /// 전체 실행·종료·점검을 기다리는 동안 카드에서 상세 화면 없이도 진행 중인 걸 알린다. 기다리지 않으면 null.
+  StatusChip? _waitChip(Project p) {
+    if (_checking.contains(p.id)) return const StatusChip('점검하는 중…', C.warn, loading: true);
+    return switch (_busy[p.id]) {
+      true => const StatusChip('멈추는 중…', C.warn, loading: true),
+      false => const StatusChip('시작하는 중…', C.warn, loading: true),
+      null => null,
+    };
   }
 
   /// 떠 있으면 [전체 종료], 오래됐으면 [실행 점검], 아니면 [전체 실행]. 기다리는 동안은 눌리지 않는다.

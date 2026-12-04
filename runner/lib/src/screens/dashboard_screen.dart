@@ -441,7 +441,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final p = _project;
     if (p == null) {
       return AppPage(crumbs: [('내 프로젝트', '/home'), (_id, null)], children: [
-        if (_loadError != null) Text(_loadError!, style: const TextStyle(color: C.muted)) else const LinearProgressIndicator(),
+        if (_loadError != null) Text(_loadError!, style: const TextStyle(color: C.muted)) else const Loading('프로젝트를 불러오는 중이에요…'),
       ]);
     }
     final allBusy = _busy.contains('all') || _busy.contains('stopAll');
@@ -542,7 +542,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           constraints: BoxConstraints(maxWidth: narrow ? box.maxWidth * 0.6 : 520),
           child: Text(p.name, overflow: TextOverflow.ellipsis, maxLines: 1, style: nameStyle),
         ),
-        StatusChip(summary.label, summary.tone),
+        StatusChip(summary.label, summary.tone, loading: states.any(isStarting)),
       ]);
       final actions = Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
         if (railInHead) _folderButton(p),
@@ -949,7 +949,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// 목업 v2 카드 아래 상태: 배경 없이 점 + 굵은 글자.
   static Widget _dotLabel(StatusChip chip) => Row(mainAxisSize: MainAxisSize.min, spacing: 7, children: [
-        Container(width: 8, height: 8, decoration: BoxDecoration(color: chip.tone.$2, shape: BoxShape.circle)),
+        if (chip.loading) const RunnerLoader(size: 20) else Container(width: 8, height: 8, decoration: BoxDecoration(color: chip.tone.$2, shape: BoxShape.circle)),
         Flexible(child: Text(chip.label, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: chip.tone.$2))),
       ]);
 

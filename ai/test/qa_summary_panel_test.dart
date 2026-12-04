@@ -99,7 +99,10 @@ Future<void> summarize(WidgetTester tester) async {
   await tester.tap(btn('AI 요약'));
   await tester.pumpAndSettle();
   await tester.tap(btn('보내기'));
-  await tester.pumpAndSettle();
+  // 달리는 캐릭터가 계속 돌아 pumpAndSettle 이 끝나지 않으니 시간만 흘린다
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
 }
 
 const failedReply = '{"sentences":[{"text":"API 헬스가 괜찮아요.","checks":[1]}]}';
@@ -195,7 +198,10 @@ void main() {
     await tester.tap(btn('다시 시도'));
     await tester.pumpAndSettle();
     await tester.tap(btn('보내기'));
-    await tester.pumpAndSettle();
+    // 달리는 캐릭터가 계속 돌아 pumpAndSettle 이 끝나지 않으니 시간만 흘린다
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
     expect(ai.sent, hasLength(2));
     expect(find.text('API 헬스가 괜찮아요.'), findsOneWidget);
   });

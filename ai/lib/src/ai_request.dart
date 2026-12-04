@@ -242,8 +242,8 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
           if (description != null) Text(description, style: muted),
           action(widget.startLabel, _send, primary: true),
         ],
-      _Phase.preparing => [const Text('보낼 내용을 모으는 중이에요…', style: body)],
-      _Phase.working => [Text(widget.workingText, style: body), action(widget.cancelLabel, _cancel)],
+      _Phase.preparing => [_waiting('보낼 내용을 모으는 중이에요…', body)],
+      _Phase.working => [_waiting(widget.workingText, body), action(widget.cancelLabel, _cancel)],
       _Phase.unreadable => [const Text('AI 답을 읽지 못했어요.', style: body), action(widget.againLabel, _send)],
       _Phase.keyUnreadable => [const Text('이 컴퓨터의 보안 저장소에서 API 키를 읽지 못했어요.', style: body), action('다시 시도', _checkKey)],
       _Phase.missingKey || _Phase.failed => _error(llmErrorText(_failure!), body),
@@ -251,6 +251,9 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: children);
   }
+
+  /// 기다리는 동안 글자 라벨 옆에서 캐릭터가 달린다.
+  Widget _waiting(String text, TextStyle body) => Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [const RunnerLoader(size: 24), Flexible(child: Text(text, style: body))]);
 
   List<Widget> _error(LlmErrorText text, TextStyle body) => [
         Text(text.title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),

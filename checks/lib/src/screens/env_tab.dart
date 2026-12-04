@@ -281,7 +281,7 @@ class _EnvTabState extends State<EnvTab> {
           textStyle: const TextStyle(fontFamily: bodyFont, fontSize: 13, fontWeight: FontWeight.w500),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
-          const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+          const RunnerLoader(size: 20),
           Text(label),
         ]),
       );
@@ -297,7 +297,7 @@ class _EnvTabState extends State<EnvTab> {
   @override
   Widget build(BuildContext context) {
     if (_loadError != null) return Text(_loadError!, style: TextStyle(fontSize: 14, color: C.bad.$2));
-    if (_loading && _tools == null && _toolsError == null) return const LinearProgressIndicator();
+    if (_loading && _tools == null && _toolsError == null) return const Loading('환경 정보를 불러오는 중이에요…');
     final changes = _changes ?? const <EnvChange>[];
     final at = _checkedAt;
     final checking = _loading || _rechecking;

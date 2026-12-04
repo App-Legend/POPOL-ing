@@ -253,7 +253,7 @@ class _CiPanelState extends State<CiPanel> {
                 const GraphLegend(),
               ],
               switch (r) {
-                null => const LinearProgressIndicator(),
+                null => const Loading('PR과 CI를 불러오는 중이에요…'),
                 CiUnavailable(:final reason) => _unavailable(reason),
                 CiPulls() when pulls.isEmpty => const Text('열린 PR이 없어요', style: TextStyle(color: C.muted)),
                 CiPulls() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
