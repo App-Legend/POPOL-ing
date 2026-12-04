@@ -173,6 +173,19 @@ void main() {
       expect(find.text('5분 전'), findsOneWidget);
       expect(find.text('마지막 확인'), findsOneWidget);
     });
+
+    testWidgets('새로고침에서 원격 확인이 실패하면 안내하고, 실패 중 탭을 벗어나도 오류가 없다', (tester) async {
+      await _pump(tester, GitTab(projectId: _id, projects: projects, git: _Git(const GitStatus(branch: 'dev', changed: 0, upstream: 'origin/dev'))));
+      expect(find.textContaining('원격 확인 실패'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('git-refresh')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('원격 확인 실패'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('git-refresh')));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
   });
 
   testWidgets('작은 창(640×480)에서 원격과 비교 칸의 긴 제목·작성자·파일 이름이 넘치지 않는다', (tester) async {

@@ -48,6 +48,9 @@ class _GitTabState extends State<GitTab> {
   var _pulling = false;
   var _refreshing = false;
 
+  /// 마지막 새로고침에서 원격 확인(fetch)이 실패했다. 오프라인이면 숫자가 옛것일 수 있다.
+  var _fetchFailed = false;
+
   /// PR·CI 패널에 다시 읽으라고 알리는 신호.
   final _refreshCi = ValueNotifier<int>(0);
 
@@ -95,10 +98,14 @@ class _GitTabState extends State<GitTab> {
     final folder = _folder;
     if (folder == null || _refreshing) return;
     setState(() => _refreshing = true);
-    await widget.git.fetch(folder);
+    final fetched = await widget.git.fetch(folder);
     await _load();
+    if (!mounted) return; // 새로고침 중 탭을 벗어나면 버려진 위젯의 신호를 건드리지 않는다
     _refreshCi.value++;
-    if (mounted) setState(() => _refreshing = false);
+    setState(() {
+      _refreshing = false;
+      _fetchFailed = !fetched;
+    });
   }
 
   Future<void> _pull() async {
@@ -164,6 +171,7 @@ class _GitTabState extends State<GitTab> {
               ),
             ]),
             Text.rich(compare, style: const TextStyle(fontSize: 14.5, color: C.text2)),
+            if (_fetchFailed) const Text('원격 확인 실패 · 인터넷 연결 확인 필요 · 위 숫자는 이전 확인 기준', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: C.text)),
           ]),
         ),
         if (s.behind > 0 && _incoming.isNotEmpty)
