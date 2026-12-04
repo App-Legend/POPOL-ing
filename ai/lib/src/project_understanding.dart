@@ -237,6 +237,7 @@ ProjectAnalysis mergeUnderstanding(ProjectAnalysis base, AiUnderstanding ai, Dat
   }
 
   final apiSeen = {for (final r in base.apis) '${r.method} ${r.path}'};
+  final services = base.services.isNotEmpty ? base.services : ai.services;
   return ProjectAnalysis(
     summary: base.summary ?? ai.summary,
     stack: names(base.stack, ai.stack),
@@ -244,7 +245,8 @@ ProjectAnalysis mergeUnderstanding(ProjectAnalysis base, AiUnderstanding ai, Dat
     databases: things(base.databases, ai.databases),
     externals: things(base.externals, ai.externals),
     apis: [...base.apis, for (final r in ai.apis) if (apiSeen.add('${r.method} ${r.path}')) r],
-    services: base.services.isNotEmpty ? base.services : ai.services,
+    services: services,
+    requires: requirementsFor(services),
     sources: {...base.sources, AnalysisSource.ai},
     analyzedAt: at,
   );
