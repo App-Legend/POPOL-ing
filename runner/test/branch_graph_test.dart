@@ -296,14 +296,17 @@ void main() {
       final plus = find.descendant(of: find.byKey(const ValueKey(key)), matching: find.byIcon(Icons.add_circle_outline));
       expect(plus, findsOneWidget, reason: '눌러서 더하는 행임을 알리는 ＋');
       final before = tester.widget<Icon>(plus).color;
-      expect(fillOf(tester, key), Colors.transparent);
+      Color? rowFill(String k) =>
+          tester.widget<Container>(find.descendant(of: find.byKey(ValueKey(k)), matching: find.byType(Container)).first).color;
+      expect(rowFill(key), Colors.transparent);
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
       addTearDown(mouse.removePointer);
       await mouse.moveTo(tester.getCenter(find.byKey(const ValueKey(key))));
       await tester.pump(const Duration(milliseconds: 200));
-      expect(fillOf(tester, key), isNot(Colors.transparent), reason: '올리면 배경이 생긴다');
+      expect(rowFill(key), isNot(Colors.transparent), reason: '올리면 배경이 생긴다');
+      expect(rowFill('other-feat/a4'), Colors.transparent, reason: '한 번에 한 행만 켜진다');
       expect(tester.widget<Icon>(plus).color, isNot(before), reason: '＋ 가 진해진다');
     });
 
@@ -341,12 +344,12 @@ void main() {
       expect(fillOf(tester, 'unpin-feat/a0'), isNot(Colors.transparent));
     });
 
-    testWidgets('PR 도 없고 눌러도 되는 일도 없는 알약(main)은 눌리는 효과가 없다', (tester) async {
+    testWidgets('PR 이 없는 알약(main)도 눌리고, 눌러서 고를 수 있다', (tester) async {
       await pumpMany(tester);
-      // main 알약은 눌러도 아무 일이 없으니 손 커서도 없다 — 눌리는 알약은 Tappable(MouseRegion) 로 감싸지만 main 은 감싸지 않는다
+      // 모든 줄의 알약은 눌러서 그 줄을 고른다(PR 이 없어도)
       final main = find.ancestor(of: find.text('main'), matching: find.byType(MouseRegion));
       final regions = tester.widgetList<MouseRegion>(main).where((r) => r.cursor == SystemMouseCursors.click);
-      expect(regions, isEmpty);
+      expect(regions, isNotEmpty);
     });
 
     testWidgets('이외 목록의 행을 누르면 그 브랜치가 그래프 줄로 올라오고, 목록에서는 빠진다', (tester) async {
@@ -406,15 +409,15 @@ void main() {
     testWidgets('main·dev 줄은 세로로 넘겨도 제자리에 붙어 있고, 다른 줄은 따라 올라간다', (tester) async {
       await pumpMany(tester);
       final v = vertical(tester);
-      expect(v.position.maxScrollExtent, greaterThan(100));
+      expect(v.position.maxScrollExtent, greaterThan(50));
       final mainBefore = tester.getTopLeft(find.text('main')).dy;
       final devBefore = tester.getTopLeft(find.text('dev')).dy;
       final otherBefore = tester.getTopLeft(find.text('feat/a11')).dy;
-      v.jumpTo(100);
+      v.jumpTo(60);
       await tester.pump();
       expect(tester.getTopLeft(find.text('main')).dy, mainBefore, reason: '고정');
       expect(tester.getTopLeft(find.text('dev')).dy, devBefore, reason: '고정');
-      expect(tester.getTopLeft(find.text('feat/a11')).dy, otherBefore - 100, reason: '일반 줄은 스크롤된다');
+      expect(tester.getTopLeft(find.text('feat/a11')).dy, otherBefore - 60, reason: '일반 줄은 스크롤된다');
     });
 
     testWidgets('가로로 밀려 main·dev 알약이 화면 밖으로 나가면 왼쪽에 이름표가 따라오고, 되돌아오면 사라진다', (tester) async {
@@ -469,7 +472,7 @@ void main() {
         lastCommits: {'main': DateTime(2026, 12, 1), 'old': DateTime(2026, 9, 1)},
       );
       // old 는 커밋이 그래프(최근 30일)에 없어도 줄 8개 안이면 줄이 된다. 줄을 1로 줄여 이외로 보낸다.
-      expect(otherBranchNames(h, graphLaneNames(h, const {}, max: 1)), ['old']);
+      expect(otherBranchNames(h, graphLaneNames(h, const {}, max: 1, showAllUpTo: 0)), ['old']);
       await tester.pumpWidget(MaterialApp(home: Scaffold(body: BranchGraph(history: BranchHistory(branches: [(name: 'main', tip: 'a')], commits: [gc('a', [])], current: 'main')))));
       expect(find.text('이외 브랜치'), findsNothing, reason: '이외로 보낼 브랜치가 없으면 줄을 만들지 않는다');
     });
@@ -487,10 +490,10 @@ void main() {
           .controller!;
       expect(vertical.position.maxScrollExtent, greaterThan(0), reason: '줄 9개(이외 포함)는 카드보다 길다');
       final card = tester.getSize(find.byWidgetPredicate((w) => w is Container && w.decoration is BoxDecoration && (w.decoration as BoxDecoration).color == const Color(0xFF141821)));
-      expect(card.height, lessThanOrEqualTo(300 + 24 + 8 + 26 + 1), reason: '스크롤 영역 300 + 안쪽 여백 24 + 간격 8 + 이외 브랜치 버튼 26');
+      expect(card.height, lessThanOrEqualTo(440 + 24 + 16 + 26 + 1), reason: '스크롤 영역과 고정 눈금 합쳐 440 + 안쪽 여백 24 + 간격 16 + 이외 브랜치 버튼 26');
     });
 
-    testWidgets('30일 안에 커밋이 없으면 안내와 함께 브랜치 이름 목록을 보여 준다', (tester) async {
+    testWidgets('커밋이 하나도 없으면 안내와 함께 브랜치 이름 목록을 보여 준다', (tester) async {
       final h = BranchHistory(
         branches: [(name: 'main', tip: 'a'), (name: 'dev', tip: 'b')],
         commits: const [],
@@ -498,14 +501,14 @@ void main() {
       );
       await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(child: BranchGraph(history: h)))));
       await tester.pumpAndSettle();
-      expect(find.text('최근 30일 동안 커밋이 없어요'), findsOneWidget);
+      expect(find.text('아직 커밋이 없어요'), findsOneWidget);
       expect(find.text('dev'), findsOneWidget);
       expect(find.text('main'), findsOneWidget);
     });
 
     testWidgets('커밋이 없으면 안내 문구', (tester) async {
       await tester.pumpWidget(const MaterialApp(home: Scaffold(body: BranchGraph(history: BranchHistory(branches: [], commits: [])))));
-      expect(find.text('최근 30일 동안 커밋이 없어요'), findsOneWidget);
+      expect(find.text('아직 커밋이 없어요'), findsOneWidget);
     });
   });
 }

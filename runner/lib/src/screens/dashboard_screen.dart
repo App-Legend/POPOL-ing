@@ -743,12 +743,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ]);
     }
     if (widget.externalPid?.call(item) case final pid?) {
-      return _notice(
-          C.ok,
-          widget.endOutside == null
-              ? '${s.id} · 터미널 등에서 이미 켜져 있어요 (PID $pid). 포폴링이 띄운 게 아니라서 여기서 끄지 않아요. 그 창에서 끈 뒤 새로고침(F5)하면 다시 켤 수 있어요.'
-              : '${s.id} · 터미널 등에서 이미 켜져 있어요 (PID $pid). 포폴링이 띄운 게 아니라서 끌 때 한 번 더 확인해요.',
-          const []);
+      // 카드에 `이미 켜져 있음 · 터미널` 이 있고 끌 때 확인 창이 따로 뜨니, 끌 수 있으면 안내를 더하지 않는다
+      if (widget.endOutside != null) return null;
+      return _notice(C.ok, '${s.id} · 터미널 등에서 이미 켜져 있어요 (PID $pid). 포폴링이 띄운 게 아니라서 여기서 끄지 않아요. 그 창에서 끈 뒤 새로고침(F5)하면 다시 켤 수 있어요.', const []);
     }
     if (state == ItemState.unknown) {
       // 남의 프로세스일 수 있으니 끄는 버튼은 주지 않는다(AT-07). 화면에 OS 분기를 두지 않으려고 두 도구 이름을 함께 쓴다.

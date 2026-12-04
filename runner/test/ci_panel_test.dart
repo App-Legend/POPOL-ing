@@ -70,25 +70,26 @@ void main() {
     PullCi failed(String sha) => PullCi(number: 5, title: 't', head: 'h', base: 'b', url: 'u', state: CiState.failed, headSha: sha);
     final ci = FakeGitHubCi(user: 'u', reports: {'/repo': CiPulls([failed('a')])});
     var made = 0;
+    final refresh = ValueNotifier<int>(0);
     await t.pumpWidget(MaterialApp(
       home: Scaffold(
-        body: SingleChildScrollView(child: CiPanel(ci: ci, folder: '/repo', analysis: (_, p) => _Counting(() => made++))),
+        body: SingleChildScrollView(child: CiPanel(ci: ci, folder: '/repo', refresh: refresh, analysis: (_, p) => _Counting(() => made++))),
       ),
     ));
     await t.pumpAndSettle();
     expect(made, 1);
-    await t.tap(find.text('새로고침'));
+    refresh.value++;
     await t.pumpAndSettle();
     expect(made, 1, reason: '같은 커밋이면 분석 결과를 그대로 둔다');
     ci.reports['/repo'] = CiPulls([failed('b')]);
-    await t.tap(find.text('새로고침'));
+    refresh.value++;
     await t.pumpAndSettle();
     expect(made, 2);
   });
 
   testWidgets('볼 수 없는 이유를 한 줄로 보여 준다', (t) async {
     await show(t, FakeGitHubCi(user: 'u', reports: {'/repo': const CiUnavailable(CiUnavailableReason.rateLimited)}));
-    expect(find.text('GitHub 요청 한도를 넘었어요. 잠시 뒤 [새로고침]을 눌러 주세요'), findsOneWidget);
+    expect(find.text('GitHub 요청 한도를 넘었어요. 잠시 뒤 오른쪽 위 새로고침을 눌러 주세요'), findsOneWidget);
   });
 
   testWidgets('GitHub 저장소가 아니면 패널을 숨긴다', (t) async {
@@ -143,11 +144,14 @@ void main() {
     expect(find.text('GitHub 연동하기'), findsOneWidget);
   });
 
-  testWidgets('[새로고침] 은 다시 읽는다', (t) async {
+  testWidgets('바깥(Git 탭 새로고침)이 알리면 다시 읽고, 패널에는 자기 새로고침 버튼이 없다', (t) async {
     final ci = FakeGitHubCi.withSamples();
-    await show(t, ci);
+    final refresh = ValueNotifier<int>(0);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(child: CiPanel(ci: ci, folder: '/repo', refresh: refresh)))));
+    await t.pumpAndSettle();
+    expect(find.text('새로고침'), findsNothing);
     final before = ci.pullCalls;
-    await t.tap(find.text('새로고침'));
+    refresh.value++;
     await t.pumpAndSettle();
     expect(ci.pullCalls, before + 1);
   });
@@ -327,7 +331,7 @@ void main() {
       await t.pumpAndSettle();
       expect(t.takeException(), isNull, reason: '머리의 칩·버튼, 알약, 상세가 좁아도 넘치지 않는다');
       final card = t.getSize(find.byWidgetPredicate((w) => w is Container && w.decoration is BoxDecoration && (w.decoration as BoxDecoration).color == const Color(0xFF141821)));
-      expect(card.height, lessThanOrEqualTo(480 * .45 + 24 + 8 + 26 + 1), reason: '창 높이의 45% 로 줄인 그래프 + 안쪽 여백·버튼');
+      expect(card.height, lessThanOrEqualTo((480 * .6).clamp(240.0, 460.0) + 24 + 16 + 26 + 1), reason: '창 높이의 60% 로 줄인 그래프 + 안쪽 여백·버튼');
       await t.tap(find.byKey(const ValueKey('graph-fullscreen')));
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);

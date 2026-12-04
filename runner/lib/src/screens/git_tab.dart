@@ -3,7 +3,6 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
 import '../git/git_adapter.dart';
-import '../github/open_url.dart';
 import 'branch_graph.dart';
 import 'ci_panel.dart';
 
@@ -18,10 +17,7 @@ String fetchedLabel(DateTime at, DateTime now) {
 
 /// 프로젝트 화면 Git 탭(FR-19·20, 목업 v2 6-1·6-2). "원격과 비교"와 [최신 코드 받기](#84), 브랜치 흐름·PR·CI.
 class GitTab extends StatefulWidget {
-  const GitTab({super.key, required this.projectId, required this.projects, required this.git, this.pull, this.ci, this.ciFailure, this.openFolder = openFolderInFileManager});
-
-  /// [폴더 열기]. 폴더를 OS 파일 관리자로 연다. 열지 못하면 예외를 던진다.
-  final Future<void> Function(String folder) openFolder;
+  const GitTab({super.key, required this.projectId, required this.projects, required this.git, this.pull, this.ci, this.ciFailure});
 
   final String projectId;
   final ProjectRepository projects;
@@ -50,6 +46,16 @@ class _GitTabState extends State<GitTab> {
   String? _folder;
   var _loaded = false;
   var _pulling = false;
+  var _refreshing = false;
+
+  /// PR·CI 패널에 다시 읽으라고 알리는 신호.
+  final _refreshCi = ValueNotifier<int>(0);
+
+  @override
+  void dispose() {
+    _refreshCi.dispose();
+    super.dispose();
+  }
   PullResult? _pulled;
 
   @override
@@ -84,6 +90,17 @@ class _GitTabState extends State<GitTab> {
     if (mounted) setState(() => _loaded = true);
   }
 
+  /// 원격을 한 번 확인(fetch)하고 다시 읽는다. 작업 중인 파일은 바뀌지 않는다.
+  Future<void> _refresh() async {
+    final folder = _folder;
+    if (folder == null || _refreshing) return;
+    setState(() => _refreshing = true);
+    await widget.git.fetch(folder);
+    await _load();
+    _refreshCi.value++;
+    if (mounted) setState(() => _refreshing = false);
+  }
+
   Future<void> _pull() async {
     setState(() => _pulling = true);
     PullResult? r;
@@ -96,7 +113,7 @@ class _GitTabState extends State<GitTab> {
     if (mounted) {
       setState(() {
         _pulling = false;
-        _pulled = r ?? const PullResult(outcome: ItemOutcome.skipped, message: '이 폴더는 Git 저장소가 아니에요.');
+        _pulled = r ?? const PullResult(outcome: ItemOutcome.skipped, message: 'Git 저장소 아님');
       });
     }
   }
@@ -105,16 +122,24 @@ class _GitTabState extends State<GitTab> {
   Widget build(BuildContext context) {
     if (!_loaded) return const Loading('Git 정보를 불러오는 중이에요…');
     final s = _status;
-    if (s == null) return const Text('이 폴더는 Git 저장소가 아니에요', style: TextStyle(color: C.muted));
+    if (s == null) return const Text('Git 저장소 아님', style: TextStyle(color: C.muted));
     const strong = TextStyle(fontWeight: FontWeight.w700, color: C.text);
     const small = TextStyle(fontSize: 13.5, color: C.text2);
     final compare = s.upstream == null
-        ? const TextSpan(text: '비교할 원격 브랜치가 없어요.')
+        ? const TextSpan(text: '비교할 원격 브랜치 없음')
         : s.behind > 0
-            ? TextSpan(children: [TextSpan(text: '원격(${s.upstream})보다 '), TextSpan(text: '${s.behind}커밋 뒤처져 있어요', style: strong)])
-            : TextSpan(text: '원격(${s.upstream})과 같아요 · 최신이에요');
+            ? TextSpan(children: [TextSpan(text: '원격(${s.upstream})보다 '), TextSpan(text: '${s.behind}커밋 뒤처짐', style: strong)])
+            : TextSpan(text: '원격(${s.upstream})과 동일');
     final fetchedAt = _fetchedAt;
     final overlap = [for (final f in s.files) if (_incomingFiles.contains(f)) f];
+    // 받을 수 없는 이유(없으면 받을 수 있다). 버튼 왼쪽에 짧게 보인다.
+    final pullBlock = s.upstream == null
+        ? '비교할 원격 브랜치 없음'
+        : s.changed > 0
+            ? '커밋 안 한 변경 ${s.changed}건${overlap.isNotEmpty ? ' · 받을 커밋과 파일 ${overlap.length}개 겹침(충돌 가능)' : ''}'
+            : s.behind == 0
+                ? '받을 커밋 없음'
+                : null;
     Widget row(Widget child, {Widget? trailing}) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.divider))),
@@ -125,16 +150,21 @@ class _GitTabState extends State<GitTab> {
       titleAction: _BranchTag(s.branch ?? '브랜치 없음'),
       padding: EdgeInsets.zero,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // 한눈에 보이게: 큰 숫자 칸 3개, 아래에 한 줄 요약
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
-          child: Text.rich(
-            TextSpan(children: [
-              compare,
-              if (s.changed > 0) TextSpan(text: ' · 커밋 안 한 변경 ${s.changed}개'),
-              if (fetchedAt != null) TextSpan(text: ' · ${fetchedLabel(fetchedAt, DateTime.now())}'),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
+            Row(spacing: 10, children: [
+              _Stat('받을 커밋', s.upstream == null ? '-' : '${s.behind}', hot: s.behind > 0),
+              _Stat('커밋 안 한 변경', '${s.changed}', hot: s.changed > 0),
+              _Stat(
+                '마지막 확인',
+                fetchedAt == null ? '확인 전' : fetchedLabel(fetchedAt, DateTime.now()).replaceAll(' 확인', ''),
+                small: true,
+              ),
             ]),
-            style: const TextStyle(fontSize: 14, color: C.text2),
-          ),
+            Text.rich(compare, style: const TextStyle(fontSize: 14.5, color: C.text2)),
+          ]),
         ),
         if (s.behind > 0 && _incoming.isNotEmpty)
           row(
@@ -166,31 +196,43 @@ class _GitTabState extends State<GitTab> {
               style: small,
             ),
             if (overlap.isNotEmpty)
-              Text('받을 커밋과 같은 파일이 겹쳐요: ${overlap.take(3).join(', ')}${overlap.length > 3 ? ' 외 ${overlap.length - 3}개' : ''}',
+              Text('받을 커밋과 겹치는 파일: ${overlap.take(3).join(', ')}${overlap.length > 3 ? ' 외 ${overlap.length - 3}개' : ''}',
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: C.text)),
-            const Text('커밋하지 않은 변경이 있으면 최신 코드를 받지 않아요. 커밋하거나 되돌린 뒤 눌러 주세요.', style: TextStyle(fontSize: 13, color: C.muted)),
           ])),
-        if (widget.pull != null || _folder != null)
+        if (widget.pull != null)
           row(Row(children: [
-            if (widget.pull != null) Btn(_pulling ? '받는 중…' : '최신 코드 받기', onPressed: _pulling ? null : _pull),
-            if (_folder != null) ...[
-              if (widget.pull != null) const SizedBox(width: 8),
-              Btn('폴더 열기', ghost: true, onPressed: _openFolder),
-            ],
-            const SizedBox(width: 14),
             if (_pulled case final r? when !_pulling)
               Expanded(
                 child: Text(
-                  r.outcome == ItemOutcome.ok ? r.message : '받지 않았어요 · ${r.message}',
+                  r.outcome == ItemOutcome.ok ? r.message : '받지 않음 · ${r.message}',
                   style: TextStyle(fontSize: 13.5, color: r.outcome == ItemOutcome.ok ? C.text2 : C.muted),
                 ),
-              ),
+              )
+            else if (pullBlock != null)
+              Expanded(child: Text(pullBlock, style: const TextStyle(fontSize: 13.5, color: C.muted)))
+            else
+              const Spacer(),
+            const SizedBox(width: 14),
+            Btn(_pulling ? '받는 중…' : '최신 코드 받기', primary: true, onPressed: _pulling || pullBlock != null ? null : _pull),
           ])),
       ]),
     );
     final h = _history;
     final ci = widget.ci;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // 패널 밖 맨 위 오른쪽: Git 탭 전체(원격 확인·상태·브랜치·PR·CI)를 다시 읽는다. 패널 안에 두면 그 패널만 새로고침되는 것처럼 보인다
+      Align(
+        alignment: Alignment.centerRight,
+        child: _refreshing
+            ? const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [RunnerLoader(size: 28), Text('새로고침 중', style: TextStyle(fontSize: 13.5, color: C.text2))]),
+              )
+            : Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Btn('새로고침', key: const ValueKey('git-refresh'), small: true, icon: Icons.refresh, onPressed: _folder == null ? null : _refresh),
+              ),
+      ),
       comparePanel,
       const SizedBox(height: 16),
       // PR·CI 를 읽을 수 있으면 그래프와 한 칸으로 합친다(목업 6-1). 읽을 수 없으면 그래프만 둔다.
@@ -199,19 +241,12 @@ class _GitTabState extends State<GitTab> {
           ci: ci,
           folder: _folder!,
           history: h,
+          refresh: _refreshCi,
           analysis: widget.ciFailure == null ? null : (c, p) => widget.ciFailure!(c, widget.projectId, _folder!, p),
         )
       else if (h != null)
         Panel(title: '브랜치 흐름', child: BranchGraph(history: h)),
     ]);
-  }
-
-  Future<void> _openFolder() async {
-    try {
-      await widget.openFolder(_folder!);
-    } catch (_) {
-      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('폴더를 열지 못했어요')));
-    }
   }
 
   /// 받을 커밋 작성자들. 처음 세 명까지, 더 있으면 `외 N명`.
@@ -241,6 +276,28 @@ class _BranchTag extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(color: C.headBg, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(6)),
           child: Center(widthFactor: 1, child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: C.text2))),
+        ),
+      );
+}
+
+/// 원격과 비교 카드의 숫자 칸: 큰 숫자(또는 [small] 이면 짧은 글)와 아래 이름. [hot] 이면 눈에 띄게(색만이 아니라 굵기로도).
+class _Stat extends StatelessWidget {
+  const _Stat(this.label, this.value, {this.hot = false, this.small = false});
+
+  final String label;
+  final String value;
+  final bool hot;
+  final bool small;
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(color: hot ? C.warn.$1 : C.headBg, border: Border.all(color: hot ? C.warn.$1 : C.border), borderRadius: BorderRadius.circular(10)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [
+            Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: small ? 17 : 26, height: 1.2, fontWeight: FontWeight.w800, color: hot ? C.warn.$2 : C.text)),
+            Text(label, style: const TextStyle(fontSize: 12.5, color: C.text2)),
+          ]),
         ),
       );
 }
