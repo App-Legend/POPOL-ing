@@ -2,7 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:popoling_core/models.dart';
 import 'package:popoling_core/ui.dart';
 
+import '../port_owner/port_owner_lookup.dart';
+
 /// 포트 표 한 줄의 동작(FR-06·AT-03·AT-17). 내 항목은 [중지]/[시작], 외부 프로그램은 PID 를 알 때만 확인 후 [종료하고 시작].
+/// 밖에서 켠 Docker 는 버튼 없이 직접 끄라고 안내한다.
 sealed class PortAction {
   const PortAction();
 }
@@ -26,12 +29,25 @@ final class OtherProject extends PortAction {
   final ItemRef mine;
 }
 
-/// 포폴링이 띄우지 않은 외부 프로그램이 쓰고 있고 PID 를 안다: [java (PID 4321) 종료하고 api 시작](FR-06 v1.6)
+/// 포폴링이 띄우지 않은 외부 프로그램이 쓰고 있고 PID 를 안다: [종료하고 시작](FR-06 v1.6)
 final class EndExternal extends PortAction {
   const EndExternal({required this.usage, required this.mine});
   final PortInUse usage;
   final ItemRef mine;
 }
+
+/// 밖에서 켠 Docker 가 쓰고 있다. 포폴링이 끄지 않으니 "직접 꺼 주세요"
+final class EndYourself extends PortAction {
+  const EndYourself(this.mine);
+  final ItemRef mine;
+}
+
+/// 포폴링이 띄우지 않은 Docker 가 듣는 포트인가. [compose] 는 이 줄이 Docker 항목인지.
+///
+/// Docker 항목의 컨테이너가 포트를 열었으면 [owner] 로 알아보므로, 주인이 없으면 켜져 있어 보여도([mineUp]) 밖의 것이다.
+/// 프로세스 항목이 켜져 있으면 그 명령이 Docker 로 연 것일 수 있어 밖의 것으로 보지 않는다.
+bool isOutsideDocker({required PortUsage? usage, required ItemRef? owner, required bool compose, required bool mineUp}) =>
+    usage is PortInUse && owner == null && isDockerProxy(usage.processName) && (compose || !mineUp);
 
 /// 포트 한 줄의 동작. 버튼이 없으면 null(PID 를 모르는 외부 프로그램, 확인하지 못함 등).
 ///
@@ -43,11 +59,13 @@ PortAction? portActionFor({
   required PortUsage? usage,
   required ItemRef? owner,
   required bool mineUp,
+  bool compose = false,
 }) {
   final mine = ItemRef(projectId: projectId, serviceId: service);
   return switch (usage) {
     PortInUse() when owner != null && owner.projectId == projectId => StopMine(owner),
     PortInUse() when owner != null => OtherProject(owner: owner, mine: mine),
+    PortInUse() when isOutsideDocker(usage: usage, owner: owner, compose: compose, mineUp: mineUp) => EndYourself(mine),
     // 이 항목이 켜져 있는데 주인을 모르면, 방금 띄운 내 프로그램을 아직 내 것으로 못 본 것일 수 있다
     // (시작 직후, 앱을 다시 켜고 실행 기록을 되찾기 전). 남의 것으로 알고 끄지 않게 [중지]만 준다.
     PortInUse() when mineUp => StopMine(mine),

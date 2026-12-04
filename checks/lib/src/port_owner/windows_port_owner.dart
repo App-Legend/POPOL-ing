@@ -22,9 +22,13 @@ class WindowsPortOwner implements PortOwnerLookup {
     } on Exception {
       return null;
     }
-    final pid = listeningPid(netstat, port);
-    if (pid == null) return PortFree(port);
-    return PortInUse(port, pid: pid, processName: await _name(pid));
+    final pids = listeningPids(netstat, port);
+    if (pids.isEmpty) return PortFree(port);
+    // 같은 포트를 여럿이 들을 수 있고 줄 순서는 정해져 있지 않다. Docker 가 하나라도 있으면 아무도 끄지 못하게 한다.
+    final names = [for (final pid in pids) await _name(pid)];
+    final docker = dockerListeners(names);
+    if (docker != null) return PortInUse(port, processName: docker);
+    return PortInUse(port, pid: pids.first, processName: names.first);
   }
 
   Future<String?> _name(int pid) async {
@@ -37,17 +41,18 @@ class WindowsPortOwner implements PortOwnerLookup {
   }
 }
 
-/// `netstat -ano` 출력에서 [port] 를 LISTEN 하는 PID. 상태 이름(`LISTENING`)은 OS 언어마다 달라서
+/// `netstat -ano` 출력에서 [port] 를 LISTEN 하는 PID 들(나온 순서, 겹치지 않게). 상태 이름(`LISTENING`)은 OS 언어마다 달라서
 /// 상대 주소 포트가 0 인 줄(`0.0.0.0:0`, `[::]:0`)을 LISTEN 으로 본다.
-int? listeningPid(String netstat, int port) {
+List<int> listeningPids(String netstat, int port) {
+  final pids = <int>{};
   for (final line in netstat.split('\n')) {
     final cols = line.trim().split(RegExp(r'\s+'));
     if (cols.length < 5 || cols.first != 'TCP') continue;
     if (_portOf(cols[1]) != port || _portOf(cols[2]) != 0) continue;
     final pid = int.tryParse(cols.last);
-    if (pid != null && pid > 0) return pid;
+    if (pid != null && pid > 0) pids.add(pid);
   }
-  return null;
+  return pids.toList();
 }
 
 int? _portOf(String address) => int.tryParse(address.substring(address.lastIndexOf(':') + 1));
