@@ -132,7 +132,7 @@ class SetupController extends ChangeNotifier {
       } else {
         about = config.about;
       }
-      await projects.updateProject(current.copyWith(config: config.copyWith(about: about, services: a.services)));
+      await projects.updateProject(current.copyWith(config: config.copyWith(about: about, services: a.services, requires: config.requires.isEmpty ? a.requires : null)));
       if (created) {
         try {
           await addGitExclude(p.folderPath, FileProjectRepository.configFileName);

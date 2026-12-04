@@ -11,12 +11,10 @@ import '../fix/fix_runner.dart';
 import 'env_change_view.dart';
 import 'env_file_panel.dart';
 import 'fix_dialogs.dart';
-import 'port_actions.dart';
 
 /// 프로젝트 화면 환경 점검 탭(FR-06·07·16, 목업 v2 4번): 포트, 도구 버전, 마지막 성공 때와 달라진 것.
 ///
-/// 도구 버전 표의 [설치하기]·[버전 바꾸기](#88, FR-07)는 [fixFor] 가 정한 대로 확인 창을 거쳐 실행하거나 안내 창을 띄운다. 포트 표 버튼([port_actions.dart]): 내 항목은 [중지]/[시작],
-/// 외부 프로그램은 PID 를 알 때만 확인 창을 거쳐 [종료하고 시작](FR-06 v1.6), 모르면 이름만 보여 준다.
+/// 도구 버전 표의 [설치하기]·[버전 바꾸기](#88, FR-07)는 [fixFor] 가 정한 대로 확인 창을 거쳐 실행하거나 안내 창을 띄운다. 포트 표는 보기만 한다(버튼 없음).
 class EnvTab extends StatefulWidget {
   const EnvTab({
     super.key,
@@ -89,8 +87,6 @@ class _EnvTabState extends State<EnvTab> {
   DateTime? _checkedAt;
   /// [환경 다시 점검]을 눌러 점검하는 중(빨리 끝나도 잠깐은 보이게).
   var _rechecking = false;
-  /// 버튼을 누른 뒤 끝날 때까지 다시 못 누르게. 값은 그동안 버튼에 쓸 글자("중지하는 중…").
-  final _working = <ItemRef, String>{};
   StreamSubscription<RunEvent>? _events;
   /// 도구 이름 → 설치·바꾸는 중 버튼 글자.
   final _fixing = <String, String>{};
@@ -226,96 +222,27 @@ class _EnvTabState extends State<EnvTab> {
     if (_diffStale) unawaited(_refreshDiff());
   }
 
-  /// 항목 하나를 멈추거나 시작한다. 끝나면 다시 점검해 표를 새로 그린다.
-  /// 버튼은 다시 점검까지 끝난 뒤에 되돌린다(그 사이 버튼이 사라지거나 바뀌었다 돌아오지 않게).
-  Future<void> _act(ItemRef busy, String doing, Future<ItemResult> Function() run, {required String done, required String failed}) async {
-    setState(() => _working[busy] = doing);
+  /// `requires` 가 비어 있을 때만 실행 항목에서 뽑아 popoling.yaml 에 채운다. 적어 둔 값은 건드리지 않는다.
+  Future<void> _fillRequires() async {
     try {
-      final r = await run();
-      _say(r.outcome == ItemOutcome.ok ? done : r.reason ?? failed);
-    } catch (e) {
-      _say(e is PopolingException ? e.message : '$failed: $e');
+      final p = await widget.projects.getProject(widget.projectId);
+      final c = p.config;
+      if (c == null || c.requires.isNotEmpty) return;
+      final found = requirementsFor(c.services);
+      if (found.isNotEmpty) await widget.projects.updateProject(p.copyWith(config: c.copyWith(requires: found)));
+    } catch (_) {
+      // 못 채워도 점검은 그대로 한다
     }
-    await _load();
-    if (mounted) setState(() => _working.remove(busy));
   }
 
   /// [환경 다시 점검]. 점검이 금방 끝나도 진행 중이었다는 걸 알 수 있게 잠깐은 "점검 중…"을 보여 주고, 끝나면 알린다.
   Future<void> _recheck() async {
     setState(() => _rechecking = true);
+    await _fillRequires();
     await Future.wait([_load(), Future<void>.delayed(const Duration(milliseconds: 500))]);
     if (!mounted) return;
     setState(() => _rechecking = false);
     if (_loadError == null) _say('환경을 다시 점검했어요');
-  }
-
-  Future<void> _stopAndStart(ItemRef other, ItemRef mine) async {
-    if (!await confirmStopAndStart(context, other: other, mine: mine)) return;
-    if (!mounted) return;
-    setState(() => _working[other] = '바꾸는 중…');
-    try {
-      final stopped = await widget.runner.stop(other);
-      if (stopped.outcome != ItemOutcome.ok) {
-        _say(stopped.reason ?? '$other 항목을 멈추지 못했어요.');
-        return;
-      }
-      final r = await widget.runner.start(mine);
-      _say(r.outcome == ItemOutcome.ok ? '$other을(를) 중지하고 ${mine.serviceId}을(를) 시작했어요' : r.reason ?? '$mine 항목을 시작하지 못했어요.');
-    } catch (e) {
-      _say(e is PopolingException ? e.message : '항목을 바꾸지 못했어요: $e');
-    }
-    await _load();
-    if (mounted) setState(() => _working.remove(other));
-  }
-
-  Widget _actionCell(_PortRow r) {
-    final mine = ItemRef(projectId: widget.projectId, serviceId: r.service);
-    final action = portActionFor(
-      projectId: widget.projectId,
-      service: r.service,
-      usage: r.usage,
-      owner: r.owner,
-      mineUp: _isUp(widget.runner.stateOf(mine)),
-    );
-    bool busy(ItemRef i) => _working.containsKey(i) || _loading;
-    return switch (action) {
-      null => const SizedBox(),
-      StopMine(:final item) => _working.containsKey(item)
-          ? _doing(_working[item]!)
-          : Btn('${item.serviceId} 중지', icon: Icons.stop_rounded, small: true, onPressed: busy(item) ? null : () async {
-              await _act(item, '${item.serviceId} 중지하는 중…', () => widget.runner.stop(item),
-                  done: '${item.serviceId}을(를) 중지했어요', failed: '${item.serviceId} 항목을 멈추지 못했어요');
-            }),
-      StartMine(:final item) => _working.containsKey(item)
-          ? _doing(_working[item]!)
-          : Btn('${item.serviceId} 시작', icon: Icons.play_arrow_rounded, small: true, onPressed: busy(item) ? null : () async {
-              await _act(item, '${item.serviceId} 시작하는 중…', () => widget.runner.start(item),
-                  done: '${item.serviceId}을(를) 시작했어요', failed: '${item.serviceId} 항목을 시작하지 못했어요');
-            }),
-      OtherProject(:final owner, :final mine) => Wrap(spacing: 6, runSpacing: 6, children: [
-          Btn('${owner.projectId}(으)로 이동',
-              small: true, onPressed: () => Navigator.maybeOf(context)?.pushNamed('/dashboard', arguments: owner.projectId)),
-          _working.containsKey(owner)
-              ? _doing(_working[owner]!)
-              : Btn('$owner 중지하고 ${mine.serviceId} 시작', small: true, onPressed: busy(owner) ? null : () => _stopAndStart(owner, mine)),
-        ]),
-      EndExternal(:final usage, :final mine) => _working.containsKey(mine)
-          ? _doing(_working[mine]!)
-          : Btn('${portOwnerName(usage)} 종료하고 ${mine.serviceId} 시작',
-              small: true, onPressed: busy(mine) ? null : () => _endAndStart(usage, mine)),
-    };
-  }
-
-  /// 외부 프로그램을 끄고 이 항목을 시작한다(FR-06 v1.6). 확인 창·끄기 직전 PID 재확인·강제 종료 재확인은
-  /// 공용 [endPortOwner] 가 한다. 끄지 못했거나 취소하면 시작하지 않는다.
-  Future<void> _endAndStart(PortInUse usage, ItemRef mine) async {
-    if (!await endPortOwner(context, widget.ports, usage)) {
-      if (mounted) await _load(); // 그 사이 주인이 바뀌었을 수 있다
-      return;
-    }
-    if (!mounted) return;
-    await _act(mine, '${mine.serviceId} 시작하는 중…', () => widget.runner.start(mine),
-        done: '${portOwnerName(usage)}을(를) 종료하고 ${mine.serviceId}을(를) 시작했어요', failed: '${mine.serviceId} 항목을 시작하지 못했어요');
   }
 
   /// 진행 중인 동작: 누를 수 없는 작은 버튼에 도는 동그라미와 "…하는 중" 글자(모양은 [Btn] small 과 같게).
@@ -334,10 +261,6 @@ class _EnvTabState extends State<EnvTab> {
           Text(label),
         ]),
       );
-
-  static bool _isUp(ItemState s) => const {
-        ItemState.starting, ItemState.running, ItemState.ready, ItemState.stopping, ItemState.waiting, ItemState.readyTimeout,
-      }.contains(s);
 
   void _say(String message) {
     if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(message)));
@@ -423,7 +346,7 @@ class _EnvTabState extends State<EnvTab> {
           ? _note('확인할 포트가 없어요.')
           : SimpleTable(
               minWidth: 760,
-              columns: const ['상태', '포트', '쓰는 항목', '지금 쓰는 곳', '동작'],
+              columns: const ['상태', '포트', '쓰는 항목', '지금 쓰는 곳'],
               rows: [
                 for (final r in _ports)
                   [
@@ -431,7 +354,6 @@ class _EnvTabState extends State<EnvTab> {
                     Text('${r.port}', style: mono),
                     Text(r.service),
                     _whereCell(r),
-                    _actionCell(r),
                   ],
               ],
             ),
@@ -620,8 +542,9 @@ class _EnvTabState extends State<EnvTab> {
 /// 이 프로젝트 프로세스 항목의 포트를 하나씩 확인한다. 확인하지 못한 포트는 사용 정보 없이 둔다.
 Future<List<_PortRow>> _portRows(PortProbe ports, RuntimeQuery runtime, ProjectConfig? config) async {
   final rows = <_PortRow>[];
-  for (final s in config?.services.whereType<ProcessService>() ?? const <ProcessService>[]) {
-    for (final port in s.ports) {
+  for (final s in config?.services ?? const <ServiceConfig>[]) {
+    final servicePorts = switch (s) { ProcessService(:final ports) || ComposeService(:final ports) => ports, _ => const <int>[] };
+    for (final port in servicePorts) {
       PortUsage? usage;
       ItemRef? owner;
       try {
