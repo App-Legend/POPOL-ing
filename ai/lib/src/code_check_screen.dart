@@ -139,7 +139,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           Flexible(child: Align(alignment: Alignment.topRight, child: ApiKeyStatus(keys: widget.keys, client: widget.client, checkKey: widget.checkKey))),
         ]),
         if (projects == null)
-          const Center(child: CircularProgressIndicator())
+          const Loading('프로젝트를 불러오는 중이에요…', 36, true)
         else if (projects.isEmpty)
           const Text('등록한 프로젝트가 없어요. 내 프로젝트에서 먼저 추가해 주세요.', style: TextStyle(fontSize: 14, color: C.muted))
         else

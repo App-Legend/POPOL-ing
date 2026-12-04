@@ -65,7 +65,7 @@ class _StructurePanelState extends State<StructurePanel> {
   @override
   Widget build(BuildContext context) {
     final a = _a;
-    if (!_loaded) return const LinearProgressIndicator();
+    if (!_loaded) return const Loading('구조를 불러오는 중이에요…');
     const small = TextStyle(fontSize: 13.5, color: C.text2);
     const none = Text('찾지 못했어요', style: small);
     Widget lines(List<String> l) => Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [for (final s in l) Text(s, style: small)]);

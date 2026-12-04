@@ -91,7 +91,7 @@ class _GitHubSettingsState extends State<GitHubSettings> {
   @override
   Widget build(BuildContext context) {
     const note = TextStyle(fontSize: 13, color: C.text2, height: 1.6);
-    if (_loading) return const LinearProgressIndicator();
+    if (_loading) return const Loading('GitHub 연결을 확인하는 중이에요…');
     final user = _user;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
       Row(spacing: 12, children: [

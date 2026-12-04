@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../contracts/port_probe.dart';
 import '../models/probe.dart';
+import 'runner_loader.dart';
 import 'shell.dart';
 import 'theme.dart';
 
@@ -398,10 +399,13 @@ class PageHead extends StatelessWidget {
 
 /// 둥근 상태 칩. [dot]이면 앞에 점을 찍는다.
 class StatusChip extends StatelessWidget {
-  const StatusChip(this.label, this.tone, {super.key, this.dot = true});
+  const StatusChip(this.label, this.tone, {super.key, this.dot = true, this.loading = false});
   final String label;
   final (Color, Color) tone;
   final bool dot;
+
+  /// 진행 중이면 점 대신 달리는 캐릭터([RunnerLoader])를 둔다.
+  final bool loading;
 
   @override
   Widget build(BuildContext context) => Align(alignment: Alignment.centerLeft, widthFactor: 1, heightFactor: 1, child: Container(
@@ -409,7 +413,10 @@ class StatusChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 9),
         decoration: BoxDecoration(color: tone.$1, borderRadius: BorderRadius.circular(12)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (dot) ...[
+          if (loading) ...[
+            const RunnerLoader(size: 18),
+            const SizedBox(width: 4),
+          ] else if (dot) ...[
             Container(width: 7, height: 7, decoration: BoxDecoration(color: tone.$2, shape: BoxShape.circle)),
             const SizedBox(width: 6),
           ],

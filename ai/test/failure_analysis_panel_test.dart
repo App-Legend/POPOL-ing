@@ -116,7 +116,10 @@ Future<void> analyze(WidgetTester tester, {String start = '원인 분석'}) asyn
   await tester.tap(btn(start));
   await tester.pumpAndSettle();
   await tester.tap(btn('보내기'));
-  await tester.pumpAndSettle();
+  // 달리는 캐릭터가 계속 돌아 pumpAndSettle 이 끝나지 않으니 시간만 흘린다
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
 }
 
 void main() {
@@ -161,7 +164,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(btn('보내기'), findsOneWidget);
     await tester.tap(btn('보내기'));
-    await tester.pumpAndSettle();
+    // 달리는 캐릭터가 계속 돌아 pumpAndSettle 이 끝나지 않으니 시간만 흘린다
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
     expect(client.sent, hasLength(1));
   });
 
@@ -239,7 +245,10 @@ void main() {
     expect(find.textContaining('비밀값으로 보이는 1곳을 가렸어요.'), findsOneWidget);
     expect(tester.widget<SelectableText>(find.byKey(const Key('send-preview'))).data, isNot(contains('hunter2')));
     await tester.tap(btn('보내기'));
-    await tester.pumpAndSettle();
+    // 달리는 캐릭터가 계속 돌아 pumpAndSettle 이 끝나지 않으니 시간만 흘린다
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
     expect(ai.sent.single, isNot(contains('hunter2')));
   });
 
@@ -285,7 +294,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(btn('보내기'), findsOneWidget, reason: '원래 하려던 [원인 분석]의 보내기 확인 창이 바로 뜬다');
     await tester.tap(btn('보내기'));
-    await tester.pumpAndSettle();
+    // 달리는 캐릭터가 계속 돌아 pumpAndSettle 이 끝나지 않으니 시간만 흘린다
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
     expect(client.sent, hasLength(1));
     expect(find.text('1. npm install 을 다시 해 주세요.'), findsOneWidget);
   });

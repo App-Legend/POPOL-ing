@@ -229,7 +229,7 @@ class _SettingsTabState extends State<SettingsTab> {
   @override
   Widget build(BuildContext context) {
     final p = _project;
-    if (p == null) return _error == null ? const LinearProgressIndicator() : Text(_error!, style: const TextStyle(color: C.muted));
+    if (p == null) return _error == null ? const Loading('설정을 불러오는 중이에요…') : Text(_error!, style: const TextStyle(color: C.muted));
     final editable = _editable;
     final about = _about;
     final links = (about['links'] as Map?)?.cast<String, Object?>();
