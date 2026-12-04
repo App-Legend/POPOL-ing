@@ -46,6 +46,11 @@ class SystemEnvDiff implements EnvDiff {
 
   static const _composePrefix = 'popoling-';
 
+  final _recorded = StreamController<String>.broadcast();
+
+  /// 성공 환경을 저장한 뒤 그 프로젝트 ID. 화면은 이때 다시 비교해야 새 기록과 견준다.
+  Stream<String> get recorded => _recorded.stream;
+
   @override
   Future<List<EnvChange>?> sinceLastSuccess(String projectId) async {
     final project = await _projects().getProject(projectId);
@@ -58,6 +63,7 @@ class SystemEnvDiff implements EnvDiff {
   Future<void> recordSuccess(String projectId) async {
     final project = await _projects().getProject(projectId);
     await _store.write(projectId, await snapshot(project));
+    _recorded.add(projectId);
   }
 
   /// [events] 에서 [RunSucceeded] 를 받을 때마다 [recordSuccess] 한다.

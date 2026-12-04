@@ -124,6 +124,7 @@ void main() {
       final diff = diffWith(fakeRun({'node --version': 'v22.1.0\n'}));
       final events = StreamController<RunEvent>();
       final sub = diff.listenTo(events.stream);
+      final saved = diff.recorded.first.then((id) async => (id, (await store.read(id))?.values.toString()));
       expect(await diff.sinceLastSuccess('weather-bot'), isNull);
 
       events.add(RunSucceeded(RunSummary(projectId: 'weather-bot', startedAt: DateTime(2026), finishedAt: DateTime(2026), items: const [])));
@@ -132,6 +133,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
 
+      expect(await saved, ('weather-bot', '{node: 22.1.0}'), reason: '화면에 알릴 때는 이미 저장돼 있다');
       expect((await store.read('weather-bot'))!.values, {'node': '22.1.0'});
       expect(await diff.sinceLastSuccess('weather-bot'), isEmpty);
       await sub.cancel();

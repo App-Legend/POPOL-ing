@@ -80,17 +80,56 @@ class _NoEnvFiles extends EnvFileOps {
   Future<List<EnvFileStatus>> statuses(String folder, List<ServiceConfig> services) async => const [];
 }
 
+/// 알림을 테스트가 직접 보낸다.
+class _ManualEvents extends FakeOrchestrator {
+  _ManualEvents(super.projects);
+  final manual = StreamController<RunEvent>.broadcast();
+  @override
+  Stream<RunEvent> get events => manual.stream;
+  void changed() => manual.add(const ItemStateChanged(ItemRef(projectId: _id, serviceId: 'web'), ItemState.ready));
+}
+
+/// 물어본 순간의 답을 [gate] 가 풀린 뒤에 돌려주는 느린 포트 확인.
+class _SlowPorts extends FakePortProbe {
+  PortUsage? web;
+  Completer<void>? gate;
+  @override
+  Future<PortUsage> whoUses(int port) async {
+    final answer = port == 5173 && web != null ? web! : PortFree(port);
+    if (port == 5173) await gate?.future; // web 포트 확인만 느리게
+    return answer;
+  }
+}
+
+/// 달라진 것을 테스트가 바꾼다.
+class _Changes implements EnvDiff {
+  List<EnvChange> now = const [EnvChange(name: 'node', before: '20.11.1', after: '22.3.0')];
+  @override
+  Future<List<EnvChange>?> sinceLastSuccess(String projectId) async => now;
+}
+
+/// 몇 번 점검했는지 센다. 실제로는 점검 한 번이 도구마다 명령을 띄운다.
+class _CountingChecker extends _PathChecker {
+  var calls = 0;
+  @override
+  Future<List<EnvCheckResult>> check(List<Requirement> requires) {
+    calls++;
+    return super.check(requires);
+  }
+}
+
 void main() {
   late FakeProjectRepository projects;
   setUp(() => projects = FakeProjectRepository.withSamples());
 
-  EnvTab tab({EnvChecker? env, PortProbe? ports, RuntimeQuery? runtime, EnvDiff? diff, Orchestrator? runner}) => EnvTab(
+  EnvTab tab({EnvChecker? env, PortProbe? ports, RuntimeQuery? runtime, EnvDiff? diff, Orchestrator? runner, Stream<String>? recorded}) => EnvTab(
         projectId: _id,
         projects: projects,
         env: env ?? FakeEnvChecker(installed: {'node': '22.3.0', 'java': '17.0.9'}),
         ports: ports ?? FakePortProbe(),
         runtime: runtime ?? FakeRuntimeQuery(),
         diff: diff,
+        recorded: recorded ?? const Stream.empty(),
         runner: runner ?? FakeOrchestrator(projects),
         envFiles: const _NoEnvFiles(),
       );
@@ -303,6 +342,100 @@ void main() {
     await runner.start(const ItemRef(projectId: _id, serviceId: 'web'));
     await tester.pumpAndSettle();
     expect(find.text('web 중지'), findsOneWidget);
+  });
+
+  testWidgets('포트를 확인하는 중에 온 알림은 버리지 않고 끝난 뒤 다시 확인한다(#218)', (tester) async {
+    final runner = _ManualEvents(projects);
+    final ports = _SlowPorts();
+    await pump(tester, tab(runner: runner, ports: ports));
+
+    ports.gate = Completer<void>();
+    runner.changed(); // 대기 중: 아직 비어 있을 때 확인을 시작한다
+    await tester.pump();
+    ports.web = const PortInUse(5173, pid: 10, processName: 'node');
+    runner.changed(); // 준비됨: 앞 확인이 끝나기 전에 온다
+    await tester.pump();
+    final first = ports.gate!;
+    ports.gate = null;
+    first.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text('node (PID 10)'), findsOneWidget);
+  });
+
+  testWidgets('성공 환경이 저장되면 "달라진 것"을 다시 비교한다(#218)', (tester) async {
+    final diff = _Changes();
+    final recorded = StreamController<String>.broadcast();
+    await pump(tester, tab(diff: diff, recorded: recorded.stream));
+    expect(find.text('달라진 것 1'), findsOneWidget);
+
+    diff.now = const [];
+    recorded.add('shop-clone'); // 다른 프로젝트 기록은 상관없다
+    await tester.pumpAndSettle();
+    expect(find.text('달라진 것 1'), findsOneWidget);
+
+    recorded.add(_id);
+    await tester.pumpAndSettle();
+    expect(find.text('달라진 것 1'), findsNothing);
+  });
+
+  test('탭 숫자는 환경 점검 탭을 열지 않아도 실행 알림·성공 기록에 따라 바뀐다(#218)', () async {
+    final runner = _ManualEvents(projects);
+    final ports = _SlowPorts();
+    final diff = _Changes();
+    final recorded = StreamController<String>.broadcast();
+    final counts = StreamIterator(envProblemCount(
+      projectId: _id,
+      projects: projects,
+      env: _PathChecker(),
+      ports: ports,
+      runtime: FakeRuntimeQuery(),
+      diff: diff,
+      envFiles: const _NoEnvFiles(),
+      events: runner.events,
+      recorded: recorded.stream,
+    ));
+    Future<int> next() async {
+      expect(await counts.moveNext(), isTrue);
+      return counts.current;
+    }
+
+    expect(await next(), 1, reason: '달라진 것 1');
+    ports.web = const PortInUse(5173, pid: 10, processName: 'node');
+    runner.changed();
+    expect(await next(), 2, reason: '외부 프로그램이 쓰는 포트가 늘었다');
+    diff.now = const [];
+    recorded.add(_id);
+    expect(await next(), 1);
+    await counts.cancel();
+  });
+
+  test('환경 점검 탭이 숫자를 보낸 뒤의 알림에는 도구를 다시 점검하지 않는다(#218)', () async {
+    final runner = _ManualEvents(projects);
+    final env = _CountingChecker();
+    final updates = StreamController<EnvProblems>.broadcast();
+    final counts = StreamIterator(envProblemCount(
+      projectId: _id,
+      projects: projects,
+      env: env,
+      ports: FakePortProbe(),
+      runtime: FakeRuntimeQuery(),
+      envFiles: const _NoEnvFiles(),
+      events: runner.events,
+      updates: updates.stream,
+    ));
+    Future<int> next() async {
+      expect(await counts.moveNext(), isTrue);
+      return counts.current;
+    }
+
+    expect(await next(), 0);
+    updates.add((setup: 2, busy: 0, changes: 1));
+    expect(await next(), 3);
+    runner.changed();
+    expect(await next(), 3, reason: '탭이 알려 준 도구·.env·달라진 것은 그대로 쓰고 포트만 다시 센다');
+    expect(env.calls, 1);
+    await counts.cancel();
   });
 
   testWidgets('port probe throws shows unknown, not free', (tester) async {
