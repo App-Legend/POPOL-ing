@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
@@ -27,6 +27,7 @@ class EnvTab extends StatefulWidget {
     this.diff,
     this.envFiles = const EnvFileOps(),
     this.onProblems,
+    this.recorded = const Stream.empty(),
     this.fixRunner = runFixCommands,
     this.hasCli = _hasCli,
     this.fixOs,
@@ -48,7 +49,10 @@ class EnvTab extends StatefulWidget {
   final EnvFileOps envFiles;
 
   /// 다시 점검할 때마다 문제 수를 알린다. 탭 배지가 처음 숫자에 멈춰 있지 않게.
-  final void Function(int problems)? onProblems;
+  final void Function(EnvProblems problems)? onProblems;
+
+  /// "마지막 성공 환경"을 새로 저장한 프로젝트 ID. 받으면 달라진 것을 다시 비교한다.
+  final Stream<String> recorded;
 
   /// [설치하기]·[버전 바꾸기] 명령을 실행한다.
   final FixRunner fixRunner;
@@ -89,6 +93,10 @@ class _EnvTabState extends State<EnvTab> {
   /// 도구 이름 → 고치기가 실패했거나 끝났는데 아직 못 찾을 때 그 줄에 보여 줄 말.
   final _fixNotes = <String, String>{};
   var _refreshingPorts = false;
+  /// 확인하는 중에 알림이 와서, 지금 확인이 끝나면 한 번 더 봐야 한다.
+  var _portsStale = false;
+  var _diffStale = false;
+  StreamSubscription<String>? _recorded;
 
   @override
   void initState() {
@@ -98,25 +106,66 @@ class _EnvTabState extends State<EnvTab> {
     _events = widget.runner.events.listen((e) {
       if (e is ItemStateChanged) unawaited(_refreshPorts());
     });
+    _recorded = widget.recorded.where((id) => id == widget.projectId).listen((_) => unawaited(_refreshDiff()));
   }
 
   @override
   void dispose() {
     unawaited(_events?.cancel());
+    unawaited(_recorded?.cancel());
     super.dispose();
   }
 
-  /// 포트 표만 다시 확인한다(도구 버전은 그대로). 전체 점검 중이거나 이미 확인 중이면 건너뛴다.
+  /// 포트 표만 다시 확인한다(도구 버전은 그대로). 전체 점검 중이거나 이미 확인 중이면 끝난 뒤 한 번 더 본다.
+  /// 버리면 [전체 실행]처럼 알림이 몰릴 때 마지막 상태를 놓친다.
   Future<void> _refreshPorts() async {
-    if (_loading || _refreshingPorts || !mounted) return;
+    if (!mounted) return;
+    if (_loading || _refreshingPorts) {
+      _portsStale = true;
+      return;
+    }
     _refreshingPorts = true;
     try {
-      final ports = await _portRows(widget.ports, widget.runtime, _config);
-      if (mounted) setState(() => _ports = ports);
+      do {
+        _portsStale = false;
+        final ports = await _portRows(widget.ports, widget.runtime, _config);
+        if (!mounted) return;
+        setState(() => _ports = ports);
+        _reportProblems();
+      } while (_portsStale && !_loading);
     } finally {
       _refreshingPorts = false;
     }
   }
+
+  /// "달라진 것"만 다시 비교한다. 전체 점검 중이면 끝난 뒤에 한다.
+  Future<void> _refreshDiff() async {
+    if (!mounted) return;
+    if (_loading) {
+      _diffStale = true;
+      return;
+    }
+    List<EnvChange>? changes;
+    var failed = false;
+    try {
+      changes = await widget.diff?.sinceLastSuccess(widget.projectId);
+    } catch (_) {
+      failed = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      _changes = changes;
+      _diffError = failed;
+    });
+    _reportProblems();
+  }
+
+  /// 배지(envProblemCount)와 같은 기준: 맞지 않는 도구 + 다른 곳이 쓰는 포트 + 없는 .env + 달라진 것.
+  void _reportProblems() => widget.onProblems?.call((
+        setup: (_tools?.where((t) => t.status != EnvStatus.passed).length ?? 0) + _envFiles.where((f) => !f.exists).length,
+        busy: _ports.where(_foreign).length,
+        changes: _changes?.length ?? 0,
+      ));
 
   Future<void> _load() async {
     setState(() => _loading = true);
@@ -142,8 +191,10 @@ class _EnvTabState extends State<EnvTab> {
     } catch (_) {
       toolsError = '도구를 확인하지 못했어요';
     }
+    _portsStale = false; // 지금부터 읽으니 앞서 온 알림은 반영된다
     final ports = await _portRows(widget.ports, widget.runtime, config);
     final envFiles = await _envFileRows(widget.envFiles, folder, config);
+    _diffStale = false;
     List<EnvChange>? changes;
     var diffError = false;
     try {
@@ -166,11 +217,9 @@ class _EnvTabState extends State<EnvTab> {
       _loading = false;
       _checkedAt = DateTime.now();
     });
-    // 배지(envProblemCount)와 같은 기준: 맞지 않는 도구 + 다른 곳이 쓰는 포트 + 없는 .env + 달라진 것.
-    widget.onProblems?.call((tools?.where((t) => t.status != EnvStatus.passed).length ?? 0) +
-        ports.where(_foreign).length +
-        envFiles.where((f) => !f.exists).length +
-        (changes?.length ?? 0));
+    _reportProblems();
+    if (_portsStale) unawaited(_refreshPorts());
+    if (_diffStale) unawaited(_refreshDiff());
   }
 
   /// `requires` 가 비어 있을 때만 실행 항목에서 뽑아 popoling.yaml 에 채운다. 적어 둔 값은 건드리지 않는다.
@@ -510,7 +559,14 @@ Future<List<_PortRow>> _portRows(PortProbe ports, RuntimeQuery runtime, ProjectC
   return rows;
 }
 
+/// 환경 점검 탭이 배지에 넘기는 문제 수. [setup] 은 맞지 않는 도구 + 없는 .env, [busy] 는 다른 곳이 쓰는 포트.
+typedef EnvProblems = ({int setup, int busy, int changes});
+
 /// 탭 배지: 맞지 않는 도구 + 다른 곳이 쓰는 포트 + 없는 .env + 달라진 것 수. 확인하지 못한 칸은 세지 않는다.
+///
+/// 환경 점검 탭을 열지 않아도 바뀌게 직접 듣는다. 항목 상태([events])가 바뀌면 포트만, 성공 환경이
+/// 저장되면([recorded]) 달라진 것도 다시 센다. [updates] 는 탭이 방금 점검한 값이라 그대로 쓰고 다시 점검하지 않는다
+/// (도구 점검은 한 번마다 명령을 여러 개 띄운다).
 Stream<int> envProblemCount({
   required String projectId,
   required ProjectRepository projects,
@@ -519,21 +575,88 @@ Stream<int> envProblemCount({
   required RuntimeQuery runtime,
   EnvDiff? diff,
   EnvFileOps envFiles = const EnvFileOps(),
-  Stream<int> updates = const Stream.empty(),
-}) async* {
-  final project = await projects.getProject(projectId);
-  final config = project.config;
-  var n = 0;
-  n += (await _envFileRows(envFiles, project.folderPath, config)).where((f) => !f.exists).length;
-  try {
-    n += (await env.check(config?.requires ?? const [])).where((t) => t.status != EnvStatus.passed).length;
-  } catch (_) {}
-  n += (await _portRows(ports, runtime, config)).where((r) => r.usage is PortInUse && r.owner?.projectId != projectId).length;
-  try {
-    n += (await diff?.sinceLastSuccess(projectId))?.length ?? 0;
-  } catch (_) {}
-  yield n;
-  yield* updates; // 환경 점검 탭이 다시 점검한 숫자
+  Stream<EnvProblems> updates = const Stream.empty(),
+  Stream<RunEvent> events = const Stream.empty(),
+  Stream<String> recorded = const Stream.empty(),
+}) {
+  final subscriptions = <StreamSubscription<Object>>[];
+  late final StreamController<int> out;
+  var live = true;
+  var counting = false;
+  var again = false;
+  var setupStale = true; // 도구·.env (사용자가 탭에서 고칠 때만 바뀐다)
+  var diffStale = true;
+  var setup = 0;
+  var busy = 0;
+  var changes = 0;
+  var reports = 0; // 탭이 보낸 횟수. 세는 사이에 늘었으면 탭 값이 더 새것이다
+
+  Future<void> count() async {
+    if (counting) {
+      again = true;
+      return;
+    }
+    counting = true;
+    try {
+      do {
+        again = false;
+        final project = await projects.getProject(projectId);
+        final config = project.config;
+        if (setupStale) {
+          setupStale = false;
+          final seen = reports;
+          var n = (await _envFileRows(envFiles, project.folderPath, config)).where((f) => !f.exists).length;
+          try {
+            n += (await env.check(config?.requires ?? const [])).where((t) => t.status != EnvStatus.passed).length;
+          } catch (_) {}
+          if (seen == reports) setup = n;
+        }
+        final seen = reports;
+        final used = (await _portRows(ports, runtime, config)).where((r) => r.usage is PortInUse && r.owner?.projectId != projectId).length;
+        if (seen == reports) busy = used;
+        if (diffStale) {
+          diffStale = false;
+          final seen = reports;
+          var n = 0;
+          try {
+            n = (await diff?.sinceLastSuccess(projectId))?.length ?? 0;
+          } catch (_) {}
+          if (seen == reports) changes = n;
+        }
+        if (live) out.add(setup + busy + changes);
+      } while (again && live);
+    } catch (e, s) {
+      if (live) out.addError(e, s);
+    } finally {
+      counting = false;
+    }
+  }
+
+  out = StreamController<int>(
+    onListen: () {
+      subscriptions.addAll([
+        events.where((e) => e is ItemStateChanged).listen((_) => unawaited(count())),
+        recorded.where((id) => id == projectId).listen((_) {
+          diffStale = true;
+          unawaited(count());
+        }),
+        updates.listen((p) {
+          reports++;
+          setupStale = diffStale = false;
+          (setup: setup, busy: busy, changes: changes) = p;
+          out.add(setup + busy + changes);
+        }),
+      ]);
+      unawaited(count());
+    },
+    onCancel: () {
+      live = false;
+      for (final s in subscriptions) {
+        unawaited(s.cancel());
+      }
+    },
+  );
+  return out.stream;
 }
 
 /// 항목들의 `envFile` 상태. 읽다가 문제가 생기면 칸을 비운다(다른 칸은 그대로).

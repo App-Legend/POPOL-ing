@@ -25,6 +25,7 @@ import 'src/screens/dashboard_screen.dart';
 import 'src/screens/exit_guard.dart';
 import 'src/screens/git_tab.dart';
 import 'src/screens/github_connect.dart';
+import 'src/screens/run_flow.dart';
 import 'src/screens/usage_button.dart';
 import 'src/usage/compose_usage.dart';
 import 'src/usage/usage_tracker.dart';
@@ -65,7 +66,10 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
   // 앱을 다시 켜기 전에 띄운 항목을 되살린다(FR-11). 다른 기능이 모두 등록된 뒤 돈다.
   // 데모 모드처럼 Orchestrator 가 가짜로 바뀌었으면 실제 runtime.json 을 건드리지 않는다.
   scheduleMicrotask(() {
-    if (identical(app.read<Orchestrator>(), orchestrator)) unawaited(orchestrator.recover());
+    if (identical(app.read<Orchestrator>(), orchestrator)) {
+      unawaited(orchestrator.recover());
+      orchestrator.watchRemovedProjects(); // 목록에서 뺀 프로젝트의 상태·기록을 비운다
+    }
   });
   app.provide<RuntimeQuery>(RunnerRuntimeQuery(
     processes: () => orchestrator.liveProcesses,
@@ -75,6 +79,9 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
   final history = RunnerFileHistory(projects: () => app.read<ProjectRepository>(), git: git);
   app.provide<FileHistory>(history);
   app.provide<GitHubCi>(RunnerGitHubCi(git: git, tokens: SecureTokenStore()));
+  // 프로젝트 화면과 개발 홈 카드의 [전체 실행]이 같은 앞단(명령 확인 → 실행 → 확인 뒤 다시 실행)을 쓴다
+  final runFlow = RunnerRunFlow(runner: () => app.read<Orchestrator>(), projects: () => app.read<ProjectRepository>(), fileHistory: () => history);
+  app.provide<RunFlow>(runFlow);
 
   Object? args(BuildContext context) => ModalRoute.of(context)?.settings.arguments;
   app.route('/dashboard', (context) {
@@ -94,6 +101,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
       setupPanels: _tryRead<ProjectSetupPanels>(app) ?? const ProjectSetupPanels(),
       qa: _tryRead<QaRunner>(app),
       fileHistory: history,
+      runFlow: runFlow,
       usage: real ? usage : null,
       forget: real ? orchestrator.forget : null,
       unknownPid: real ? orchestrator.unknownPid : null,

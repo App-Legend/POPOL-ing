@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:popoling_catalog/src/catalog_screen.dart';
@@ -411,17 +411,29 @@ void main() {
       expect(opened.arguments, 'my-team-project');
     });
 
-    testWidgets('실행하는 동안에는 버튼을 다시 누를 수 없다', (tester) async {
+    testWidgets('실행하는 동안에는 [전체 실행] 대신 [시작 취소]가 보인다', (tester) async {
       final slow = _SlowOrchestrator(repo);
       await openLive(tester, using: slow);
       await tester.tap(inCard('popoling', find.text('전체 실행')));
       await tester.pump();
-      final busy = inCard('popoling', find.widgetWithText(Btn, '시작하는 중…'));
-      expect(busy, findsOneWidget);
-      expect(tester.widget<Btn>(busy).onPressed, isNull);
+      expect(inCard('popoling', find.text('전체 실행')), findsNothing, reason: '두 번 시작하지 않는다');
+      expect(inCard('popoling', find.widgetWithText(Btn, '시작 취소')), findsOneWidget);
       slow.gate.complete();
       await tester.pumpAndSettle();
       expect(inCard('popoling', find.text('실행 중 1/1')), findsOneWidget);
+    });
+
+    testWidgets('[시작 취소]를 누르면 실행기에 취소를 알리고 문제로 남기지 않는다', (tester) async {
+      final slow = _SlowOrchestrator(repo);
+      await openLive(tester, using: slow);
+      await tester.tap(inCard('popoling', find.text('전체 실행')));
+      await tester.pump();
+      await tester.tap(inCard('popoling', find.text('시작 취소')));
+      await tester.pump();
+      expect(slow.cancelled, ['popoling']);
+      slow.gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('popoling: 시작을 취소했어요.'), findsOneWidget);
     });
 
     testWidgets('실행 요청이 예외로 끝나도 카드에 알린다', (tester) async {
@@ -446,12 +458,16 @@ class _SlowOrchestrator extends FakeOrchestrator {
   _SlowOrchestrator(super.projects);
 
   final gate = Completer<void>();
+  final cancelled = <String>[];
 
   @override
   Future<RunSummary> runAll(String projectId) async {
     await gate.future;
     return super.runAll(projectId);
   }
+
+  @override
+  Future<void> cancelRun(String projectId) async => cancelled.add(projectId);
 }
 
 /// 약속에 없는 오류로 전체 실행이 끝난다.

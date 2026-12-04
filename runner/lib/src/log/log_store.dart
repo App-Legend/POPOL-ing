@@ -16,6 +16,13 @@ class LogStore {
   /// `.log` 를 포함해 남기는 파일 수.
   final int keep;
 
+  /// [projectId] 의 로그 폴더를 지운다(목록에서 뺀 프로젝트). 프로젝트 폴더가 아니라 앱이 쓰는 로그만 지운다.
+  Future<void> deleteProject(String projectId) async {
+    if (projectId.isEmpty || projectId.contains(RegExp(r'[\\/]')) || projectId == '.' || projectId == '..') return;
+    final dir = Directory([(await _root()).path, projectId].join(Platform.pathSeparator));
+    if (await dir.exists()) await dir.delete(recursive: true);
+  }
+
   /// [item] 의 지금 로그 파일(없을 수도 있다).
   Future<File> fileOf(ItemRef item) async {
     final root = await _root();

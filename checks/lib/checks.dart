@@ -43,7 +43,7 @@ void register(AppRegistry app) {
   });
 
   // 환경 점검 탭이 다시 점검한 문제 수를 탭 배지에 넘긴다.
-  final problems = StreamController<(String, int)>.broadcast();
+  final problems = StreamController<(String, EnvProblems)>.broadcast();
   app.tab(ProjectTab(
     id: 'env',
     label: '환경 점검',
@@ -56,6 +56,7 @@ void register(AppRegistry app) {
       runtime: app.read<RuntimeQuery>(),
       runner: app.read<Orchestrator>(),
       diff: app.read<EnvDiff>(),
+      recorded: envDiff.recorded,
       onProblems: (n) => problems.add((projectId, n)),
     ),
     badge: (projectId) => envProblemCount(
@@ -66,6 +67,8 @@ void register(AppRegistry app) {
       runtime: app.read<RuntimeQuery>(),
       diff: app.read<EnvDiff>(),
       updates: problems.stream.where((e) => e.$1 == projectId).map((e) => e.$2),
+      events: app.read<Orchestrator>().events,
+      recorded: envDiff.recorded,
     ),
   ));
 }

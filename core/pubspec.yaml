@@ -12,6 +12,7 @@ dependencies:
   # 약속 테스트 묶음(lib/testing.dart)을 다른 기능 패키지의 테스트에서 불러 쓰려고 dependencies 에 둔다.
   flutter_test:
     sdk: flutter
+  material_ui: ^1.12.0
 
 dev_dependencies:
   flutter_lints: ^6.0.0
