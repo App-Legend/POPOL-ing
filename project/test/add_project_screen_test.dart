@@ -183,6 +183,13 @@ void main() {
     }
   });
 
+  testWidgets('[취소]·[등록하기]는 폭과 관계없이 오른쪽에 붙는다 (#235 리뷰)', (tester) async {
+    for (final w in [960.0, 1280.0, 1920.0]) {
+      await pump(tester, width: w);
+      expect(tester.getRect(find.text('등록하기')).right, greaterThan(w * 0.6), reason: '폭 $w 에서 버튼이 왼쪽에 붙는다');
+    }
+  });
+
   testWidgets('후보 등록 중 예상 밖 오류가 나도 나머지는 등록하고, 버튼이 다시 눌린다', (tester) async {
     repo = _BrokenRepo(existingFolders: ['/h/a', '/h/b']);
     setup = SetupController(analyzer: FakeProjectAnalyzer(), store: store, projects: repo);

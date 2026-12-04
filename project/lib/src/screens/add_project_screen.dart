@@ -186,10 +186,13 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
               child: Text(error, style: TextStyle(fontSize: 14, color: C.bad.$2)),
             ),
           const Text('실행할 명령이 있으면 등록하기 전에 목록을 보여 주고 확인받아요. 폴더 안의 파일은 바꾸거나 지우지 않아요.', style: TextStyle(fontSize: 13, color: C.muted)),
-          Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: [
-            Btn('취소', onPressed: () => Navigator.maybePop(context)),
-            Btn('등록하기', primary: true, onPressed: _folder == null || _busy ? null : _register),
-          ]),
+          SizedBox(
+            width: double.infinity, // Column(start) 안에서는 Wrap 이 내용 폭만 차지해 end 정렬이 안 먹힌다
+            child: Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: [
+              Btn('취소', onPressed: () => Navigator.maybePop(context)),
+              Btn('등록하기', primary: true, onPressed: _folder == null || _busy ? null : _register),
+            ]),
+          ),
         ]),
       ),
       if (_failures.isNotEmpty)
