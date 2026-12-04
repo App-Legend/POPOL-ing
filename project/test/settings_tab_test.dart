@@ -25,8 +25,8 @@ Future<void> enter(WidgetTester tester, Finder f, String text) async {
 }
 
 void main() {
-  Future<void> pump(WidgetTester tester, String id, {ProjectRepository? repo, Future<void> Function(String)? openFile}) async {
-    tester.view.physicalSize = const Size(1280, 1600);
+  Future<void> pump(WidgetTester tester, String id, {ProjectRepository? repo, Future<void> Function(String)? openFile, double width = 1280}) async {
+    tester.view.physicalSize = Size(width, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
@@ -273,6 +273,20 @@ void main() {
     expect(find.textContaining('명령을 확인'), findsOneWidget);
     expect(find.textContaining('설정 파일에 고칠 곳이'), findsNothing);
     expect(find.textContaining('0개 있어요'), findsNothing);
+  });
+
+  testWidgets('창 폭 960·1100·1280·1920에서 넘치지 않는다 (#227)', (tester) async {
+    for (final w in [960.0, 1100.0, 1280.0, 1920.0]) {
+      final repo = FakeProjectRepository.withSamples();
+      await pump(tester, 'my-team-project', width: w, repo: repo);
+      expect(tester.takeException(), isNull, reason: '폭 $w 에서 넘침/레이아웃 오류');
+      await tapIt(tester, find.text('web').last); // 항목 편집을 열어 안쪽도 확인
+      expect(tester.takeException(), isNull, reason: '폭 $w 에서 항목 편집이 넘치지 않는다');
+      await enter(tester, field('services[2].ports'), '99999');
+      await tapIt(tester, find.text('저장'));
+      expect(find.textContaining('1~65535 사이의 숫자로 적어 주세요'), findsWidgets, reason: '폭 $w 에서 검증 오류 표시');
+      expect(tester.takeException(), isNull, reason: '폭 $w 에서 검증 오류 표시가 넘치지 않는다');
+    }
   });
 
   testWidgets('명령 확인 창은 상세 요약을 보여 준다 (#93)', (tester) async {

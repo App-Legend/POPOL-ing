@@ -341,14 +341,15 @@ class _SettingsTabState extends State<SettingsTab> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (services.isEmpty)
           const Padding(padding: EdgeInsets.fromLTRB(20, 4, 20, 8), child: Text('실행 방법이 아직 없어요', style: TextStyle(fontSize: 14)))
-        else ...[
-          Container(
-            color: C.headBg,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
-            child: _cells(const Text('이름'), const Text('종류'), const Text('명령'), const Text('포트'), const Text('시작 순서'), header: true),
-          ),
-          for (final (i, s) in services.indexed) _serviceRow(i, s as Map<String, Object?>, editable),
-        ],
+        else
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Container(
+              color: C.headBg,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
+              child: _cells(const Text('이름'), const Text('종류'), const Text('명령'), const Text('포트'), const Text('시작 순서'), header: true),
+            ),
+            for (final (i, s) in services.indexed) _serviceRow(i, s as Map<String, Object?>, editable),
+          ]),
       ]),
     );
   }
@@ -403,7 +404,7 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ),
         ),
-        if (open) Padding(padding: const EdgeInsets.fromLTRB(52, 12, 20, 16), child: _serviceEditor(i, s, editable)),
+        if (open) Padding(padding: const EdgeInsets.fromLTRB(32, 12, 20, 16), child: _serviceEditor(i, s, editable)),
       ]),
     );
   }
@@ -449,7 +450,7 @@ class _SettingsTabState extends State<SettingsTab> {
       Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         for (final (j, w) in words().indexed)
           SizedBox(
-            width: 180,
+            width: 150,
             child: Row(children: [
               Expanded(child: _input('$p.command[$j]', w, (v) => s['command'] = words()..[j] = v, isMono: true, enabled: editable)),
               if (editable)
@@ -595,17 +596,26 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
-  /// 실행 항목 표의 한 줄(머리줄과 내용 줄이 같은 칸 폭을 쓴다).
-  Widget _cells(Widget name, Widget kind, Widget command, Widget port, Widget order, {bool header = false, bool open = false}) => DefaultTextStyle.merge(
-        style: header ? const TextStyle(fontSize: 12.5, color: C.muted, fontWeight: FontWeight.w500) : null,
-        child: Row(spacing: 12, children: [
-          SizedBox(width: 20, child: header ? null : Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18, color: C.muted)),
-          SizedBox(width: 100, child: name),
-          SizedBox(width: 100, child: Align(alignment: Alignment.centerLeft, child: kind)),
-          Expanded(child: command),
-          SizedBox(width: 70, child: port),
-          SizedBox(width: 130, child: order),
-        ]),
+  /// 실행 항목 표의 한 줄(머리줄과 내용 줄이 같은 칸 폭을 쓴다). 좁은 창(#227)에서는 가로로 스크롤한다.
+  Widget _cells(Widget name, Widget kind, Widget command, Widget port, Widget order, {bool header = false, bool open = false}) => LayoutBuilder(
+        builder: (context, box) {
+          const minWidth = 660.0;
+          final row = DefaultTextStyle.merge(
+            style: header ? const TextStyle(fontSize: 12.5, color: C.muted, fontWeight: FontWeight.w500) : null,
+            child: Row(spacing: 12, children: [
+              SizedBox(width: 20, child: header ? null : Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18, color: C.muted)),
+              SizedBox(width: 100, child: name),
+              SizedBox(width: 100, child: Align(alignment: Alignment.centerLeft, child: kind)),
+              SizedBox(width: 180, child: command),
+              SizedBox(width: 70, child: port),
+              SizedBox(width: 130, child: order),
+            ]),
+          );
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(width: box.maxWidth < minWidth ? minWidth : box.maxWidth, child: row),
+          );
+        },
       );
 }
 

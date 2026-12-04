@@ -67,15 +67,21 @@ class _CandidateListState extends State<CandidateList> {
             Btn('멈추기', small: true, onPressed: _stop),
           ]),
         for (final d in _items)
-          Row(spacing: 8, children: [
+          Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Checkbox(
               value: d.registeredId != null || _selected.contains(d.folderPath),
               onChanged: d.registeredId != null || widget.busy
                   ? null
                   : (v) => setState(() => v == true ? _selected.add(d.folderPath) : _selected.remove(d.folderPath)),
             ),
-            SizedBox(width: 180, child: Text(d.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
-            Expanded(child: Text(_short(d.folderPath), overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 13, color: C.text2))),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 100, maxWidth: 180),
+              child: Text(d.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 160),
+              child: Text(_short(d.folderPath), overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 13, color: C.text2)),
+            ),
             if (d.registeredId != null) const StatusChip('이미 등록됨', C.idle, dot: false),
           ]),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [

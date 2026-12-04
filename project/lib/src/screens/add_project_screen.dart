@@ -158,8 +158,9 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
       Panel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 16, children: [
           const Text('폴더', style: label),
-          Row(spacing: 12, children: [
-            Expanded(
+          Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 240),
               child: Text(_folder ?? '아직 고르지 않았어요',
                   style: _folder == null ? const TextStyle(fontSize: 14, color: C.muted) : mono.copyWith(fontSize: 13.5, color: C.text)),
             ),
@@ -185,7 +186,7 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
               child: Text(error, style: TextStyle(fontSize: 14, color: C.bad.$2)),
             ),
           const Text('실행할 명령이 있으면 등록하기 전에 목록을 보여 주고 확인받아요. 폴더 안의 파일은 바꾸거나 지우지 않아요.', style: TextStyle(fontSize: 13, color: C.muted)),
-          Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [
+          Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: [
             Btn('취소', onPressed: () => Navigator.maybePop(context)),
             Btn('등록하기', primary: true, onPressed: _folder == null || _busy ? null : _register),
           ]),
