@@ -67,6 +67,10 @@ class GraphController extends ChangeNotifier {
   var _revealSerial = 0;
   String? _revealName;
   var _zoom = 1.0;
+  String? _picked;
+
+  /// 그래프에서 눌러 고른 줄(브랜치 이름). 있으면 나머지 줄은 회색으로 흐려진다.
+  String? get picked => _picked;
 
   /// 목록에서 눌러 그래프 줄로 올린 브랜치(올린 순서).
   List<String> get pinned => List.unmodifiable(_pinned);
@@ -83,6 +87,14 @@ class GraphController extends ChangeNotifier {
   bool get canZoomIn => _zoom < maxZoom - 0.001;
   bool get canZoomOut => _zoom > minZoom + 0.001;
 
+  /// [name] 을 고른다. 이미 고른 줄이거나 null 이면 고름을 푼다.
+  void pick(String? name) {
+    final next = name == _picked ? null : name;
+    if (next == _picked) return;
+    _picked = next;
+    notifyListeners();
+  }
+
   void toggleOthers() {
     _showOthers = !_showOthers;
     notifyListeners();
@@ -92,6 +104,7 @@ class GraphController extends ChangeNotifier {
   void pin(String name) {
     if (_pinned.contains(name)) return;
     _pinned.add(name);
+    _picked = name; // 방금 올린 줄을 강조하고 나머지는 흐리게
     _revealName = name;
     _revealSerial++;
     notifyListeners();
@@ -145,6 +158,9 @@ class BranchGraph extends StatefulWidget {
   State<BranchGraph> createState() => _BranchGraphState();
 }
 
+/// 이 일수 이상 커밋이 없으면 그래프에 쉰 기간 표시를 넣는다.
+const _gapDays = 7;
+
 const _col = 36.0, _row = 54.0, _axis = 28.0, _tail = 300.0;
 const _bg = Color(0xFF141821), _pillBg = Color(0xFF232836);
 const _pillHover = Color(0xFF2E3548), _pillPressed = Color(0xFF3A4156);
@@ -153,8 +169,14 @@ const _nameColor = Color(0xFFF2F4F8), _infoColor = Color(0xFF9AA3B5), _axisColor
 /// 그래프에 줄로 그리는 브랜치 최대 수. 나머지는 `이외 브랜치` 목록에 둔다.
 const maxGraphLanes = 8;
 
+/// 브랜치가 이만큼 이하면 `이외 브랜치` 없이 모두 줄로 보여 준다.
+const showAllBranchesUpTo = 13;
+
 /// 그래프 영역 높이 상한의 기본값. 줄이 더 많으면 세로로 넘긴다.
-const _maxCardHeight = 300.0;
+/// 고르지 않은 줄의 회색.
+const _dimColor = Color(0xFF4A5164);
+
+const _maxCardHeight = 440.0;
 
 /// 줄 색: main 회색, dev 파랑, 청록, 주황 순(목업). 줄이 더 많으면 돌려 쓴다.
 const _laneColors = [Color(0xFFA7B0C0), Color(0xFF5B8CFF), Color(0xFF2DD4BF), Color(0xFFFF8A4C), Color(0xFFB58CFF), Color(0xFFF2C94C), Color(0xFFFF6B9A), Color(0xFF7CE8D8)];
@@ -162,7 +184,7 @@ const _otherColor = Color(0xFF4A5164);
 
 /// 그래프 줄로 그릴 브랜치 이름(위에서 아래 순서). 우선순위: `main` → `dev` → 지금 브랜치 → 열린 PR 이 있는 브랜치 → 마지막 커밋이 최근인 순. 최대 [max]개.
 /// 목록에서 눌러 올린 [pinned] 는 그 개수 제한과 상관없이 뒤에 붙인다.
-List<String> graphLaneNames(BranchHistory h, Map<String, PullCi> pulls, {int max = maxGraphLanes, List<String> pinned = const []}) {
+List<String> graphLaneNames(BranchHistory h, Map<String, PullCi> pulls, {int max = maxGraphLanes, int showAllUpTo = showAllBranchesUpTo, List<String> pinned = const []}) {
   final names = <String>[];
   for (final b in h.branches) {
     if (!names.contains(b.name)) names.add(b.name);
@@ -174,8 +196,9 @@ List<String> graphLaneNames(BranchHistory h, Map<String, PullCi> pulls, {int max
     if (names.contains(n) && !out.contains(n)) out.add(n);
   }
 
-  add('main');
-  add('dev');
+  for (final n in topBranches(h)) {
+    add(n);
+  }
   if (h.current != null) add(h.current!);
   for (final n in pulls.keys.where(names.contains).toList()..sort(newest)) {
     add(n);
@@ -183,17 +206,52 @@ List<String> graphLaneNames(BranchHistory h, Map<String, PullCi> pulls, {int max
   for (final n in [...names]..sort(newest)) {
     add(n);
   }
-  final lanes = out.take(max).toList();
+  final lanes = (names.length <= showAllUpTo ? out : out.take(max)).toList();
   for (final n in pinned) {
     if (names.contains(n) && !lanes.contains(n)) lanes.add(n);
   }
   return lanes;
 }
 
-/// 맨 위에 고정하는 줄 수: 줄 앞쪽에서 `main`·`dev` 가 이어지는 만큼(0~2).
-int stickyLaneCount(List<String> lanes) {
+/// 맨 위에 고정하는 줄: 기본 브랜치(`origin/HEAD`, 모르면 main·master)와, 다른 브랜치가 가장 많이 합쳐진 통합 브랜치(없으면 dev 같은 흔한 이름).
+/// 브랜치 이름을 정해 두지 않아 `master`·`develop` 을 써도 같게 보인다. 없으면 빈 목록이거나 하나.
+List<String> topBranches(BranchHistory h) {
+  final names = {for (final b in h.branches) b.name};
+  final main = switch (h.defaultBranch) {
+    final d? when names.contains(d) => d,
+    _ => const ['main', 'master'].where(names.contains).firstOrNull,
+  };
+  final integration = integrationBranch(h, except: main) ?? const ['dev', 'develop', 'development'].where((n) => names.contains(n) && n != main).firstOrNull;
+  return [?main, ?integration];
+}
+
+/// 첫 부모를 따라간 줄에 병합 커밋이 가장 많은 브랜치 이름([except] 제외). 병합이 하나도 없으면 null.
+/// 기능 브랜치를 모아 받는 브랜치가 병합이 가장 많은 것을 이용한다.
+String? integrationBranch(BranchHistory h, {String? except}) {
+  final byId = {for (final c in h.commits) c.id: c};
+  String? best;
+  var bestCount = 0;
+  for (final name in {for (final b in h.branches) b.name}) {
+    if (name == except) continue;
+    final seen = <String>{};
+    var merges = 0;
+    for (final b in h.branches.where((b) => b.name == name)) {
+      for (var id = b.tip; byId.containsKey(id) && seen.add(id);) {
+        final c = byId[id]!;
+        if (c.parents.length > 1) merges++;
+        if (c.parents.isEmpty) break;
+        id = c.parents.first;
+      }
+    }
+    if (merges > bestCount) (best, bestCount) = (name, merges);
+  }
+  return best;
+}
+
+/// 맨 위에 고정하는 줄 수: 줄 앞쪽에서 [top] 이 이어지는 만큼. [top] 은 보통 [topBranches] 다.
+int stickyLaneCount(List<String> lanes, [List<String> top = const ['main', 'dev']]) {
   var n = 0;
-  while (n < lanes.length && (lanes[n] == 'main' || lanes[n] == 'dev')) {
+  while (n < lanes.length && top.contains(lanes[n])) {
     n++;
   }
   return n;
@@ -288,10 +346,16 @@ class _BranchGraphState extends State<BranchGraph> {
   late int _seenReveal;
   var _pinchBase = 1.0;
 
+  /// `이외 브랜치` 목록에서 마우스가 올라간 행(하나뿐). 행마다 따로 기억하면 둘이 동시에 켜질 수 있다.
+  final _hoverOther = ValueNotifier<String?>(null);
+
   // 마지막으로 그린 배치. 새로 올린 줄로 스크롤할 때 쓴다.
   List<String> _lanes = const [];
   Map<int, int> _tips = const {};
   double _viewHeight = 0;
+
+  /// 끝 커밋이 읽은 범위 밖이라 점 없이 알약만 있는 줄 이름.
+  Set<String> _quiet = const {};
 
   @override
   void initState() {
@@ -307,6 +371,7 @@ class _BranchGraphState extends State<BranchGraph> {
     _scroll.dispose();
     _vscroll.dispose();
     _own?.dispose();
+    _hoverOther.dispose();
     super.dispose();
   }
 
@@ -342,9 +407,14 @@ class _BranchGraphState extends State<BranchGraph> {
     final name = layout.lanes[lane];
     final isOther = name == otherLane;
     final pr = widget.pulls[name];
-    final selected = pr != null && widget.selected == name;
+    final selected = (pr != null && widget.selected == name) || _c.picked == name;
     final pinned = _c.pinned.contains(name);
-    return AnimatedContainer(
+    // 고른 줄이 있으면 나머지 알약도 흐리게
+    final picked = _c.picked;
+    final dimmed = picked != null && layout.lanes.contains(picked) && picked != name;
+    return Opacity(
+      opacity: dimmed ? .4 : 1,
+      child: AnimatedContainer(
       duration: const Duration(milliseconds: 100),
       height: 24,
       padding: EdgeInsets.fromLTRB(pr != null && ciBadgeColors.containsKey(pr.state) ? 5 : 10, 0, pinned ? 4 : 10, 0),
@@ -362,6 +432,7 @@ class _BranchGraphState extends State<BranchGraph> {
           child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 12, fontWeight: FontWeight.w600, color: isOther ? _infoColor : _nameColor)),
         ),
         if (pr != null) Text('PR ${pr.number} · ${ciStates[pr.state]!.$1}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _infoColor)),
+        if (_quiet.contains(name)) const Text('오래된 커밋만 있음', style: TextStyle(fontSize: 11, color: _infoColor)),
         if (isOther && others.isNotEmpty) Text('${others.length}개 ${_c.showOthers ? '▴' : '▾'}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _infoColor)),
         if (pinned)
           _Tappable(
@@ -377,6 +448,7 @@ class _BranchGraphState extends State<BranchGraph> {
             ),
           ),
       ]),
+    ),
     );
   }
 
@@ -393,14 +465,15 @@ class _BranchGraphState extends State<BranchGraph> {
         builder: (context, h, p) => _pillBody(layout, lane, others, hovered: h, pressed: p),
       );
     }
-    if (pr != null && widget.onSelect != null) {
-      return _Tappable(
-        key: ValueKey('lane-$name'),
-        onTap: () => widget.onSelect!(name),
-        builder: (context, h, p) => _pillBody(layout, lane, others, hovered: h, pressed: p),
-      );
-    }
-    return _pillBody(layout, lane, others, hovered: false, pressed: false);
+    if (name == otherLane) return _pillBody(layout, lane, others, hovered: false, pressed: false);
+    return _Tappable(
+      key: ValueKey('lane-$name'),
+      onTap: () {
+        _c.pick(name);
+        if (pr != null) widget.onSelect?.call(name); // PR 이 있으면 그 PR 도 고른다
+      },
+      builder: (context, h, p) => _pillBody(layout, lane, others, hovered: h, pressed: p),
+    );
   }
 
   /// 카드 아래의 `이외 브랜치 N개 ▾` 버튼. 누르면 [_othersList] 를 펼치고 다시 누르면 접는다.
@@ -435,25 +508,38 @@ class _BranchGraphState extends State<BranchGraph> {
       final last = h.lastCommits[name];
       return Container(
         decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.divider))),
-        child: _Tappable(
+        child: MouseRegion(
           key: ValueKey('other-$name'),
-          onTap: () {
-            _c.pin(name);
-            if (pr != null) widget.onSelect?.call(name);
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => _hoverOther.value = name,
+          onExit: (_) {
+            if (_hoverOther.value == name) _hoverOther.value = null;
           },
-          builder: (context, hovered, pressed) => AnimatedContainer(
-            duration: const Duration(milliseconds: 100),
-            color: pressed ? const Color(0xFFE3E9F7) : (hovered ? C.headBg : Colors.transparent),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            child: Row(spacing: 10, children: [
-              Expanded(child: Text(name, overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 12.5, fontWeight: FontWeight.w600, color: C.text))),
-              if (pr != null) ...[
-                CiBadge(pr.state, size: 14),
-                Text('PR ${pr.number} · ${ciStates[pr.state]!.$1}', style: const TextStyle(fontSize: 12, color: C.text2)),
-              ],
-              SizedBox(width: 64, child: Text(last == null ? '' : commitDayLabel(last, now), textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, color: C.muted))),
-              Icon(Icons.add_circle_outline, size: 18, color: hovered ? C.primary : C.muted),
-            ]),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              _c.pin(name);
+              if (pr != null) widget.onSelect?.call(name);
+            },
+            child: ValueListenableBuilder<String?>(
+              valueListenable: _hoverOther,
+              builder: (context, hovering, _) {
+                final hovered = hovering == name;
+                return Container(
+                  color: hovered ? const Color(0xFFF0F3F8) : Colors.transparent,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  child: Row(spacing: 10, children: [
+                    Expanded(child: Text(name, overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 12.5, fontWeight: FontWeight.w600, color: C.text))),
+                    if (pr != null) ...[
+                      CiBadge(pr.state, size: 14),
+                      Text('PR ${pr.number} · ${ciStates[pr.state]!.$1}', style: const TextStyle(fontSize: 12, color: C.text2)),
+                    ],
+                    SizedBox(width: 64, child: Text(last == null ? '' : commitDayLabel(last, now), textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, color: C.muted))),
+                    Icon(Icons.add_circle_outline, size: 18, color: hovered ? C.primary : C.muted),
+                  ]),
+                );
+              },
+            ),
           ),
         ),
       );
@@ -478,10 +564,10 @@ class _BranchGraphState extends State<BranchGraph> {
   Widget _build(BuildContext context) {
     final h = widget.history;
     if (h.commits.isEmpty) {
-      // 30일 안에 커밋이 없어도 브랜치 이름은 알려 준다
+      // 커밋을 하나도 못 읽어도 브랜치 이름은 알려 준다
       final all = otherBranchNames(h, const []);
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
-        const Text('최근 30일 동안 커밋이 없어요', style: TextStyle(fontSize: 13.5, color: C.muted)),
+        const Text('아직 커밋이 없어요', style: TextStyle(fontSize: 13.5, color: C.muted)),
         if (all.isNotEmpty) _othersList(all, h),
       ]);
     }
@@ -493,6 +579,7 @@ class _BranchGraphState extends State<BranchGraph> {
       commits: h.commits,
       current: h.current,
       lastCommits: h.lastCommits,
+      defaultBranch: h.defaultBranch,
     );
     var layout = layoutGraph(laneHistory);
     // 줄로 못 그린 브랜치가 있으면 커밋이 없어도 `이외 브랜치` 줄(알약만)을 둔다
@@ -506,6 +593,15 @@ class _BranchGraphState extends State<BranchGraph> {
       final lane = layout.lanes.indexOf(b.name), col = column[b.tip];
       if (lane >= 0 && col != null && col > (tips[lane] ?? -1)) tips[lane] = col;
     }
+    // 끝 커밋이 읽은 범위 밖인 브랜치(올려도 점이 없다)는 알약만 맨 앞에 둔다
+    final quiet = <String>{};
+    for (var i = 0; i < layout.lanes.length; i++) {
+      if (layout.lanes[i] != otherLane && !tips.containsKey(i)) {
+        tips[i] = 0;
+        quiet.add(layout.lanes[i]);
+      }
+    }
+    _quiet = quiet;
     final otherIndex = layout.lanes.indexOf(otherLane);
     if (otherIndex >= 0) {
       tips[otherIndex] = 0;
@@ -513,12 +609,22 @@ class _BranchGraphState extends State<BranchGraph> {
         if (d.lane == otherIndex && d.column > tips[otherIndex]!) tips[otherIndex] = d.column;
       }
     }
-    final selectedLane = widget.selected == null ? -1 : layout.lanes.indexOf(widget.selected!);
+    final pickedLane = _c.picked == null ? -1 : layout.lanes.indexOf(_c.picked!);
+    final dim = pickedLane >= 0;
+    final selectedLane = dim ? pickedLane : (widget.selected == null ? -1 : layout.lanes.indexOf(widget.selected!));
+    // 선이나 점을 눌러 그 줄을 고르고, 빈 곳이나 같은 줄을 다시 누르면 푼다
+    void tapLane(Offset p) {
+      final lane = hitLane(layout, h.commits, p);
+      _c.pick(lane >= 0 && layout.lanes[lane] != otherLane ? layout.lanes[lane] : null);
+    }
+
     final currentLane = h.current == null ? -1 : layout.lanes.indexOf(h.current!);
-    final sticky = stickyLaneCount(layout.lanes);
+    final sticky = stickyLaneCount(layout.lanes, topBranches(h));
     final z = _c.zoom;
-    final contentHeight = layout.lanes.length * _row + _axis;
-    final viewHeight = contentHeight * z < widget.maxHeight ? contentHeight * z : widget.maxHeight;
+    final contentHeight = layout.lanes.length * _row;
+    // 날짜 눈금은 세로로 스크롤해도 아래에 고정이라 그만큼은 빼 둔다
+    final room = widget.maxHeight - _axis;
+    final viewHeight = contentHeight * z < room ? contentHeight * z : room;
     _lanes = layout.lanes;
     _tips = tips;
     _viewHeight = viewHeight;
@@ -571,7 +677,11 @@ class _BranchGraphState extends State<BranchGraph> {
                                   width: width,
                                   height: contentHeight,
                                   child: Stack(children: [
-                                    CustomPaint(size: Size(width, contentHeight), painter: _GraphPainter(layout, h.commits, tips, selectedLane, _color)),
+                                    GestureDetector(
+                                      key: const ValueKey('graph-area'),
+                                      onTapUp: (d) => tapLane(d.localPosition),
+                                      child: CustomPaint(size: Size(width, contentHeight), painter: _GraphPainter(layout, h.commits, tips, selectedLane, _color, dim: dim)),
+                                    ),
                                     // 일반 줄의 알약. 세로로 넘기면 고정 줄 가림판 밑으로 들어간다
                                     for (final lane in tips.keys)
                                       if (lane >= sticky) pill(lane, _pill(layout, lane, others)),
@@ -594,8 +704,8 @@ class _BranchGraphState extends State<BranchGraph> {
                                                 width: width,
                                                 height: sticky * _row,
                                                 child: Stack(children: [
-                                                  const Positioned.fill(child: ColoredBox(color: _bg)),
-                                                  Positioned.fill(child: CustomPaint(painter: _GraphPainter(layout, h.commits, tips, selectedLane, _color, topOnly: sticky))),
+                                                  Positioned.fill(child: GestureDetector(onTapUp: (d) => tapLane(d.localPosition), child: const ColoredBox(color: _bg))),
+                                                  Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _GraphPainter(layout, h.commits, tips, selectedLane, _color, topOnly: sticky, dim: dim)))),
                                                 ]),
                                               ),
                                             );
@@ -640,6 +750,8 @@ class _BranchGraphState extends State<BranchGraph> {
                 Positioned(top: 0, right: 14, child: _controls()),
               ]),
             ),
+            // 날짜 눈금: 세로로 스크롤해도 아래에 고정
+            SizedBox(height: _axis, child: ClipRect(child: CustomPaint(size: Size.infinite, painter: _AxisPainter(h.commits, z, _scroll)))),
             // 줄이 많아 `이외 브랜치` 줄이 스크롤 밖으로 밀려도 목록을 열 수 있게, 스크롤 영역 밖에 버튼을 둔다
             if (others.isNotEmpty) Align(alignment: Alignment.centerLeft, child: _othersToggle(others.length)),
           ]),
@@ -688,7 +800,7 @@ class _BranchGraphState extends State<BranchGraph> {
 }
 
 class _GraphPainter extends CustomPainter {
-  _GraphPainter(this.layout, this.commits, this.tips, this.selectedLane, this.laneColor, {this.topOnly});
+  _GraphPainter(this.layout, this.commits, this.tips, this.selectedLane, this.laneColor, {this.topOnly, this.dim = false});
 
   final GraphLayout layout;
   final List<GraphCommit> commits;
@@ -696,12 +808,16 @@ class _GraphPainter extends CustomPainter {
   /// 줄 번호 → 그 줄 끝 칸.
   final Map<int, int> tips;
   final int selectedLane;
+
+  /// 눌러 고른 줄이 있어 나머지를 회색으로 그린다.
+  final bool dim;
   final Color Function(GraphLayout layout, int lane) laneColor;
 
   /// 값이 있으면 위쪽 그 줄 수만 그린다(날짜 눈금 제외). 세로로 넘겼을 때 맨 위에 붙이는 `main`·`dev` 줄을 따로 그릴 때 쓴다.
   final int? topOnly;
 
-  Color _color(int lane) => laneColor(layout, lane);
+  /// 줄을 하나 골랐으면 그 줄만 제 색이고 나머지는 회색으로 흐리게 한다.
+  Color _color(int lane) => dim && lane != selectedLane ? _dimColor : laneColor(layout, lane);
   static Offset _at(int lane, int column) => _BranchGraphState._at(lane, column);
 
   @override
@@ -710,7 +826,26 @@ class _GraphPainter extends CustomPainter {
     _bands(canvas, size.width, lanes);
     _edges(canvas, lanes);
     _dots(canvas, lanes);
-    if (topOnly == null) _paintDates(canvas, layout.lanes.length * _row, size.width);
+    if (topOnly == null) _paintGaps(canvas, layout.lanes.length * _row);
+  }
+
+  /// 커밋 사이가 [_gapDays] 일 넘게 벌어졌으면 칸은 그대로 두고 그 자리에 점선과 `N일`을 그려 쉰 기간을 알린다.
+  void _paintGaps(Canvas canvas, double height) {
+    for (var i = 1; i < commits.length; i++) {
+      final days = commits[i].time.difference(commits[i - 1].time).inDays;
+      if (days < _gapDays) continue;
+      final x = i * _col;
+      final dash = Paint()
+        ..color = const Color(0xFF3A4152)
+        ..strokeWidth = 1.5;
+      for (var y = 0.0; y < height; y += 8) {
+        canvas.drawLine(Offset(x, y), Offset(x, y + 4), dash);
+      }
+      final tp = TextPainter(text: TextSpan(text: days >= 60 ? '${days ~/ 30}개월' : '$days일', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _axisColor)), textDirection: TextDirection.ltr)..layout();
+      final box = Rect.fromCenter(center: Offset(x, height - 12), width: tp.width + 10, height: 18);
+      canvas.drawRRect(RRect.fromRectAndRadius(box, const Radius.circular(9)), Paint()..color = _bg);
+      tp.paint(canvas, Offset(x - tp.width / 2, height - 12 - tp.height / 2));
+    }
   }
 
   /// 한 줄 건너 옅은 띠(위쪽 [lanes] 줄만).
@@ -725,27 +860,12 @@ class _GraphPainter extends CustomPainter {
   void _edges(Canvas canvas, int lanes) {
     for (final e in layout.edges) {
       if (e.fromLane >= lanes || e.toLane >= lanes) continue;
-      final a = _at(e.fromLane, e.fromColumn), b = _at(e.toLane, e.toColumn);
-      final path = Path()..moveTo(a.dx, a.dy);
-      final branchOff = commits[e.toColumn].parents.first == commits[e.fromColumn].id;
-      if (e.fromLane == e.toLane) {
-        path.lineTo(b.dx, b.dy);
-      } else if (branchOff) {
-        // 갈라짐: 부모 바로 옆에서 꺾고 새 줄을 따라간다
-        path
-          ..cubicTo(a.dx + _col / 2, a.dy, a.dx + _col / 2, b.dy, a.dx + _col, b.dy)
-          ..lineTo(b.dx, b.dy);
-      } else {
-        // 합침: 원래 줄을 따라오다 합친 커밋 바로 앞에서 꺾는다
-        path
-          ..lineTo(b.dx - _col, a.dy)
-          ..cubicTo(b.dx - _col / 2, a.dy, b.dx - _col / 2, b.dy, b.dx, b.dy);
-      }
+      final (path, owner) = _edgePath(layout, commits, e);
       // 선은 그 선이 이어 가는 브랜치 색: 갈라짐은 새 브랜치, 합침은 합쳐지는 브랜치
       canvas.drawPath(
         path,
         Paint()
-          ..color = _color(branchOff ? e.toLane : e.fromLane)
+          ..color = _color(owner)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 3
           ..strokeCap = StrokeCap.round
@@ -776,33 +896,8 @@ class _GraphPainter extends CustomPainter {
     }
   }
 
-  /// 아래 날짜 눈금: 날이 바뀌는 칸에 M/D, 앞 글자와 2칸 이상 떨어질 때만, 마지막 칸이 오늘이면 '오늘'.
-  void _paintDates(Canvas canvas, double top, double width) {
-    final now = DateTime.now();
-    final base = top + 4;
-    canvas.drawLine(Offset(0, base), Offset(width, base), Paint()..color = const Color(0xFF2A3040)..strokeWidth = 1.5);
-    bool sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
-    void label(String text, int column) {
-      final x0 = column * _col + _col / 2;
-      canvas.drawLine(Offset(x0, base - 3), Offset(x0, base + 3), Paint()..color = const Color(0xFF3A4152)..strokeWidth = 1.5);
-      final tp = TextPainter(text: TextSpan(text: text, style: const TextStyle(fontSize: 11, color: _axisColor)), textDirection: TextDirection.ltr)..layout();
-      final x = (x0 - tp.width / 2).clamp(0.0, (commits.length * _col - tp.width).clamp(0.0, double.infinity)); // 칸이 글자보다 좁아도 던지지 않게
-      tp.paint(canvas, Offset(x, base + 8));
-    }
-
-    var last = -99;
-    for (var i = 0; i < commits.length; i++) {
-      final t = commits[i].time;
-      if (i > 0 && sameDay(t, commits[i - 1].time)) continue;
-      if (sameDay(t, now) || i - last < 2) continue;
-      label('${t.month}/${t.day}', i);
-      last = i;
-    }
-    if (sameDay(commits.last.time, now)) label('오늘', commits.length - 1);
-  }
-
   @override
-  bool shouldRepaint(_GraphPainter old) => old.layout != layout || old.selectedLane != selectedLane || old.topOnly != topOnly;
+  bool shouldRepaint(_GraphPainter old) => old.layout != layout || old.selectedLane != selectedLane || old.dim != dim || old.topOnly != topOnly;
 }
 
 /// 그래프 아래 범례(목업 6-1): 커밋·합친 지점·CI 결과 점. 색과 함께 글자로 적는다.
@@ -830,4 +925,84 @@ class GraphLegend extends StatelessWidget {
       item(dot(ciBadgeColors[CiState.running]!), 'CI 도는 중'),
     ]);
   }
+}
+
+/// 선 하나의 모양과, 그 선이 이어 가는 브랜치 줄(갈라짐은 새 브랜치, 합침은 합쳐지는 브랜치). 그리기와 눌러 보기가 같이 쓴다.
+(Path, int) _edgePath(GraphLayout layout, List<GraphCommit> commits, ({int fromLane, int fromColumn, int toLane, int toColumn}) e) {
+  final a = _BranchGraphState._at(e.fromLane, e.fromColumn), b = _BranchGraphState._at(e.toLane, e.toColumn);
+  final path = Path()..moveTo(a.dx, a.dy);
+  final branchOff = commits[e.toColumn].parents.first == commits[e.fromColumn].id;
+  if (e.fromLane == e.toLane) {
+    path.lineTo(b.dx, b.dy);
+  } else if (branchOff) {
+    // 갈라짐: 부모 바로 옆에서 꺾고 새 줄을 따라간다
+    path
+      ..cubicTo(a.dx + _col / 2, a.dy, a.dx + _col / 2, b.dy, a.dx + _col, b.dy)
+      ..lineTo(b.dx, b.dy);
+  } else {
+    // 합침: 원래 줄을 따라오다 합친 커밋 바로 앞에서 꺾는다
+    path
+      ..lineTo(b.dx - _col, a.dy)
+      ..cubicTo(b.dx - _col / 2, a.dy, b.dx - _col / 2, b.dy, b.dx, b.dy);
+  }
+  return (path, branchOff ? e.toLane : e.fromLane);
+}
+
+/// [p](그래프 좌표) 가 선이나 점 위(여유 [slop])면 그 줄 번호, 아니면 -1. 가장 가까운 것을 고른다.
+int hitLane(GraphLayout layout, List<GraphCommit> commits, Offset p, {double slop = 9}) {
+  var best = -1;
+  var bestDist = slop;
+  for (final d in layout.dots) {
+    final dist = (_BranchGraphState._at(d.lane, d.column) - p).distance;
+    if (dist < bestDist) (best, bestDist) = (d.lane, dist);
+  }
+  for (final e in layout.edges) {
+    final (path, owner) = _edgePath(layout, commits, e);
+    for (final m in path.computeMetrics()) {
+      for (var t = 0.0; t <= m.length; t += 3) {
+        final dist = (m.getTangentForOffset(t)!.position - p).distance;
+        if (dist < bestDist) (best, bestDist) = (owner, dist);
+      }
+    }
+  }
+  return best;
+}
+
+/// 그래프 아래에 고정하는 날짜 눈금. 세로로 스크롤해도 늘 보이고, 가로 스크롤([scroll])과 확대 배율([zoom])만 따라간다.
+/// 날이 바뀌는 칸에 M/D, 앞 글자와 2칸 이상 떨어질 때만, 마지막 칸이 오늘이면 '오늘'.
+class _AxisPainter extends CustomPainter {
+  _AxisPainter(this.commits, this.zoom, this.scroll) : super(repaint: scroll);
+
+  final List<GraphCommit> commits;
+  final double zoom;
+  final ScrollController scroll;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final off = scroll.hasClients ? scroll.offset : 0.0;
+    final now = DateTime.now();
+    const base = 4.0;
+    canvas.drawLine(const Offset(0, base), Offset(size.width, base), Paint()..color = const Color(0xFF2A3040)..strokeWidth = 1.5);
+    bool sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+    void label(String text, int column) {
+      final x0 = (column * _col + _col / 2) * zoom - off;
+      if (x0 < -40 || x0 > size.width + 40) return; // 화면 밖
+      canvas.drawLine(Offset(x0, base - 3), Offset(x0, base + 3), Paint()..color = const Color(0xFF3A4152)..strokeWidth = 1.5);
+      final tp = TextPainter(text: TextSpan(text: text, style: const TextStyle(fontSize: 11, color: _axisColor)), textDirection: TextDirection.ltr)..layout();
+      tp.paint(canvas, Offset(x0 - tp.width / 2, base + 8));
+    }
+
+    var last = -99;
+    for (var i = 0; i < commits.length; i++) {
+      final t = commits[i].time;
+      if (i > 0 && sameDay(t, commits[i - 1].time)) continue;
+      if (sameDay(t, now) || i - last < 2) continue;
+      label('${t.month}/${t.day}', i);
+      last = i;
+    }
+    if (sameDay(commits.last.time, now)) label('오늘', commits.length - 1);
+  }
+
+  @override
+  bool shouldRepaint(_AxisPainter old) => old.zoom != zoom || old.commits != commits;
 }

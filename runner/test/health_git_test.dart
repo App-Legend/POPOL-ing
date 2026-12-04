@@ -1,9 +1,9 @@
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
+import 'package:popoling_core/ui.dart';
 import 'package:popoling_runner/src/git/git_adapter.dart';
 import 'package:popoling_runner/src/screens/git_tab.dart';
 import 'package:popoling_runner/src/screens/health_section.dart';
@@ -92,7 +92,7 @@ void main() {
 
   testWidgets('git tab behind', (tester) async {
     await _pump(tester, GitTab(projectId: _id, projects: projects, git: _Git(const GitStatus(branch: 'dev', changed: 2, upstream: 'origin/dev', behind: 3))));
-    expect(find.textContaining('3커밋 뒤처져 있어요', findRichText: true), findsOneWidget);
+    expect(find.textContaining('3커밋 뒤처짐', findRichText: true), findsOneWidget);
     expect(find.textContaining('커밋 안 한 변경 2개', findRichText: true), findsWidgets, reason: '첫 줄 요약과 변경 칸');
     expect(find.text('dev'), findsOneWidget);
   });
@@ -124,7 +124,7 @@ void main() {
 
     testWidgets('뒤처지지 않았으면 받을 커밋 줄이 없다', (tester) async {
       await _pump(tester, GitTab(projectId: _id, projects: projects, git: _Git(const GitStatus(branch: 'dev', changed: 0, upstream: 'origin/dev'))));
-      expect(find.textContaining('받을 커밋', findRichText: true), findsNothing);
+      expect(find.textContaining('받을 커밋 ', findRichText: true), findsNothing, reason: '목록 줄은 없고 위 숫자 칸의 이름만 있다');
       expect(find.text('펼치기'), findsNothing);
     });
 
@@ -135,9 +135,11 @@ void main() {
               projectId: _id,
               projects: projects,
               git: _Git(const GitStatus(
-                  branch: 'dev', changed: 5, upstream: 'origin/dev', behind: 1, files: ['frontend/src/App.tsx', 'backend/.env.example', 'a.txt', 'b.txt', 'c.txt']))));
+                  branch: 'dev', changed: 5, upstream: 'origin/dev', behind: 1, files: ['frontend/src/App.tsx', 'backend/.env.example', 'a.txt', 'b.txt', 'c.txt'])),
+              pull: () async => const PullResult(outcome: ItemOutcome.ok, message: '')));
       expect(find.textContaining('frontend/src/App.tsx, backend/.env.example, a.txt 외 2개', findRichText: true), findsOneWidget);
-      expect(find.text('커밋하지 않은 변경이 있으면 최신 코드를 받지 않아요. 커밋하거나 되돌린 뒤 눌러 주세요.'), findsOneWidget);
+      expect(find.text('커밋 안 한 변경 5건'), findsOneWidget, reason: '못 받는 이유가 버튼 왼쪽에 짧게 보인다');
+      expect(tester.widgetList<Btn>(find.byType(Btn)).firstWhere((b) => b.label == '최신 코드 받기').onPressed, isNull);
     });
 
     testWidgets('받을 커밋과 같은 파일을 내가 바꿨으면 겹친다고 알린다', (tester) async {
@@ -148,7 +150,7 @@ void main() {
               projects: projects,
               git: _Git(const GitStatus(branch: 'dev', changed: 2, upstream: 'origin/dev', behind: 1, files: ['a.txt', 'mine.txt']),
                   incomingCommits: incoming.take(1).toList(), incomingPaths: {'a.txt', 'other.txt'})));
-      expect(find.text('받을 커밋과 같은 파일이 겹쳐요: a.txt'), findsOneWidget);
+      expect(find.text('받을 커밋과 겹치는 파일: a.txt'), findsOneWidget);
     });
 
     testWidgets('겹치는 파일이 없으면 겹침 안내가 없다', (tester) async {
@@ -168,32 +170,8 @@ void main() {
               projectId: _id,
               projects: projects,
               git: _Git(const GitStatus(branch: 'dev', changed: 0, upstream: 'origin/dev'), fetched: DateTime.now().subtract(const Duration(minutes: 5)))));
-      expect(find.textContaining('5분 전 확인', findRichText: true), findsOneWidget);
-    });
-
-    testWidgets('[폴더 열기]는 프로젝트 폴더를 열고, 열지 못하면 알린다', (tester) async {
-      final opened = <String>[];
-      await _pump(
-          tester,
-          GitTab(
-              projectId: _id,
-              projects: projects,
-              git: _Git(const GitStatus(branch: 'dev', changed: 0)),
-              openFolder: (f) async => opened.add(f)));
-      await tester.tap(find.text('폴더 열기'));
-      await tester.pumpAndSettle();
-      expect(opened.single, (await projects.getProject(_id)).folderPath);
-
-      await _pump(
-          tester,
-          GitTab(
-              projectId: _id,
-              projects: projects,
-              git: _Git(const GitStatus(branch: 'dev', changed: 0)),
-              openFolder: (_) async => throw const FileSystemException('폴더가 없어요')));
-      await tester.tap(find.text('폴더 열기'));
-      await tester.pumpAndSettle();
-      expect(find.text('폴더를 열지 못했어요'), findsOneWidget);
+      expect(find.text('5분 전'), findsOneWidget);
+      expect(find.text('마지막 확인'), findsOneWidget);
     });
   });
 
@@ -244,7 +222,7 @@ void main() {
     await tester.tap(find.text('최신 코드 받기'));
     await tester.pumpAndSettle();
     expect(find.text('origin/dev에서 새 커밋 3개를 받았어요.'), findsOneWidget);
-    expect(find.textContaining('최신이에요', findRichText: true), findsOneWidget);
+    expect(find.textContaining('과 동일', findRichText: true), findsOneWidget);
   });
 
   testWidgets('git tab pull skipped', (tester) async {
@@ -253,15 +231,27 @@ void main() {
         GitTab(
             projectId: _id,
             projects: projects,
-            git: _Git(const GitStatus(branch: 'dev', changed: 1)),
-            pull: () async => const PullResult(outcome: ItemOutcome.skipped, message: '커밋하지 않은 변경 1개가 있어요.')));
+            git: _Git(const GitStatus(branch: 'dev', changed: 0, upstream: 'origin/dev', behind: 1)),
+            pull: () async => const PullResult(outcome: ItemOutcome.skipped, message: '원격과 갈라져 있어요.')));
     await tester.tap(find.text('최신 코드 받기'));
     await tester.pumpAndSettle();
-    expect(find.text('받지 않았어요 · 커밋하지 않은 변경 1개가 있어요.'), findsOneWidget);
+    expect(find.text('받지 않음 · 원격과 갈라져 있어요.'), findsOneWidget);
   });
 
   testWidgets('git tab not a repo', (tester) async {
     await _pump(tester, GitTab(projectId: _id, projects: projects, git: _Git(null)));
-    expect(find.text('이 폴더는 Git 저장소가 아니에요'), findsOneWidget);
+    expect(find.text('Git 저장소 아님'), findsOneWidget);
+  });
+
+  testWidgets('받을 커밋이 없으면 [최신 코드 받기]는 눌리지 않고, [폴더 열기]는 없다', (tester) async {
+    await _pump(
+        tester,
+        GitTab(
+            projectId: _id,
+            projects: FakeProjectRepository.withSamples(),
+            git: _Git(const GitStatus(branch: 'dev', changed: 0, upstream: 'origin/dev')),
+            pull: () async => const PullResult(outcome: ItemOutcome.ok, message: '')));
+    expect(tester.widgetList<Btn>(find.byType(Btn)).firstWhere((b) => b.label == '최신 코드 받기').onPressed, isNull);
+    expect(find.text('폴더 열기'), findsNothing);
   });
 }

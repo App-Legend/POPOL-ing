@@ -11,12 +11,12 @@ import 'branch_graph.dart';
 import 'ci_style.dart';
 import 'github_connect.dart';
 
-/// Git 탭 '브랜치 흐름'과 PR·CI 패널(FR-20, 목업 v2 6-1·6-2). 탭을 열 때 한 번, [새로고침]으로 다시 읽는다.
+/// Git 탭 '브랜치 흐름'과 PR·CI 패널(FR-20, 목업 v2 6-1·6-2). 탭을 열 때 한 번, Git 탭 맨 위 새로고침([refresh])이 알리면 다시 읽는다.
 ///
 /// [history] 를 주면 위에 브랜치 그래프를 그리고, PR 이 있는 줄을 눌러 아래에 그 PR 의 단계별 결과를 본다.
 /// 없으면 'PR과 CI' 패널로 PR 을 칩으로 골라 본다.
 class CiPanel extends StatefulWidget {
-  const CiPanel({super.key, required this.ci, required this.folder, this.history, this.openUrl = openInBrowser, this.copy = _copy, this.analysis});
+  const CiPanel({super.key, required this.ci, required this.folder, this.history, this.openUrl = openInBrowser, this.copy = _copy, this.analysis, this.refresh});
 
   final GitHubCi ci;
   final String folder;
@@ -26,6 +26,9 @@ class CiPanel extends StatefulWidget {
 
   /// CI 가 실패한 PR 아래 [원인 분석] 자리(AI-05). `app/` 이 채운다. 없으면 그리지 않는다.
   final Widget Function(BuildContext context, PullCi pull)? analysis;
+
+  /// 바깥(Git 탭의 새로고침)이 알리면 PR·CI 를 다시 읽는다.
+  final Listenable? refresh;
   final Future<void> Function(Uri) openUrl;
   final Future<void> Function(String) copy;
 
@@ -40,7 +43,7 @@ const _reasons = {
   CiUnavailableReason.loggedOut: 'PR의 CI 결과를 보려면 GitHub를 연동해 주세요',
   CiUnavailableReason.noAccess: '이 저장소의 PR을 볼 수 없어요. GitHub를 다시 연동해 주세요',
   CiUnavailableReason.offline: '인터넷에 연결되지 않아 CI 결과를 읽지 못했어요',
-  CiUnavailableReason.rateLimited: 'GitHub 요청 한도를 넘었어요. 잠시 뒤 [새로고침]을 눌러 주세요',
+  CiUnavailableReason.rateLimited: 'GitHub 요청 한도를 넘었어요. 잠시 뒤 오른쪽 위 새로고침을 눌러 주세요',
 };
 
 /// CI 가 통과하지 않아 [합치기]를 둘 수 없는 이유(AT-32).
@@ -69,15 +72,21 @@ class _CiPanelState extends State<CiPanel> {
   void initState() {
     super.initState();
     _graph.addListener(_onGraph);
+    widget.refresh?.addListener(_reload);
     _load();
   }
 
   @override
   void dispose() {
+    widget.refresh?.removeListener(_reload);
     _graph.removeListener(_onGraph);
     _graph.dispose();
     _tick.dispose();
     super.dispose();
+  }
+
+  void _reload() {
+    if (mounted) _load();
   }
 
   /// 올린 브랜치가 바뀌면 `그래프에 없는 PR` 칩도 다시 계산한다.
@@ -91,7 +100,7 @@ class _CiPanelState extends State<CiPanel> {
   }
 
   /// 그래프 영역 높이 상한. 작은 화면(창 높이가 낮을 때)에서는 줄여 아래 내용이 밀려나지 않게 한다.
-  double _cardMax(BuildContext context) => (MediaQuery.sizeOf(context).height * .45).clamp(200.0, 300.0);
+  double _cardMax(BuildContext context) => (MediaQuery.sizeOf(context).height * .6).clamp(240.0, 460.0);
 
   /// 그래프를 창 전체로 크게 본다(사이드바가 아니라 전체 화면). 닫으면 카드로 돌아오고, 올린 브랜치는 그대로다.
   Future<void> _openFullscreen(BranchHistory h, List<PullCi> pulls, Map<String, PullCi> byHead) => showDialog<void>(
@@ -103,14 +112,14 @@ class _CiPanelState extends State<CiPanel> {
             builder: (context, _, _) {
               final current = _current(pulls);
               return SafeArea(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                child: Stack(children: [
+                  Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 10, 6),
+                    // 오른쪽 끝은 아래 닫기 버튼 자리
+                    padding: const EdgeInsets.fromLTRB(20, 14, 64, 6),
                     child: Row(spacing: 10, children: [
                       const Text('브랜치 흐름', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: C.text)),
                       if (_user != null) Flexible(child: Text('GitHub: $_user', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: C.muted))),
-                      const Spacer(),
-                      IconButton(key: const ValueKey('graph-close'), tooltip: '닫기', icon: const Icon(Icons.close), onPressed: () => Navigator.pop(dialogContext)),
                     ]),
                   ),
                   Expanded(
@@ -131,6 +140,13 @@ class _CiPanelState extends State<CiPanel> {
                               style: const TextStyle(fontSize: 13, color: C.text2)),
                       ]),
                     ),
+                  ),
+                  ]),
+                  // 창 오른쪽 위 구석에 고정
+                  Positioned(
+                    top: 8,
+                    right: 12,
+                    child: IconButton.filledTonal(key: const ValueKey('graph-close'), tooltip: '닫기', icon: const Icon(Icons.close), onPressed: () => Navigator.pop(dialogContext)),
                   ),
                 ]),
               );
@@ -225,7 +241,6 @@ class _CiPanelState extends State<CiPanel> {
       final controls = <Widget>[
         for (final MapEntry(key: state, value: n) in counts.entries)
           if (n > 0) _CountChip(state, n),
-        Btn('새로고침', small: true, onPressed: _loading ? null : _load),
         if (_user != null) Btn('연동 해제', small: true, ghost: true, onPressed: _loading ? null : _logout),
       ];
         return Panel(
