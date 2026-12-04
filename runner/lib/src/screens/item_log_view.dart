@@ -157,10 +157,13 @@ class _ItemLogViewState extends State<ItemLogView> {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.darkLine))),
           child: Row(spacing: 6, children: [
-            Text.rich(TextSpan(children: [
-              TextSpan(text: '${s.id} 로그', style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white)),
-              TextSpan(text: s is ProcessService ? '  · 실시간' : '', style: const TextStyle(color: Color(0xFF8A909C))),
-            ]), style: const TextStyle(fontSize: 13.5)),
+            // 좁으면 항목 이름이 줄어든다(탭·검색 칸이 먼저 자리를 차지한다)
+            Flexible(
+              child: Text.rich(TextSpan(children: [
+                TextSpan(text: '${s.id} 로그', style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white)),
+                TextSpan(text: s is ProcessService ? '  · 실시간' : '', style: const TextStyle(color: Color(0xFF8A909C))),
+              ]), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5)),
+            ),
             const SizedBox(width: 10),
             tab('전체', 0),
             if (s is ProcessService) ...[tab('stdout', 1), tab('stderr', 2)],

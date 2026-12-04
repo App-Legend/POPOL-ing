@@ -282,13 +282,16 @@ Future<void> pumpScreen(WidgetTester tester, Widget screen) async {
   await tester.pumpAndSettle();
 }
 
+/// 머리의 실행·정지·취소는 아이콘 버튼이라 툴팁 이름으로 찾는다.
+Finder tip(String label) => find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').startsWith(label));
+
 void main() {
   group('프로젝트 화면', () {
     late FakeProjectRepository projects;
     setUp(() => projects = FakeProjectRepository.withSamples());
 
     DashboardScreen dashboard(Orchestrator runner,
-            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, int? Function(ItemRef)? externalPid, Future<void> Function(String)? checkExternal, Future<OutsideEnd> Function(ItemRef, {bool force})? endOutside, Future<bool> Function(ItemRef)? containsSelf, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa}) =>
+            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, int? Function(ItemRef)? externalPid, Future<void> Function(String)? checkExternal, Future<OutsideEnd> Function(ItemRef, {bool force})? endOutside, Future<bool> Function(ItemRef)? containsSelf, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa, Future<void> Function(String)? openFolder}) =>
         DashboardScreen(
           projectId: id,
           projects: projects,
@@ -309,6 +312,7 @@ void main() {
           endOutside: endOutside,
           containsSelf: containsSelf,
           dockerDown: dockerDown,
+          openFolder: openFolder ?? (_) async {},
         );
 
     testWidgets('단축키: Cmd R 은 새로고침(전체 실행 아님), Cmd . 전체 종료, 확인 창이 떠 있으면 동작하지 않는다 (AT-36)', (tester) async {
@@ -332,7 +336,7 @@ void main() {
       await press(LogicalKeyboardKey.keyR);
       expect(checked, hasLength(2));
       expect(find.text('준비 완료'), findsNothing, reason: 'Cmd R 은 전체 실행이 아니다');
-      await tester.tap(find.text('전체 실행'));
+      await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       expect(find.text('준비 완료'), findsWidgets);
       await press(LogicalKeyboardKey.period);
@@ -360,8 +364,62 @@ void main() {
       expect(find.text('동아리 행사 예약 웹서비스 (2025 캡스톤)'), findsNothing);
       expect(find.text('my-team-project'), findsOneWidget);
       expect(find.text('중지'), findsWidgets);
-      expect(find.textContaining('전체 실행'), findsOneWidget);
+      expect(tip('전체 실행'), findsOneWidget);
     });
+
+    testWidgets('머리를 접으면 이름·상태가 [내 프로젝트] 줄로 올라오고 실행 아이콘이 같은 줄 오른쪽 끝에 있다', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
+      await tester.tap(find.byKey(const ValueKey('fold-head')));
+      await tester.pumpAndSettle();
+      final backLink = find.text('내 프로젝트').last; // 앞의 것은 왼쪽 메뉴
+      final back = tester.getCenter(backLink).dy;
+      expect(tester.getCenter(find.text('my-team-project')).dy, closeTo(back, 8), reason: '같은 줄');
+      expect(tester.getCenter(find.text('my-team-project')).dx, greaterThan(tester.getCenter(backLink).dx));
+      expect(tester.getCenter(tip('전체 실행')).dy, closeTo(back, 30), reason: '같은 줄');
+      expect(tester.getCenter(tip('전체 실행')).dx, greaterThan(tester.getSize(find.byType(MaterialApp)).width * 0.5), reason: '오른쪽');
+      // 접기 버튼은 탭 메뉴 바로 위 가운데
+      final fold = tester.getCenter(find.byKey(const ValueKey('fold-head')));
+      expect(fold.dy, lessThan(tester.getTopLeft(find.byKey(const ValueKey('project-tabs'))).dy));
+      expect(fold.dx, closeTo(tester.getCenter(find.byType(MaterialApp)).dx, 400));
+    });
+
+    testWidgets('실행 중이면 사각형 정지 아이콘, 아니면 재생 아이콘', (tester) async {
+      final runner = FakeOrchestrator(projects);
+      await pumpScreen(tester, dashboard(runner));
+      expect(find.descendant(of: tip('전체 실행'), matching: find.byIcon(Icons.play_arrow)), findsOneWidget);
+      expect(tip('전체 종료'), findsNothing);
+      await tester.tap(tip('전체 실행'));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: tip('전체 종료'), matching: find.byIcon(Icons.stop)), findsOneWidget);
+      expect(tip('전체 실행'), findsNothing);
+    });
+
+    testWidgets('폴더 아이콘은 넓은 창에서 오른쪽 끝 띠에 있고 누르면 프로젝트 폴더를 연다', (tester) async {
+      final opened = <String>[];
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), openFolder: (f) async => opened.add(f)));
+      expect(find.byKey(const ValueKey('folder-rail')), findsOneWidget);
+      expect(tester.getCenter(find.byKey(const ValueKey('open-folder'))).dx, greaterThan(1280 - 80));
+      await tester.tap(find.byKey(const ValueKey('open-folder')));
+      await tester.pump();
+      expect(opened, [(await projects.getProject('my-team-project')).folderPath]);
+    });
+
+    // 창 최소 폭은 960(macOS minSize·Windows 최소 크기)이다. 그보다 좁은 창은 만들 수 없다.
+    for (final width in [960.0, 1100.0, 1280.0, 1920.0]) {
+      testWidgets('폭 ${width.toInt()}에서도 머리와 탭이 넘치지 않는다(접힘·펼침)', (tester) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(MaterialApp(home: dashboard(FakeOrchestrator(projects))));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '펼침');
+        expect(find.byKey(const ValueKey('open-folder')), findsOneWidget, reason: '띠든 머리든 폴더 아이콘은 하나');
+        await tester.tap(find.byKey(const ValueKey('fold-head')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '접힘');
+        expect(find.byKey(const ValueKey('open-folder')), findsOneWidget);
+      });
+    }
 
     testWidgets('Docker 가 꺼져 전체 실행을 막았으면 안내와 요약 확인 필요 (AT-08)', (tester) async {
       await pumpScreen(tester, dashboard(FakeOrchestrator(projects), dockerDown: (_) => true));
@@ -458,7 +516,7 @@ void main() {
       expect(find.text('Spring Boot'), findsOneWidget);
       expect(find.text('동아리 행사 예약 웹서비스 (2025 캡스톤)'), findsOneWidget);
 
-      await tester.tap(find.text('전체 실행'));
+      await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       expect(find.text('실행 중 · 4/4'), findsOneWidget);
       expect(find.text('준비 완료'), findsNWidgets(3));
@@ -472,7 +530,7 @@ void main() {
       expect(find.text('최신 코드가 있어요 · 3커밋'), findsOneWidget);
 
       git.current = const GitStatus(branch: 'dev', changed: 2, upstream: 'origin/dev');
-      await tester.tap(find.text('전체 실행'));
+      await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       expect(find.textContaining('최신 코드가 있어요'), findsNothing);
     });
@@ -480,7 +538,7 @@ void main() {
     testWidgets('의존 항목이 실패하면 일부 실패와 건너뜀을 보여 준다 (AT-04)', (tester) async {
       final runner = FakeOrchestrator(projects, failing: {const ItemRef(projectId: 'my-team-project', serviceId: 'api')});
       await pumpScreen(tester, dashboard(runner));
-      await tester.tap(find.text('전체 실행'));
+      await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       expect(find.text('일부 실패 · 2/4'), findsOneWidget);
       expect(find.text('성공 2 · 실패 1 · 건너뜀 1'), findsOneWidget);
@@ -546,7 +604,7 @@ void main() {
     testWidgets('새로 실패한 항목의 로그를 먼저 보여 준다', (tester) async {
       final runner = FakeOrchestrator(projects, failing: {_web});
       await pumpScreen(tester, dashboard(runner));
-      await tester.tap(find.text('전체 실행'));
+      await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       expect(find.textContaining('web 로그', findRichText: true), findsOneWidget);
     });
@@ -554,7 +612,7 @@ void main() {
     testWidgets('failure panel slot', (tester) async {
       final runner = FakeOrchestrator(projects, failing: {_web});
       await pumpScreen(tester, dashboard(runner, panels: ProjectPanels(failure: (_, item, _) => Text('원인 자리 ${item.item.serviceId}'))));
-      await tester.tap(find.text('전체 실행'));
+      await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       expect(find.text('원인 자리 web'), findsOneWidget);
     });
@@ -562,7 +620,7 @@ void main() {
     testWidgets('failure panel hidden without slot', (tester) async {
       final runner = FakeOrchestrator(projects, failing: {_web});
       await pumpScreen(tester, dashboard(runner));
-      await tester.tap(find.text('전체 실행'));
+      await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       expect(find.textContaining('원인 자리'), findsNothing);
     });
@@ -601,10 +659,10 @@ void main() {
     testWidgets('최신 코드를 기다리는 동안 알리고 전체 종료를 누를 수 있다', (tester) async {
       final runner = _SlowRunAll(projects);
       await pumpScreen(tester, dashboard(runner, git: _FakeGit(const GitStatus(branch: 'dev', changed: 0))));
-      await tester.tap(find.text('전체 실행'));
+      await tester.tap(tip('전체 실행'));
       await tester.pump();
       expect(find.textContaining('전체 실행을 준비하고'), findsOneWidget);
-      await tester.tap(find.text('전체 종료'));
+      await tester.tap(tip('전체 종료'));
       await tester.pumpAndSettle();
       expect(runner.stopAlls, 1);
       runner.gate.complete();
@@ -615,20 +673,20 @@ void main() {
     testWidgets('전체 실행 중에는 [시작 취소]가 보이고 누르면 실행을 끊는다 (AT-27)', (tester) async {
       final runner = _SlowRunAll(projects);
       await pumpScreen(tester, dashboard(runner));
-      expect(find.text('시작 취소'), findsNothing);
-      await tester.tap(find.text('전체 실행'));
+      expect(tip('시작 취소'), findsNothing);
+      await tester.tap(tip('전체 실행'));
       await tester.pump();
-      await tester.tap(find.text('시작 취소'));
+      await tester.tap(tip('시작 취소'));
       await tester.pumpAndSettle();
       expect(runner.cancels, 1);
-      expect(find.text('시작 취소'), findsNothing, reason: '실행이 끝나면 버튼이 돌아온다');
+      expect(tip('시작 취소'), findsNothing, reason: '실행이 끝나면 버튼이 돌아온다');
     });
 
     testWidgets('전체 실행에서 준비 시간을 넘긴 항목은 알림 줄에 이유와 [더 기다리기]·[끄기]를 보여 준다 (AT-05)', (tester) async {
       const api = ItemRef(projectId: 'my-team-project', serviceId: 'api');
       final runner = _WaitLongerOrchestrator(projects, failing: {api}, causes: {api: const ReadyTimeout(Duration(seconds: 120))});
       await pumpScreen(tester, dashboard(runner));
-      await tester.tap(find.text('전체 실행'));
+      await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       expect(find.textContaining('api · 실패했어요.'), findsOneWidget);
       expect(find.text('끄기'), findsOneWidget);
@@ -648,7 +706,7 @@ void main() {
         tester,
         dashboard(runner, tabs: [ProjectTab(id: 'settings', label: '설정', order: 30, build: (_, _) => const Text('설정 탭 내용'))]),
       );
-      await tester.tap(find.text('전체 실행'));
+      await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('준비 조건 바꾸기'));
@@ -682,7 +740,7 @@ void main() {
     testWidgets('시작 실패면 종료 코드 대신 이유를 보여 주고 [다시 켜기]를 준다', (tester) async {
       final runner = FakeOrchestrator(projects, failing: {_web}, causes: {_web: const ToolMissing('node')});
       await pumpScreen(tester, dashboard(runner));
-      await tester.tap(find.text('전체 실행'));
+      await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
 
       expect(find.textContaining('web · 시작 실패 · 실패했어요.'), findsOneWidget);
@@ -794,7 +852,7 @@ void main() {
           return OutsideEnd.ended;
         }),
       );
-      await tester.tap(find.text('전체 종료'));
+      await tester.tap(tip('전체 종료'));
       await tester.pumpAndSettle();
       expect(find.text('터미널에서 켠 web (PID 777)을 끌까요?'), findsOneWidget);
       await tester.tap(find.text('취소'));
@@ -802,7 +860,7 @@ void main() {
       expect(calls, isEmpty);
       expect(runner.stopAlls, 0, reason: '[취소]면 포폴링이 띄운 항목도 끄지 않는다');
 
-      await tester.tap(find.text('전체 종료'));
+      await tester.tap(tip('전체 종료'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, '끄기'));
       await tester.pumpAndSettle();
@@ -814,7 +872,7 @@ void main() {
       await pumpScreen(tester, dashboard(_AllReady(projects), externalPid: (_) => 777));
       expect(find.textContaining('실행 중 ·'), findsWidgets);
       expect(find.text('중지'), findsNothing);
-      expect(tester.widget<ButtonStyleButton>(find.ancestor(of: find.text('전체 실행'), matching: find.bySubtype<ButtonStyleButton>())).onPressed, isNull);
+      expect(tester.widget<ButtonStyleButton>(find.descendant(of: tip('전체 실행'), matching: find.bySubtype<ButtonStyleButton>())).onPressed, isNull);
     });
 
     testWidgets('기록을 지울 수 없는 실행기면 [기록 지우고 다시 시작] 없이 안내만 보여 준다', (tester) async {
@@ -867,7 +925,7 @@ void main() {
           reason: '지금 보는 프로젝트를 맨 위에');
 
       // 카드가 떠 있어도 화면을 막지 않는다: 단축키가 듣는다
-      await tester.tap(find.text('전체 실행'));
+      await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.period);
@@ -917,7 +975,7 @@ void main() {
         final repo = _SyncProjects();
         final runner = _PullChangesCommands(repo);
         await pumpScreen(tester, screen(repo, runner));
-        await tester.tap(find.text('전체 실행'));
+        await tester.tap(tip('전체 실행'));
         await tester.pumpAndSettle();
 
         expect(find.text('최신 코드에서 실행 명령이 바뀌었어요'), findsOneWidget);
@@ -935,7 +993,7 @@ void main() {
         final repo = _SyncProjects();
         final runner = _PullChangesCommands(repo);
         await pumpScreen(tester, screen(repo, runner));
-        await tester.tap(find.text('전체 실행'));
+        await tester.tap(tip('전체 실행'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('취소'));
         await tester.pumpAndSettle();
@@ -948,7 +1006,7 @@ void main() {
         final runner = _PullChangesCommands(repo);
         await pumpScreen(tester, screen(repo, runner));
         repo.changed = await repo.webChanged();
-        await tester.tap(find.text('전체 실행'));
+        await tester.tap(tip('전체 실행'));
         await tester.pumpAndSettle();
         expect(find.text('최신 코드에서 실행 명령이 바뀌었어요'), findsOneWidget);
         await tester.tap(find.text('취소'));

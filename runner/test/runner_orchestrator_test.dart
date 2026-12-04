@@ -396,6 +396,73 @@ void main() {
     expect(launcher.signals, isEmpty);
   });
 
+  group('목록에서 뺀 프로젝트 정리', () {
+    const x = ItemRef(projectId: 'demo', serviceId: 'x');
+
+    Project failing(String folder) => Project(
+          id: 'demo',
+          name: 'demo',
+          folderPath: folder,
+          registeredAt: DateTime(2026, 12, 3),
+          config: ProjectConfig(services: [const ProcessService(id: 'x', command: ['no-such-tool-popoling'], ready: LogReady(pattern: 'x', timeout: _s5))]),
+        );
+
+    test('실패한 상태와 실행 기록을 비우고, 다시 등록하면 중지로 시작한다', () async {
+      final store = tempStore();
+      final logs = tempLogs();
+      final o = orchestrator(failing(tempProject()), store: store, logs: logs);
+      await o.runAll('demo');
+      expect(o.stateOf(x), ItemState.startFailed);
+      expect(await store.lastRun('demo'), isNotNull);
+      final events = <RunEvent>[];
+      final sub = o.events.listen(events.add);
+      addTearDown(sub.cancel);
+
+      await o.forgetProject('demo');
+
+      expect(o.stateOf(x), ItemState.stopped);
+      expect(o.causeOf(x), isNull);
+      expect(await store.lastRun('demo'), isNull);
+      expect(events.whereType<ItemStateChanged>().map((e) => e.state), contains(ItemState.stopped), reason: '열려 있는 화면도 바뀐다');
+    });
+
+    test('목록에서 빼면 알아서 비운다', () async {
+      final repo = FakeProjectRepository(projects: [failing(tempProject())]);
+      final store = tempStore();
+      final o = orchestrator(failing(tempProject()), store: store, repo: repo);
+      o.watchRemovedProjects();
+      await o.runAll('demo');
+      expect(o.stateOf(x), ItemState.startFailed);
+
+      await repo.removeProject('demo');
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      expect(o.stateOf(x), ItemState.stopped);
+      expect(await store.lastRun('demo'), isNull);
+    });
+
+    test('떠 있는 항목이 있으면 비우지 않는다(전체 종료가 멈출 수 있어야 한다)', () async {
+      final store = tempStore();
+      final o = orchestrator(
+          Project(
+            id: 'demo',
+            name: 'demo',
+            folderPath: tempProject(),
+            registeredAt: DateTime(2026, 12, 3),
+            config: ProjectConfig(services: [const ProcessService(id: 'x', command: ['sleep', '45'])]),
+          ),
+          store: store);
+      addTearDown(() => o.stopAll('demo'));
+      await o.runAll('demo');
+      expect(o.stateOf(x), ItemState.ready);
+
+      await o.forgetProject('demo');
+
+      expect(o.stateOf(x), ItemState.ready);
+      expect(await store.lastRun('demo'), isNotNull);
+    });
+  });
+
   group('시작 취소·더 기다리기', () {
     /// a → b. b 는 a 가 준비돼야 시작한다.
     RunnerOrchestrator twoItems(ProcessService a, {String b = 'sleep 42', LogStore? logs}) {
@@ -418,7 +485,7 @@ void main() {
     const short = Duration(milliseconds: 300);
     const long = Duration(seconds: 2);
 
-    test('전체 실행 중 시작 취소하면 남은 항목은 시작하지 않고 시작한 항목은 그대로 둔다 (AT-27)', () async {
+    test('전체 실행 중 시작 취소하면 남은 항목은 시작하지 않고 이미 시작한 항목도 멈춘다 (AT-27)', () async {
       final o = twoItems(const ProcessService(id: 'a', command: ['sleep', '41'], ready: LogReady(pattern: 'never', timeout: _s5)));
       final running = o.runAll('demo');
       await Future<void>.delayed(_ms300);
@@ -428,9 +495,24 @@ void main() {
       expect(summary.items.firstWhere((r) => r.item == b).outcome, ItemOutcome.skipped);
       expect(summary.items.firstWhere((r) => r.item == b).reason, contains('시작 취소'));
       expect(o.stateOf(b), ItemState.stopped, reason: '대기 중으로 남지 않는다');
-      expect(o.stateOf(a), ItemState.running, reason: '준비를 혼자 계속 기다린다');
-      expect(await count('sleep 41'), 1);
+      expect(o.stateOf(a), ItemState.stopped, reason: '시작하던 항목도 멈춘다. 실패로 남지 않는다');
+      expect(o.stateOf(a).isFailure, isFalse);
+      expect(await count('sleep 41'), 0);
       expect(await count('sleep 42'), 0);
+    });
+
+    test('시작 취소해도 전체 실행 전에 이미 떠 있던 항목은 그대로 둔다', () async {
+      final o = twoItems(const ProcessService(id: 'a', command: ['sleep', '44'], ready: LogReady(pattern: 'never', timeout: _s5)));
+      // a 를 먼저 띄워 둔다(준비 조건을 못 채워 running). 전체 실행은 a 를 새로 시작한 게 아니다.
+      unawaited(o.start(a));
+      await Future<void>.delayed(_ms300);
+      expect(o.stateOf(a), ItemState.running);
+      final running = o.runAll('demo');
+      await Future<void>.delayed(_ms300);
+      await o.cancelRun('demo');
+      await running.timeout(const Duration(seconds: 1));
+      expect(o.stateOf(a), ItemState.running);
+      expect(await count('sleep 44'), 1);
     });
 
     test('시작 취소 직후 다시 전체 실행하면 새로 실행한다', () async {
