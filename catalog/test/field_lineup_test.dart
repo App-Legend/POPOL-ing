@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_catalog/src/catalog_view.dart';
 import 'package:popoling_catalog/src/field/field_lineup.dart';

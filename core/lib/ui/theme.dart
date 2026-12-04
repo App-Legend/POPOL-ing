@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 시안(포폴링 화면 설계)의 색상 값.
 class C {

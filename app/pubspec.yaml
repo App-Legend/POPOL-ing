@@ -50,6 +50,7 @@ dependencies:
     path: ../qa
   popoling_runner:
     path: ../runner
+  material_ui: ^1.12.0
 
 dev_dependencies:
   flutter_test:
