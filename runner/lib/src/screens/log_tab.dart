@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:popoling_core/ui.dart';
 
 /// 어두운 로그 상자의 탭 버튼.

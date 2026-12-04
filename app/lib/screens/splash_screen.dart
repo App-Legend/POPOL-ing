@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:popoling_core/ui.dart';
 
 /// 시작 로딩(화면 0, 목업 v2 `v2_00_splash`). [child](개발 홈) 위에 덮어 두고,
