@@ -114,12 +114,19 @@ void main() {
       EnvChange(name: 'commit', before: 'a1b2c3d4e5f6', after: '0f9e8d7c6b5a'),
     ];
 
-    testWidgets('맨 위 "달라진 것 n" 알림과 [자세히 확인하기]', (tester) async {
+    testWidgets('맨 위 "달라진 것 n" 알림의 [자세히 확인하기]를 누르면 상세 표가 펼쳐지고 [접기]로 닫는다', (tester) async {
       await pump(tester, changes);
       expect(find.text('달라진 것 3'), findsOneWidget);
-      expect(find.text('자세히 확인하기'), findsOneWidget);
+      expect(find.byType(EnvChangeTable), findsNothing, reason: '처음에는 접혀 있다');
+
       await tester.tap(find.text('자세히 확인하기'));
       await tester.pumpAndSettle();
+      expect(find.byType(EnvChangeTable), findsOneWidget);
+      expect(find.text('자세히 확인하기'), findsNothing);
+
+      await tester.tap(find.text('접기'));
+      await tester.pumpAndSettle();
+      expect(find.byType(EnvChangeTable), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -127,7 +134,7 @@ void main() {
       await pump(tester, const []);
       expect(find.textContaining('달라진 것 '), findsNothing);
       expect(find.text('자세히 확인하기'), findsNothing);
-      expect(find.text('마지막으로 성공했을 때와 같아요.'), findsOneWidget);
+      expect(find.byType(EnvChangeTable), findsNothing);
     });
 
     testWidgets('맨 위 알림에 무엇이 달라졌는지 짧은 이름으로', (tester) async {
@@ -137,6 +144,8 @@ void main() {
 
     testWidgets('표: 항목·지금·마지막 성공 때·메모, [자세히]를 누르면 그대로 쓰기·되돌리고 싶다면을 펼친다', (tester) async {
       await pump(tester, changes);
+      await tester.tap(find.text('자세히 확인하기'));
+      await tester.pumpAndSettle();
       for (final h in ['항목', '지금', '마지막 성공 때', '메모', '바꾸는 방법']) {
         expect(find.text(h), findsOneWidget);
       }

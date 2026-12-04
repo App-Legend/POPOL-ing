@@ -82,7 +82,7 @@ class _EnvTabState extends State<EnvTab> {
   ProjectConfig? _config;
   String? _folder;
   List<EnvFileStatus> _envFiles = const [];
-  final _diffKey = GlobalKey();
+  var _diffOpen = false;
   var _diffError = false;
   String? _loadError;
   var _loading = true;
@@ -159,6 +159,7 @@ class _EnvTabState extends State<EnvTab> {
     }
     if (!mounted) return;
     setState(() {
+      if (changes?.isEmpty ?? true) _diffOpen = false; // 알림이 다시 생기면 접힌 채로
       _changes = changes;
       _diffError = failed;
     });
@@ -212,6 +213,7 @@ class _EnvTabState extends State<EnvTab> {
       _tools = tools;
       _toolsError = toolsError;
       _ports = ports;
+      if (changes?.isEmpty ?? true) _diffOpen = false; // 알림이 다시 생기면 접힌 채로
       _changes = changes;
       _requires = config?.requires ?? const [];
       _config = config;
@@ -368,41 +370,55 @@ class _EnvTabState extends State<EnvTab> {
         ),
         Btn(checking ? '점검 중…' : '환경 다시 점검', small: true, onPressed: checking ? null : _recheck),
       ]),
-      if (changes.isNotEmpty)
+      if (_diffError)
         Container(
-          padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-          decoration: BoxDecoration(color: C.surface, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(10)),
-          child: Row(spacing: 10, children: [
-            StatusChip('달라진 것 ${changes.length}', C.warn),
-            Expanded(
-              child: Text(
-                '마지막으로 성공했을 때와 환경이 달라졌어요 · ${changes.map((c) => changeShortLabel(c.name)).join(' · ')}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13),
-              ),
-            ),
-            TextButton(
-              onPressed: _showDiff,
-              style: TextButton.styleFrom(foregroundColor: C.primary, minimumSize: const Size(0, 32)),
-              child: const Row(mainAxisSize: MainAxisSize.min, spacing: 2, children: [
-                Text('자세히 확인하기', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                Icon(Icons.expand_more, size: 18),
-              ]),
-            ),
-          ]),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: _noticeBox,
+          child: Text('마지막 성공 환경과 비교하지 못했어요', style: TextStyle(fontSize: 13, color: C.bad.$2)),
         ),
+      if (changes.isNotEmpty) _diffNotice(changes),
       _portPanel(),
       _toolPanel(),
       if (_envFiles.isNotEmpty && _folder != null) EnvFilePanel(folder: _folder!, files: _envFiles, ops: widget.envFiles, onChanged: _load),
-      _diffPanel(),
     ]);
   }
 
-  void _showDiff() {
-    final target = _diffKey.currentContext;
-    if (target != null) Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 250));
-  }
+  static final _noticeBox = BoxDecoration(color: C.surface, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(10));
+
+  /// 마지막 성공 때와 달라진 것: 한 줄 알림. [자세히 확인하기]를 누르면 같은 상자 안에 상세 표를 펼친다.
+  Widget _diffNotice(List<EnvChange> changes) => Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: _noticeBox,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+            child: Row(spacing: 10, children: [
+              StatusChip('달라진 것 ${changes.length}', C.warn),
+              Expanded(
+                child: Text(
+                  '마지막으로 성공했을 때와 환경이 달라졌어요 · ${changes.map((c) => changeShortLabel(c.name)).join(' · ')}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(() => _diffOpen = !_diffOpen),
+                style: TextButton.styleFrom(foregroundColor: C.primary, minimumSize: const Size(0, 32)),
+                child: Row(mainAxisSize: MainAxisSize.min, spacing: 2, children: [
+                  Text(_diffOpen ? '접기' : '자세히 확인하기', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  Icon(_diffOpen ? Icons.expand_less : Icons.expand_more, size: 18),
+                ]),
+              ),
+            ]),
+          ),
+          if (_diffOpen)
+            DecoratedBox(
+              decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.divider))),
+              child: Padding(padding: const EdgeInsets.only(top: 1), child: EnvChangeTable(changes: changes, requires: _requires)),
+            ),
+        ]),
+      );
 
   bool _foreign(_PortRow r) => r.usage is PortInUse && r.owner?.projectId != widget.projectId;
 
@@ -620,23 +636,6 @@ class _EnvTabState extends State<EnvTab> {
         EnvStatus.checkFailed => const StatusChip('확인하지 못함', C.idle),
       };
 
-  Widget _diffPanel() {
-    final changes = _changes;
-    return Panel(
-      key: _diffKey,
-      title: '마지막 성공 때와 달라진 것',
-      subtitle: changes == null || changes.isEmpty ? null : '실행이 실패하면 여기부터 보세요',
-      titleAction: changes == null || changes.isEmpty ? null : StatusChip('${changes.length}가지', C.warn),
-      padding: _tablePadding,
-      child: _diffError
-          ? _note('마지막 성공 환경과 비교하지 못했어요', color: C.bad.$2)
-          : changes == null
-          ? _note('아직 성공한 실행 기록이 없어요.')
-          : changes.isEmpty
-              ? _note('마지막으로 성공했을 때와 같아요.')
-              : EnvChangeTable(changes: changes, requires: _requires),
-    );
-  }
 }
 
 /// 이 프로젝트 프로세스·Docker 항목에 적은 포트를 하나씩 확인한다. 확인하지 못한 포트는 사용 정보 없이 둔다.

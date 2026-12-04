@@ -284,13 +284,15 @@ void main() {
 
   testWidgets('no history', (tester) async {
     await pump(tester, tab(diff: FakeEnvDiff(projects)));
-    expect(find.text('아직 성공한 실행 기록이 없어요.'), findsOneWidget);
+    expect(find.textContaining('달라진 것 '), findsNothing);
+    expect(find.text('마지막 성공 환경과 비교하지 못했어요'), findsNothing);
   });
 
   testWidgets('diff rows', (tester) async {
     await pump(tester, tab(diff: FakeEnvDiff(projects, changes: {_id: [const EnvChange(name: 'node', before: '20.11.1', after: '22.3.0')]})));
-    expect(find.text('1가지'), findsOneWidget);
     expect(find.text('달라진 것 1'), findsOneWidget);
+    await tester.tap(find.text('자세히 확인하기'));
+    await tester.pumpAndSettle();
     expect(find.text('20.11.1'), findsOneWidget, reason: '마지막 성공 때 칸');
   });
 
@@ -565,7 +567,6 @@ void main() {
 
   testWidgets('diff throws shows could not check', (tester) async {
     await pump(tester, tab(diff: _BrokenDiff()));
-    expect(find.text('아직 성공한 실행 기록이 없어요.'), findsNothing);
     expect(find.text('마지막 성공 환경과 비교하지 못했어요'), findsOneWidget);
   });
 
