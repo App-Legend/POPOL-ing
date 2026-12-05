@@ -27,16 +27,20 @@ class MacosPortOwner implements PortOwnerLookup {
 }
 
 /// `lsof -F pc` 출력(`p1234`, `cnode` 줄)의 첫 프로세스. 없으면 null.
+/// 듣는 프로세스 중에 Docker 가 있으면 PID 없이 듣는 프로그램의 이름만([dockerListeners]).
 PortInUse? lsofOwner(String lsof, int port) {
+  final found = <({int pid, String? name})>[];
   int? pid;
-  String? name;
   for (final line in lsof.split('\n').map((l) => l.trim())) {
     if (line.startsWith('p')) {
-      if (pid != null) break; // 첫 프로세스만
       pid = int.tryParse(line.substring(1));
+      if (pid != null) found.add((pid: pid, name: null));
     } else if (line.startsWith('c') && pid != null) {
-      name = line.substring(1);
+      found.last = (pid: pid, name: line.substring(1));
     }
   }
-  return pid == null ? null : PortInUse(port, pid: pid, processName: name);
+  if (found.isEmpty) return null;
+  final docker = dockerListeners(found.map((p) => p.name));
+  if (docker != null) return PortInUse(port, processName: docker);
+  return PortInUse(port, pid: found.first.pid, processName: found.first.name);
 }

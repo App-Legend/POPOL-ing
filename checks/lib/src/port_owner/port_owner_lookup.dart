@@ -25,6 +25,24 @@ abstract interface class PortOwnerLookup {
   Future<PortUsage?> find(int port);
 }
 
+/// 컨테이너가 연 포트를 대신 듣는 Docker 프로그램인가. 끄면 다른 컨테이너까지 함께 꺼지므로
+/// 이런 프로그램이 듣는 포트는 PID 를 넘기지 않는다(PID 가 없으면 어느 화면도 종료 버튼을 만들지 않는다).
+/// macOS `lsof` 는 이름을 `com.docke` 처럼 자를 수 있다. `wslrelay` 는 Windows 에서 WSL·Docker 의 포트를 이어 준다.
+bool isDockerProxy(String? processName) {
+  final name = processName?.toLowerCase() ?? '';
+  return const ['com.docke', 'vpnkit', 'wslrelay'].any(name.startsWith);
+}
+
+/// 여러 프로그램의 이름을 [PortInUse.processName] 하나에 담을 때 사이에 두는 글자.
+const listenerSeparator = ', ';
+
+/// 한 포트를 듣는 [names] 중에 Docker 가 있으면 모두의 이름(Docker 먼저, 겹치지 않게). 없으면 null.
+String? dockerListeners(Iterable<String?> names) {
+  final known = {...names.nonNulls};
+  if (!known.any(isDockerProxy)) return null;
+  return [...known.where(isDockerProxy), ...known.where((n) => !isDockerProxy(n))].join(listenerSeparator);
+}
+
 class _Unknown implements PortOwnerLookup {
   const _Unknown();
 
