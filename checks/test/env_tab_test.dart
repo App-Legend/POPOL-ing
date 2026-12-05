@@ -9,6 +9,13 @@ import 'package:popoling_checks/src/env/env_file.dart';
 
 const _id = 'my-team-project';
 
+/// 항목이 시작 중인데 아직 포트를 잡지 않은 상태.
+class _Starting extends FakeOrchestrator {
+  _Starting(super.projects);
+  @override
+  ItemState stateOf(ItemRef item) => ItemState.starting;
+}
+
 class _BrokenPorts implements PortProbe {
   @override
   Future<PortUsage> whoUses(int port) async => throw StateError('boom');
@@ -142,13 +149,15 @@ void main() {
 
   testWidgets('no history', (tester) async {
     await pump(tester, tab(diff: FakeEnvDiff(projects)));
-    expect(find.text('아직 성공한 실행 기록이 없어요.'), findsOneWidget);
+    expect(find.textContaining('달라진 것 '), findsNothing);
+    expect(find.text('마지막 성공 환경과 비교하지 못했어요'), findsNothing);
   });
 
   testWidgets('diff rows', (tester) async {
     await pump(tester, tab(diff: FakeEnvDiff(projects, changes: {_id: [const EnvChange(name: 'node', before: '20.11.1', after: '22.3.0')]})));
-    expect(find.text('1가지'), findsOneWidget);
     expect(find.text('달라진 것 1'), findsOneWidget);
+    await tester.tap(find.text('자세히 확인하기'));
+    await tester.pumpAndSettle();
     expect(find.text('20.11.1'), findsOneWidget, reason: '마지막 성공 때 칸');
   });
 
@@ -287,6 +296,82 @@ void main() {
     await counts.cancel();
   });
 
+  /// 포트를 적은 Docker 항목만 있는 프로젝트(#237). 포트를 안 적은 항목은 줄이 없다.
+  FakeProjectRepository composeOnly() => FakeProjectRepository(projects: [
+        Project(
+          id: _id,
+          name: _id,
+          folderPath: '/projects/$_id',
+          registeredAt: DateTime(2026, 12, 1),
+          config: const ProjectConfig(services: [
+            ComposeService(id: 'backend', file: './docker-compose.yml', services: ['backend']),
+            ComposeService(id: 'db', file: './docker-compose.yml', services: ['db'], ports: [5432]),
+          ]),
+        ),
+      ]);
+
+  testWidgets('Docker 항목의 포트도 표에 나오고, 밖에서 Docker 가 쓰면 종료 버튼 없이 사용 중(#237)', (tester) async {
+    projects = composeOnly();
+    await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5432, processName: 'com.docker.backend.exe')])));
+    expect(find.text('5432'), findsOneWidget);
+    expect(find.text('db'), findsOneWidget);
+    expect(find.text('backend'), findsNothing);
+    expect(find.text('사용 중 1'), findsOneWidget);
+    expect(find.text('Docker'), findsOneWidget);
+    expect(find.text('Docker Desktop'), findsOneWidget);
+    expect(find.textContaining('종료하고'), findsNothing);
+    expect(find.byTooltip('포폴링이 띄우지 않은 프로그램이 쓰고 있고, 포폴링이 대신 끌 수 없어요. 그 프로그램(Docker라면 그 컨테이너)을 직접 끄거나 포트를 바꿔 주세요.'), findsOneWidget);
+  });
+
+  testWidgets('Docker 항목: 내 컨테이너가 쓰면 Docker 로 적지 않고 문제로 세지 않는다(#237)', (tester) async {
+    projects = composeOnly();
+    const db = ItemRef(projectId: _id, serviceId: 'db');
+    await pump(
+      tester,
+      tab(
+        ports: FakePortProbe(inUse: [const PortInUse(5432, processName: 'com.docker.backend.exe')]),
+        runtime: FakeRuntimeQuery(owned: [(port: 5432, pid: null, item: db)]),
+      ),
+    );
+    expect(find.text('Docker Desktop'), findsNothing);
+    expect(find.text('모두 비어 있어요'), findsOneWidget);
+  });
+
+  test('탭 숫자에 Docker 항목 포트도 센다(#237)', () async {
+    Future<int> count(PortProbe ports) => envProblemCount(
+        projectId: _id, projects: composeOnly(), env: _PathChecker(), ports: ports, runtime: FakeRuntimeQuery(), envFiles: const _NoEnvFiles()).first;
+    expect(await count(FakePortProbe()), 0);
+    expect(await count(FakePortProbe(inUse: [const PortInUse(5432, processName: 'com.docker.backend.exe')])), 1);
+  });
+
+  testWidgets('Docker 와 PC 의 postgres 가 같이 들으면 둘 다 적고 직접 끄라고 안내(#237)', (tester) async {
+    projects = composeOnly();
+    await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5432, processName: 'com.docker.backend.exe, postgres.exe')])));
+    for (final text in ['Docker', 'Docker Desktop', 'postgres.exe', 'PC 프로그램']) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    expect(find.textContaining('종료하고'), findsNothing);
+  });
+
+  testWidgets('Docker 항목이 켜져 있어도 포트를 밖의 Docker 가 쓰면 Docker 로 적고 [중지]는 없다(#237)', (tester) async {
+    projects = composeOnly();
+    await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5432, processName: 'com.docker.backend.exe')]), runner: _Starting(projects)));
+    expect(find.text('Docker Desktop'), findsOneWidget);
+    expect(find.text('중지'), findsNothing);
+  });
+
+  testWidgets('프로세스 항목이 켜져 있으면 Docker 가 듣는 포트여도 Docker 로 적지 않는다(docker 명령으로 띄운 내 항목)', (tester) async {
+    await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5173, processName: 'com.docker.backend.exe')]), runner: _Starting(projects)));
+    expect(find.text('Docker Desktop'), findsNothing);
+  });
+
+  testWidgets('wslrelay 만 들으면 Docker 라고 하지 않고 WSL 로 적는다(WSL 안에서 켠 서버일 수 있다)', (tester) async {
+    await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5173, processName: 'wslrelay.exe')])));
+    expect(find.text('WSL'), findsOneWidget);
+    expect(find.text('포폴링 밖에서 켬'), findsOneWidget);
+    expect(find.text('Docker Desktop'), findsNothing);
+  });
+
   testWidgets('port probe throws shows unknown, not free', (tester) async {
     await pump(tester, tab(ports: _BrokenPorts()));
     expect(find.text('비어 있음'), findsNothing);
@@ -296,7 +381,6 @@ void main() {
 
   testWidgets('diff throws shows could not check', (tester) async {
     await pump(tester, tab(diff: _BrokenDiff()));
-    expect(find.text('아직 성공한 실행 기록이 없어요.'), findsNothing);
     expect(find.text('마지막 성공 환경과 비교하지 못했어요'), findsOneWidget);
   });
 

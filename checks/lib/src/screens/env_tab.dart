@@ -11,6 +11,7 @@ import '../fix/fix_runner.dart';
 import 'env_change_view.dart';
 import 'env_file_panel.dart';
 import 'fix_dialogs.dart';
+import '../port_owner/port_owner_lookup.dart';
 
 /// 프로젝트 화면 환경 점검 탭(FR-06·07·16, 목업 v2 4번): 포트, 도구 버전, 마지막 성공 때와 달라진 것.
 ///
@@ -68,7 +69,7 @@ class EnvTab extends StatefulWidget {
 }
 
 /// 포트 한 줄: 포트, 그 포트를 쓰는 이 프로젝트 항목, 지금 쓰는 곳.
-typedef _PortRow = ({int port, String service, PortUsage? usage, ItemRef? owner});
+typedef _PortRow = ({int port, String service, bool compose, PortUsage? usage, ItemRef? owner});
 
 class _EnvTabState extends State<EnvTab> {
   List<EnvCheckResult>? _tools;
@@ -79,7 +80,7 @@ class _EnvTabState extends State<EnvTab> {
   ProjectConfig? _config;
   String? _folder;
   List<EnvFileStatus> _envFiles = const [];
-  final _diffKey = GlobalKey();
+  var _diffOpen = false;
   var _diffError = false;
   String? _loadError;
   var _loading = true;
@@ -154,6 +155,7 @@ class _EnvTabState extends State<EnvTab> {
     }
     if (!mounted) return;
     setState(() {
+      if (changes?.isEmpty ?? true) _diffOpen = false; // 알림이 다시 생기면 접힌 채로
       _changes = changes;
       _diffError = failed;
     });
@@ -207,6 +209,7 @@ class _EnvTabState extends State<EnvTab> {
       _tools = tools;
       _toolsError = toolsError;
       _ports = ports;
+      if (changes?.isEmpty ?? true) _diffOpen = false; // 알림이 다시 생기면 접힌 채로
       _changes = changes;
       _requires = config?.requires ?? const [];
       _config = config;
@@ -286,41 +289,55 @@ class _EnvTabState extends State<EnvTab> {
         ),
         Btn(checking ? '점검 중…' : '환경 다시 점검', small: true, onPressed: checking ? null : _recheck),
       ]),
-      if (changes.isNotEmpty)
+      if (_diffError)
         Container(
-          padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-          decoration: BoxDecoration(color: C.surface, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(10)),
-          child: Row(spacing: 10, children: [
-            StatusChip('달라진 것 ${changes.length}', C.warn),
-            Expanded(
-              child: Text(
-                '마지막으로 성공했을 때와 환경이 달라졌어요 · ${changes.map((c) => changeShortLabel(c.name)).join(' · ')}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13),
-              ),
-            ),
-            TextButton(
-              onPressed: _showDiff,
-              style: TextButton.styleFrom(foregroundColor: C.primary, minimumSize: const Size(0, 32)),
-              child: const Row(mainAxisSize: MainAxisSize.min, spacing: 2, children: [
-                Text('자세히 확인하기', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                Icon(Icons.expand_more, size: 18),
-              ]),
-            ),
-          ]),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: _noticeBox,
+          child: Text('마지막 성공 환경과 비교하지 못했어요', style: TextStyle(fontSize: 13, color: C.bad.$2)),
         ),
+      if (changes.isNotEmpty) _diffNotice(changes),
       _portPanel(),
       _toolPanel(),
       if (_envFiles.isNotEmpty && _folder != null) EnvFilePanel(folder: _folder!, files: _envFiles, ops: widget.envFiles, onChanged: _load),
-      _diffPanel(),
     ]);
   }
 
-  void _showDiff() {
-    final target = _diffKey.currentContext;
-    if (target != null) Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 250));
-  }
+  static final _noticeBox = BoxDecoration(color: C.surface, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(10));
+
+  /// 마지막 성공 때와 달라진 것: 한 줄 알림. [자세히 확인하기]를 누르면 같은 상자 안에 상세 표를 펼친다.
+  Widget _diffNotice(List<EnvChange> changes) => Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: _noticeBox,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+            child: Row(spacing: 10, children: [
+              StatusChip('달라진 것 ${changes.length}', C.warn),
+              Expanded(
+                child: Text(
+                  '마지막으로 성공했을 때와 환경이 달라졌어요 · ${changes.map((c) => changeShortLabel(c.name)).join(' · ')}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(() => _diffOpen = !_diffOpen),
+                style: TextButton.styleFrom(foregroundColor: C.primary, minimumSize: const Size(0, 32)),
+                child: Row(mainAxisSize: MainAxisSize.min, spacing: 2, children: [
+                  Text(_diffOpen ? '접기' : '자세히 확인하기', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  Icon(_diffOpen ? Icons.expand_less : Icons.expand_more, size: 18),
+                ]),
+              ),
+            ]),
+          ),
+          if (_diffOpen)
+            DecoratedBox(
+              decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.divider))),
+              child: Padding(padding: const EdgeInsets.only(top: 1), child: EnvChangeTable(changes: changes, requires: _requires)),
+            ),
+        ]),
+      );
 
   bool _foreign(_PortRow r) => r.usage is PortInUse && r.owner?.projectId != widget.projectId;
 
@@ -368,8 +385,8 @@ class _EnvTabState extends State<EnvTab> {
         ('사용 중', C.warn, '내 다른 프로젝트가 쓰고 있어요. 그 항목을 중지하면 ${r.service}을(를) 시작할 수 있어요.'),
       PortInUse() when r.owner == null =>
         ('사용 중', C.warn, (r.usage! as PortInUse).pid == null
-            ? '포폴링이 띄우지 않은 프로그램이 쓰고 있어요. 어떤 프로그램인지(PID) 몰라 포폴링이 끌 수 없으니, 그 프로그램을 직접 끄거나 포트를 바꿔 주세요.'
-            : '포폴링이 띄우지 않은 프로그램이 쓰고 있어요. [종료하고 시작]을 누르면 확인한 뒤 그 프로그램을 끄고 시작해요.'),
+            ? '포폴링이 띄우지 않은 프로그램이 쓰고 있고, 포폴링이 대신 끌 수 없어요. 그 프로그램(Docker라면 그 컨테이너)을 직접 끄거나 포트를 바꿔 주세요.'
+            : '포폴링이 띄우지 않은 프로그램이 쓰고 있어요. 그 프로그램을 직접 끄거나 포트를 바꿔 주세요.'),
       _ => ('정상', C.ok, '이 포트를 쓸 수 있어요. 이 프로젝트 항목이 쓰고 있거나 비어 있어요.'),
     };
     return Tooltip(message: why, child: StatusChip(label, tone));
@@ -381,16 +398,42 @@ class _EnvTabState extends State<EnvTab> {
             const TextSpan(text: ' · 내 다른 프로젝트'),
           ])),
         PortFree() => const Text('비어 있음', style: TextStyle(color: C.muted)),
-        _ => Text(_whereText(r)),
+        null => const Text('확인하지 못했어요'),
+        PortInUse() when r.owner != null => Text('이 프로젝트의 ${r.owner!.serviceId}'),
+        final PortInUse u => Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+            for (final (name, kind) in _outsiders(r, u))
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(name),
+                if (kind != null) Text(kind, style: const TextStyle(fontSize: 12, color: C.muted)),
+              ]),
+          ]),
       };
 
-  String _whereText(_PortRow r) => switch (r.usage) {
-        null => '확인하지 못했어요',
-        PortFree() => '비어 있음',
-        PortInUse() when r.owner?.projectId == widget.projectId => '이 프로젝트의 ${r.owner!.serviceId}',
-        PortInUse() when r.owner != null => '${r.owner} · 내 다른 프로젝트',
-        PortInUse(:final processName, :final pid) => [processName ?? '알 수 없는 프로그램', if (pid != null) '(PID $pid)'].join(' '),
-      };
+  static bool _isUp(ItemState s) => const {
+        ItemState.starting, ItemState.running, ItemState.ready, ItemState.stopping, ItemState.waiting, ItemState.readyTimeout,
+      }.contains(s);
+
+  /// 포폴링이 띄우지 않은 Docker 가 듣는 포트인가. Docker 항목이면 컨테이너 주인이 없을 때, 프로세스 항목은 꺼져 있을 때만
+  /// (켜져 있으면 그 명령이 Docker 로 연 것일 수 있다).
+  static bool isOutsideDocker({required PortUsage? usage, required ItemRef? owner, required bool compose, required bool mineUp}) =>
+      usage is PortInUse && owner == null && isDockerProxy(usage.processName) && (compose || !mineUp);
+
+  /// 포폴링이 띄우지 않은 쪽의 이름과 그 아래 작게 적을 종류.
+  /// 이 줄의 항목이 켜져 있으면 내 것일 수도 있어 종류를 적지 않는다.
+  List<(String, String?)> _outsiders(_PortRow r, PortInUse u) {
+    final mineUp = _isUp(widget.runner.stateOf(ItemRef(projectId: widget.projectId, serviceId: r.service)));
+    if (isOutsideDocker(usage: u, owner: r.owner, compose: r.compose, mineUp: mineUp)) {
+      final names = u.processName!.split(listenerSeparator);
+      // wslrelay 만 있으면 Docker 없이 WSL 안에서 켠 서버일 수 있다
+      final wslOnly = names.where(isDockerProxy).every((n) => n.toLowerCase().startsWith('wslrelay'));
+      return [
+        wslOnly ? ('WSL', '포폴링 밖에서 켬') : ('Docker', 'Docker Desktop'),
+        for (final n in names.where((n) => !isDockerProxy(n))) (n, 'PC 프로그램'),
+      ];
+    }
+    final name = [u.processName ?? '알 수 없는 프로그램', if (u.pid != null) '(PID ${u.pid})'].join(' ');
+    return [(name, mineUp || u.processName == null ? null : 'PC 프로그램')];
+  }
 
   Widget _toolPanel() {
     final tools = _tools;
@@ -520,26 +563,9 @@ class _EnvTabState extends State<EnvTab> {
         EnvStatus.checkFailed => const StatusChip('확인하지 못함', C.idle),
       };
 
-  Widget _diffPanel() {
-    final changes = _changes;
-    return Panel(
-      key: _diffKey,
-      title: '마지막 성공 때와 달라진 것',
-      subtitle: changes == null || changes.isEmpty ? null : '실행이 실패하면 여기부터 보세요',
-      titleAction: changes == null || changes.isEmpty ? null : StatusChip('${changes.length}가지', C.warn),
-      padding: _tablePadding,
-      child: _diffError
-          ? _note('마지막 성공 환경과 비교하지 못했어요', color: C.bad.$2)
-          : changes == null
-          ? _note('아직 성공한 실행 기록이 없어요.')
-          : changes.isEmpty
-              ? _note('마지막으로 성공했을 때와 같아요.')
-              : EnvChangeTable(changes: changes, requires: _requires),
-    );
-  }
 }
 
-/// 이 프로젝트 프로세스 항목의 포트를 하나씩 확인한다. 확인하지 못한 포트는 사용 정보 없이 둔다.
+/// 이 프로젝트 프로세스·Docker 항목에 적은 포트를 하나씩 확인한다. 확인하지 못한 포트는 사용 정보 없이 둔다.
 Future<List<_PortRow>> _portRows(PortProbe ports, RuntimeQuery runtime, ProjectConfig? config) async {
   final rows = <_PortRow>[];
   for (final s in config?.services ?? const <ServiceConfig>[]) {
@@ -553,7 +579,7 @@ Future<List<_PortRow>> _portRows(PortProbe ports, RuntimeQuery runtime, ProjectC
       } catch (_) {
         // 확인하지 못하면 비어 있는 것으로 보이지 않게 usage 없이 둔다
       }
-      rows.add((port: port, service: s.id, usage: usage, owner: owner));
+      rows.add((port: port, service: s.id, compose: s is ComposeService, usage: usage, owner: owner));
     }
   }
   return rows;

@@ -26,8 +26,12 @@ void main() {
 
   /// [config] 는 미리 읽은 popoling.yaml, [issues] 는 형식 문제.
   Future<void> pump(WidgetTester tester,
-      {String? picked = _folder, ProjectConfig? config, List<ConfigIssue> issues = const [], List<DiscoveredProject> found = const []}) async {
-    tester.view.physicalSize = const Size(1280, 1000);
+      {String? picked = _folder,
+      ProjectConfig? config,
+      List<ConfigIssue> issues = const [],
+      List<DiscoveredProject> found = const [],
+      double width = 1280}) async {
+    tester.view.physicalSize = Size(width, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
@@ -167,6 +171,23 @@ void main() {
     await tester.tap(find.text('등록하기'));
     await tester.pumpAndSettle();
     expect((await repo.listProjects()).single.name, '쇼핑몰 클론');
+  });
+
+  testWidgets('창 폭 960·1100·1280·1920에서 넘치지 않는다 (#227)', (tester) async {
+    for (final w in [960.0, 1100.0, 1280.0, 1920.0]) {
+      await pump(tester, width: w, found: const [DiscoveredProject(folderPath: '/h/a', name: 'a')]);
+      expect(tester.takeException(), isNull, reason: '폭 $w 에서 넘침/레이아웃 오류');
+      await tester.tap(find.text('폴더 고르기'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '폭 $w 에서 폴더 고른 뒤 넘치지 않는다');
+    }
+  });
+
+  testWidgets('[취소]·[등록하기]는 폭과 관계없이 오른쪽에 붙는다 (#235 리뷰)', (tester) async {
+    for (final w in [960.0, 1280.0, 1920.0]) {
+      await pump(tester, width: w);
+      expect(tester.getRect(find.text('등록하기')).right, greaterThan(w * 0.6), reason: '폭 $w 에서 버튼이 왼쪽에 붙는다');
+    }
   });
 
   testWidgets('후보 등록 중 예상 밖 오류가 나도 나머지는 등록하고, 버튼이 다시 눌린다', (tester) async {

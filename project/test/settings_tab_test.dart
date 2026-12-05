@@ -25,13 +25,17 @@ Future<void> enter(WidgetTester tester, Finder f, String text) async {
 }
 
 void main() {
-  Future<void> pump(WidgetTester tester, String id, {ProjectRepository? repo, Future<void> Function(String)? openFile}) async {
-    tester.view.physicalSize = const Size(1280, 1600);
+  Future<void> pump(WidgetTester tester, String id, {ProjectRepository? repo, Future<void> Function(String)? openFile, double width = 1280, bool shell = false}) async {
+    tester.view.physicalSize = Size(width, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: SingleChildScrollView(child: SettingsTab(projectId: id, projects: repo ?? FakeProjectRepository.withSamples(), openFile: openFile))),
-    ));
+    Widget tab = SettingsTab(projectId: id, projects: repo ?? FakeProjectRepository.withSamples(), openFile: openFile);
+    if (shell) {
+      // 실제 창에서는 왼쪽 메뉴 224 + AppPage 좌우 여백 64를 뺀 폭만 쓴다(본문 최대 1240)
+      final content = (width - 288).clamp(0.0, 1240.0);
+      tab = Align(alignment: Alignment.topLeft, child: SizedBox(width: content, child: tab));
+    }
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(child: tab))));
     await tester.pumpAndSettle();
   }
 
@@ -273,6 +277,43 @@ void main() {
     expect(find.textContaining('명령을 확인'), findsOneWidget);
     expect(find.textContaining('설정 파일에 고칠 곳이'), findsNothing);
     expect(find.textContaining('0개 있어요'), findsNothing);
+  });
+
+  testWidgets('창 폭 960·1100·1280·1920에서 넘치지 않는다 (#227)', (tester) async {
+    for (final w in [960.0, 1100.0, 1280.0, 1920.0]) {
+      final repo = FakeProjectRepository.withSamples();
+      await pump(tester, 'my-team-project', width: w, repo: repo, shell: true);
+      expect(tester.takeException(), isNull, reason: '폭 $w 에서 넘침/레이아웃 오류');
+      await tapIt(tester, find.text('web').last); // 항목 편집을 열어 안쪽도 확인
+      expect(tester.takeException(), isNull, reason: '폭 $w 에서 항목 편집이 넘치지 않는다');
+      await enter(tester, field('services[2].ports'), '99999');
+      await tapIt(tester, find.text('저장'));
+      expect(find.textContaining('1~65535 사이의 숫자로 적어 주세요'), findsWidgets, reason: '폭 $w 에서 검증 오류 표시');
+      expect(tester.takeException(), isNull, reason: '폭 $w 에서 검증 오류 표시가 넘치지 않는다');
+    }
+  });
+
+  testWidgets('넓은 창에서는 명령 칸이 늘어나 마지막 칸까지 오른쪽 끝을 쓴다 (#235 리뷰)', (tester) async {
+    await pump(tester, 'my-team-project', width: 1920, shell: true);
+    expect(tester.getRect(find.text('시작 순서')).right, greaterThan(1100), reason: '명령 칸이 고정 폭이면 오른쪽이 빈다');
+  });
+
+  testWidgets('좁은 창에서 머리줄과 내용 줄이 하나의 가로 스크롤에 같이 있다 (#235 리뷰)', (tester) async {
+    await pump(tester, 'my-team-project', width: 800, shell: true); // 표 최소 폭 660보다 좁게 해 스크롤이 생기게 한다
+    final scroll = find.byWidgetPredicate((w) => w is SingleChildScrollView && w.scrollDirection == Axis.horizontal);
+    expect(scroll, findsOneWidget, reason: '줄마다 스크롤이 있으면 머리줄과 내용 줄이 따로 움직인다');
+    expect(find.descendant(of: scroll, matching: find.text('시작 순서')), findsOneWidget, reason: '머리줄이 표 스크롤 안에 있어야 한다');
+    expect(find.descendant(of: scroll, matching: find.text('./gradlew bootRun')), findsOneWidget, reason: '내용 줄이 같은 스크롤 안에 있어야 한다');
+
+    await tester.ensureVisible(scroll);
+    await tester.pumpAndSettle();
+    final before = tester.getRect(find.text('./gradlew bootRun')).left;
+    final headerBefore = tester.getRect(find.text('시작 순서')).left;
+    await tester.drag(scroll, const Offset(-40, 0), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.text('시작 순서')).left, lessThan(headerBefore), reason: '실제로 스크롤됐는지 확인');
+    expect(tester.getRect(find.text('./gradlew bootRun')).left - before, tester.getRect(find.text('시작 순서')).left - headerBefore,
+        reason: '머리줄과 내용 줄이 같이 움직여야 한다');
   });
 
   testWidgets('명령 확인 창은 상세 요약을 보여 준다 (#93)', (tester) async {
