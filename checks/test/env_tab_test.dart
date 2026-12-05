@@ -197,9 +197,12 @@ void main() {
     expect((await projects.getProject(_id)).config!.requires.map((r) => r.toMap()), written.map((r) => r.toMap()), reason: '적혀 있으면 그대로');
 
     await projects.updateProject(p.copyWith(config: p.config!.copyWith(requires: const [])));
+    ScaffoldMessenger.of(tester.element(find.text('환경 다시 점검'))).clearSnackBars(); // 앞 알림이 먼저 보이지 않게
+    await tester.pump();
     await tester.tap(find.text('환경 다시 점검'));
     await tester.pump(const Duration(seconds: 1));
     expect((await projects.getProject(_id)).config!.requires, isNotEmpty, reason: '비어 있으면 채움');
+    expect(find.textContaining('popoling.yaml 의 requires 에 채웠어요'), findsOneWidget, reason: '채웠으면 알린다');
   });
 
   testWidgets('포트를 확인하는 중에 온 알림은 버리지 않고 끝난 뒤 다시 확인한다(#218)', (tester) async {

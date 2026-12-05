@@ -161,11 +161,20 @@ class ProjectAnalysis {
 }
 
 /// 실행 항목에서 필요한 도구를 뽑는다: 로컬 명령의 첫 낱말은 명령줄 도구, Compose 가 있으면 Docker.
-/// 버전은 모르니 적지 않는다(설치만 확인). `./gradlew` 처럼 프로젝트 안 스크립트는 뺀다.
+/// 버전은 모르니 적지 않는다(설치만 확인). `./gradlew` 처럼 프로젝트 안 스크립트와 셸(`bash -c ...`)은 뺀다.
+/// 셸은 `--version` 으로 점검하면 끝나지 않거나 엉뚱하게 실행될 수 있다.
+const _shells = {'sh', 'bash', 'zsh', 'fish', 'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'};
+
 List<Requirement> requirementsFor(List<ServiceConfig> services) {
   final clis = <String>{
     for (final s in services)
-      if (s is ProcessService && s.command.isNotEmpty && !s.command.first.startsWith('.') && !s.command.first.contains('/')) s.command.first,
+      if (s is ProcessService &&
+          s.command.isNotEmpty &&
+          !s.command.first.startsWith('.') &&
+          !s.command.first.contains('/') &&
+          !s.command.first.contains('\\') &&
+          !_shells.contains(s.command.first.toLowerCase()))
+        s.command.first,
   };
   return [
     for (final c in clis) CliRequirement(c),

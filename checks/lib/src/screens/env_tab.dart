@@ -226,26 +226,31 @@ class _EnvTabState extends State<EnvTab> {
   }
 
   /// `requires` 가 비어 있을 때만 실행 항목에서 뽑아 popoling.yaml 에 채운다. 적어 둔 값은 건드리지 않는다.
-  Future<void> _fillRequires() async {
+  /// 채웠으면 그 개수, 아니면 0.
+  Future<int> _fillRequires() async {
     try {
       final p = await widget.projects.getProject(widget.projectId);
       final c = p.config;
-      if (c == null || c.requires.isNotEmpty) return;
+      if (c == null || c.requires.isNotEmpty) return 0;
       final found = requirementsFor(c.services);
-      if (found.isNotEmpty) await widget.projects.updateProject(p.copyWith(config: c.copyWith(requires: found)));
+      if (found.isEmpty) return 0;
+      await widget.projects.updateProject(p.copyWith(config: c.copyWith(requires: found)));
+      return found.length;
     } catch (_) {
-      // 못 채워도 점검은 그대로 한다
+      return 0; // 못 채워도 점검은 그대로 한다
     }
   }
 
   /// [환경 다시 점검]. 점검이 금방 끝나도 진행 중이었다는 걸 알 수 있게 잠깐은 "점검 중…"을 보여 주고, 끝나면 알린다.
   Future<void> _recheck() async {
     setState(() => _rechecking = true);
-    await _fillRequires();
+    final filled = await _fillRequires();
     await Future.wait([_load(), Future<void>.delayed(const Duration(milliseconds: 500))]);
     if (!mounted) return;
     setState(() => _rechecking = false);
-    if (_loadError == null) _say('환경을 다시 점검했어요');
+    if (_loadError == null) {
+      _say(filled > 0 ? '환경을 다시 점검했어요. 필요한 도구 $filled개를 popoling.yaml 의 requires 에 채웠어요' : '환경을 다시 점검했어요');
+    }
   }
 
   /// 진행 중인 동작: 누를 수 없는 작은 버튼에 도는 동그라미와 "…하는 중" 글자(모양은 [Btn] small 과 같게).
