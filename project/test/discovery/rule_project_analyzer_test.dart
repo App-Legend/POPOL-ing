@@ -37,6 +37,8 @@ void main() {
     expect(a.apis.length, 3);
     expect(a.hasFrontAndBack, isTrue);
     expect(a.sources, {AnalysisSource.rules});
+    // 환경 점검 초안: npm 은 도구, ./gradlew 는 프로젝트 스크립트라 뺀다, Compose 가 있으니 Docker
+    expect(a.requires.map((r) => r.toMap()), [{'cli': 'npm'}, {'docker': true}]);
   });
 
   ComposeService compose(ProjectAnalysis a, String id) => a.services.whereType<ComposeService>().firstWhere((s) => s.id == id);
