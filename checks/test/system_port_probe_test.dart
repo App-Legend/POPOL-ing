@@ -71,10 +71,10 @@ void main() {
 ''';
 
     test('netstat 에서 LISTEN 줄의 PID 만 찾는다 (상태 이름이 한국어여도)', () {
-      expect(listeningPid(netstat, 3306), 4321);
-      expect(listeningPid(netstat, 5173), 777);
-      expect(listeningPid(netstat, 52000), isNull, reason: '연결된 쪽 포트는 LISTEN 이 아니다');
-      expect(listeningPid(netstat.replaceAll('LISTENING', '수신 대기'), 135), 1180);
+      expect(listeningPids(netstat, 3306), [4321]);
+      expect(listeningPids(netstat, 5173), [777]);
+      expect(listeningPids(netstat, 52000), isEmpty, reason: '연결된 쪽 포트는 LISTEN 이 아니다');
+      expect(listeningPids(netstat.replaceAll('LISTENING', '수신 대기'), 135), [1180]);
     });
 
     test('tasklist 의 첫 칸이 프로그램 이름, 못 찾으면 null', () {
@@ -93,6 +93,56 @@ void main() {
 
       final broken = WindowsPortOwner(run: (exe, args) async => throw const ProcessException('netstat', []));
       expect(await broken.find(3306), isNull);
+    });
+  });
+
+  group('Docker 가 듣는 포트는 PID 를 넘기지 않는다(#237)', () {
+    // Docker 를 끄면 다른 컨테이너까지 함께 꺼진다. PID 가 없으면 어느 화면도 종료 버튼을 만들지 않는다.
+    const names = {22004: 'com.docker.backend.exe', 8924: 'postgres.exe', 4036: 'wslrelay.exe', 11: 'node.exe', 12: 'java.exe'};
+    String line(String address, int pid) => '  TCP    $address    0.0.0.0:0    LISTENING    $pid\n';
+    WindowsPortOwner windows(String v4, [String v6 = '']) => WindowsPortOwner(run: (exe, args) async {
+          if (exe == 'netstat') return ProcessResult(0, 0, args.last == 'TCP' ? v4 : v6, '');
+          final pid = int.parse(args[1].split(' ').last);
+          return ProcessResult(0, 0, '"${names[pid]}","$pid","Services","0","1 K"', '');
+        });
+    Future<(int?, String?)> owner(PortOwnerLookup lookup, int port) async {
+      final usage = await lookup.find(port) as PortInUse;
+      return (usage.pid, usage.processName);
+    }
+
+    test('Docker 혼자 듣는다', () async {
+      expect(await owner(windows(line('127.0.0.1:54329', 22004)), 54329), (null, 'com.docker.backend.exe'));
+      expect(await owner(windows('', line('[::1]:5433', 4036)), 5433), (null, 'wslrelay.exe'));
+    });
+
+    test('다른 프로그램과 같이 들으면 어느 쪽이 먼저 나와도 PID 를 넘기지 않는다', () async {
+      final docker = line('0.0.0.0:5432', 22004);
+      final postgres = line('0.0.0.0:5432', 8924);
+      const both = (null, 'com.docker.backend.exe, postgres.exe'); // 화면이 둘 다 적게 이름을 모두 넘긴다
+      expect(await owner(windows(docker + postgres), 5432), both);
+      expect(await owner(windows(postgres + docker), 5432), both);
+      expect(await owner(windows(postgres, line('[::]:5432', 22004)), 5432), both);
+    });
+
+    test('Docker 가 없으면 지금처럼 먼저 나온 PID', () async {
+      expect(await owner(windows(line('0.0.0.0:3000', 11) + line('127.0.0.1:3000', 12)), 3000), (11, 'node.exe'));
+    });
+
+    test('macOS: 잘린 이름(com.docke)·vpnkit 도 Docker 로 본다', () async {
+      MacosPortOwner mac(String out) => MacosPortOwner(run: (exe, args) async => ProcessResult(0, 0, out, ''));
+      expect(await owner(mac('p1\ncpostgres\np2\nccom.docke\n'), 5432), (null, 'com.docke, postgres'));
+      expect(await owner(mac('p3\ncvpnkit-bridge\n'), 5432), (null, 'vpnkit-bridge'));
+      expect(await owner(mac('p4\ncnode\np5\ncjava\n'), 3000), (4, 'node'));
+    });
+
+    test('확인 창을 띄운 사이 Docker 가 같이 듣게 되면 끄지 않는다', () async {
+      final kills = <int>[];
+      final probe = SystemPortProbe(
+        owners: windows(line('0.0.0.0:5432', 8924) + line('0.0.0.0:5432', 22004)),
+        kill: (pid, {required force}) async => kills.add(pid),
+      );
+      await probe.endProcess(const PortInUse(5432, pid: 8924, processName: 'postgres.exe'));
+      expect(kills, isEmpty);
     });
   });
 

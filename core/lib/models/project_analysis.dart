@@ -4,6 +4,7 @@
 library;
 
 import 'project_config.dart';
+import 'requirement.dart';
 import 'service_config.dart';
 
 /// 프로젝트 안 부분(표지 파일이 있는 폴더 하나)의 역할.
@@ -93,6 +94,7 @@ class ProjectAnalysis {
     this.externals = const [],
     this.apis = const [],
     this.services = const [],
+    this.requires = const [],
     this.sources = const {},
     required this.analyzedAt,
   });
@@ -110,6 +112,9 @@ class ProjectAnalysis {
 
   /// 실행 항목 초안. 확인 전에는 `popoling.yaml` 에 쓰지 않는다. 못 찾으면 빈 목록.
   final List<ServiceConfig> services;
+
+  /// 환경 점검 대상 초안. 실행 항목에서 뽑는다([requirementsFor]). 확인 전에는 `popoling.yaml` 에 쓰지 않는다.
+  final List<Requirement> requires;
   final Set<AnalysisSource> sources;
   final DateTime analyzedAt;
 
@@ -129,6 +134,7 @@ class ProjectAnalysis {
         'externals': [for (final e in externals) e.toMap()],
         'apis': [for (final a in apis) a.toMap()],
         'services': [for (final s in services) s.toMap()],
+        if (requires.isNotEmpty) 'requires': [for (final r in requires) r.toMap()],
         'sources': [for (final s in sources) s.name],
         'analyzedAt': analyzedAt.toIso8601String(),
       };
@@ -136,6 +142,7 @@ class ProjectAnalysis {
   factory ProjectAnalysis.fromMap(Map<String, Object?> m) {
     List<Map<String, Object?>> maps(String key) => [for (final x in m[key] as List? ?? const []) (x as Map).cast<String, Object?>()];
     final services = m['services'] as List? ?? const [];
+    final requires = m['requires'] as List? ?? const [];
     return ProjectAnalysis(
       summary: m['summary'] as String?,
       stack: [...(m['stack'] as List? ?? const []).cast<String>()],
@@ -146,8 +153,31 @@ class ProjectAnalysis {
       apis: [for (final x in maps('apis')) ApiRoute.fromMap(x)],
       // 실행 항목은 popoling.yaml 과 같은 읽기 방법으로 되살린다
       services: services.isEmpty ? const [] : ProjectConfig.fromMap({'version': ProjectConfig.supportedVersion, 'services': services}).services,
+      requires: requires.isEmpty ? const [] : ProjectConfig.fromMap({'version': ProjectConfig.supportedVersion, 'requires': requires}).requires,
       sources: {for (final s in m['sources'] as List? ?? const []) AnalysisSource.values.byName(s as String)},
       analyzedAt: DateTime.parse(m['analyzedAt'] as String),
     );
   }
+}
+
+/// 실행 항목에서 필요한 도구를 뽑는다: 로컬 명령의 첫 낱말은 명령줄 도구, Compose 가 있으면 Docker.
+/// 버전은 모르니 적지 않는다(설치만 확인). `./gradlew` 처럼 프로젝트 안 스크립트와 셸(`bash -c ...`)은 뺀다.
+/// 셸은 `--version` 으로 점검하면 끝나지 않거나 엉뚱하게 실행될 수 있다.
+const _shells = {'sh', 'bash', 'zsh', 'fish', 'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'};
+
+List<Requirement> requirementsFor(List<ServiceConfig> services) {
+  final clis = <String>{
+    for (final s in services)
+      if (s is ProcessService &&
+          s.command.isNotEmpty &&
+          !s.command.first.startsWith('.') &&
+          !s.command.first.contains('/') &&
+          !s.command.first.contains('\\') &&
+          !_shells.contains(s.command.first.toLowerCase()))
+        s.command.first,
+  };
+  return [
+    for (final c in clis) CliRequirement(c),
+    if (services.any((s) => s is ComposeService)) const DockerRequirement(),
+  ];
 }

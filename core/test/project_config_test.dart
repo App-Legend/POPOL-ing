@@ -418,4 +418,14 @@ void main() {
     expect(const ConfigIssue(path: '', message: '포트는 숫자여야 해요.').isUnconfirmedCommands, isFalse);
     expect(ConfigIssue(path: 'services[0]', message: ConfigIssue.unconfirmedCommands.message).isUnconfirmedCommands, isFalse);
   });
+
+  test('requirementsFor: 셸은 필요한 도구로 뽑지 않는다', () {
+    final r = requirementsFor(const [
+      ProcessService(id: 'a', command: ['npm', 'run', 'dev']),
+      ProcessService(id: 'b', command: ['cmd', '/c', 'dev.bat']),
+      ProcessService(id: 'c', command: ['bash', '-c', 'x']),
+      ProcessService(id: 'd', command: ['PowerShell.exe', '-File', 'x.ps1']),
+    ]);
+    expect(r.map((x) => x.toMap()), [const CliRequirement('npm').toMap()]);
+  });
 }

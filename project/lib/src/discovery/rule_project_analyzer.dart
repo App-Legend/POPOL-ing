@@ -35,6 +35,7 @@ class RuleProjectAnalyzer implements ProjectAnalyzer {
         if (_issuePath.firstMatch(issue.path) case final m?) int.parse(m.group(1)!),
     };
     onStep?.call(AnalysisStep.done);
+    final kept = [for (final (i, s) in services.indexed) if (!bad.contains(i)) s];
     return ProjectAnalysis(
       summary: summary,
       stack: {for (final p in parts) ...p.stack, for (final d in databases) if (d.name != unknownDatabase) d.name, for (final e in externals) e.name}.toList(),
@@ -43,7 +44,8 @@ class RuleProjectAnalyzer implements ProjectAnalyzer {
       databases: databases,
       externals: externals,
       apis: apis,
-      services: [for (final (i, s) in services.indexed) if (!bad.contains(i)) s],
+      services: kept,
+      requires: requirementsFor(kept),
       sources: const {AnalysisSource.rules},
       analyzedAt: _clock(),
     );

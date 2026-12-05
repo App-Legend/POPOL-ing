@@ -5,39 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_checks/src/screens/env_tab.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
-import 'package:popoling_core/ui.dart';
 import 'package:popoling_checks/src/env/env_file.dart';
 
 const _id = 'my-team-project';
-const _shopWeb = ItemRef(projectId: 'shop-clone', serviceId: 'web');
-
-class _RecordingRunner extends FakeOrchestrator {
-  _RecordingRunner(super.projects);
-  final stopped = <ItemRef>[];
-  final started = <ItemRef>[];
-  @override
-  Future<ItemResult> stop(ItemRef item) {
-    stopped.add(item);
-    return super.stop(item);
-  }
-
-  @override
-  Future<ItemResult> start(ItemRef item) {
-    started.add(item);
-    return super.start(item);
-  }
-}
-
-/// 멈추기가 [gate] 가 풀릴 때까지 끝나지 않는다(진행 중 글자 확인용).
-class _SlowStop extends FakeOrchestrator {
-  _SlowStop(super.projects);
-  final gate = Completer<void>();
-  @override
-  Future<ItemResult> stop(ItemRef item) async {
-    await gate.future;
-    return super.stop(item);
-  }
-}
 
 /// 항목이 시작 중인데 아직 포트를 잡지 않은 상태.
 class _Starting extends FakeOrchestrator {
@@ -163,19 +133,13 @@ void main() {
     expect(count, greaterThanOrEqualTo(1));
   });
 
-  testWidgets('외부 프로그램: [중지]·[이동] 대신 [종료하고 시작](v1.6)', (tester) async {
+  testWidgets('외부 프로그램이 쓰면 이름만 보여 주고 버튼은 없다', (tester) async {
     await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5173, pid: 99, processName: 'java')])));
     expect(find.text('사용 중 1'), findsOneWidget);
     expect(find.text('java (PID 99)'), findsOneWidget);
-    expect(find.text('java (PID 99) 종료하고 web 시작'), findsOneWidget);
+    expect(find.textContaining('종료하고'), findsNothing);
     expect(find.textContaining('중지'), findsNothing);
     expect(find.textContaining('이동'), findsNothing);
-  });
-
-  testWidgets('이 항목이 켜져 있으면 주인을 몰라도 [종료하고 시작] 대신 [중지](내 프로그램을 끄지 않게)', (tester) async {
-    await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5173, pid: 99, processName: 'node')]), runner: _Starting(projects)));
-    expect(find.textContaining('종료하고'), findsNothing);
-    expect(find.text('web 중지'), findsOneWidget);
   });
 
   testWidgets('외부 프로그램인데 PID 를 모르면 버튼 없이 이름만', (tester) async {
@@ -183,102 +147,17 @@ void main() {
     expect(find.textContaining('종료하고'), findsNothing);
   });
 
-  testWidgets('[종료하고 시작] → 확인 창 [취소]면 끄지도 시작하지도 않는다', (tester) async {
-    final ports = FakePortProbe(inUse: [const PortInUse(5173, pid: 99, processName: 'java')]);
-    final runner = _RecordingRunner(projects);
-    await pump(tester, tab(ports: ports, runner: runner));
-    await tester.tap(find.text('java (PID 99) 종료하고 web 시작'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('취소'));
-    await tester.pumpAndSettle();
-    expect(ports.ended, isEmpty);
-    expect(runner.started, isEmpty);
-  });
-
-  testWidgets('[종료하고 시작] → [종료]면 그 프로그램을 끄고 이 항목을 시작한다', (tester) async {
-    final ports = FakePortProbe(inUse: [const PortInUse(5173, pid: 99, processName: 'java')]);
-    final runner = _RecordingRunner(projects);
-    await pump(tester, tab(ports: ports, runner: runner));
-    await tester.tap(find.text('java (PID 99) 종료하고 web 시작'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('종료'));
-    await tester.pumpAndSettle();
-    expect(ports.ended, [(99, false)]);
-    expect(runner.started, [const ItemRef(projectId: _id, serviceId: 'web')]);
-    expect(find.text('java (PID 99)을(를) 종료하고 web을(를) 시작했어요'), findsOneWidget);
-  });
-
-  testWidgets('my other project: 이동·중지하고 시작, 취소하면 아무것도 안 한다', (tester) async {
-    final runner = _RecordingRunner(projects);
-    await pump(
-      tester,
-      tab(
-        ports: FakePortProbe(inUse: [const PortInUse(5173, pid: 4321, processName: 'node')]),
-        runtime: FakeRuntimeQuery(owned: [(port: 5173, pid: 4321, item: _shopWeb)]),
-        runner: runner,
-      ),
-    );
-    expect(find.text('shop-clone(으)로 이동'), findsOneWidget);
-    expect(find.text('shop-clone / web 중지하고 web 시작'), findsOneWidget);
-    expect(find.textContaining('내 다른 프로젝트'), findsOneWidget);
-    await tester.tap(find.text('shop-clone / web 중지하고 web 시작'));
-    await tester.pumpAndSettle();
-    expect(find.text('중지하고 web 시작'), findsOneWidget);
-    await tester.tap(find.text('취소'));
-    await tester.pumpAndSettle();
-    expect(runner.stopped, isEmpty, reason: '취소하면 멈추지 않는다');
-    expect(runner.started, isEmpty);
-  });
-
-  testWidgets('AT-17: 확인하면 다른 프로젝트 항목을 멈추고 이 프로젝트 항목을 시작한다', (tester) async {
-    final runner = _RecordingRunner(projects);
-    await pump(
-      tester,
-      tab(
-        ports: FakePortProbe(inUse: [const PortInUse(5173, pid: 4321, processName: 'node')]),
-        runtime: FakeRuntimeQuery(owned: [(port: 5173, pid: 4321, item: _shopWeb)]),
-        runner: runner,
-      ),
-    );
-    await tester.tap(find.text('shop-clone / web 중지하고 web 시작'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('중지하고 web 시작'));
-    await tester.pumpAndSettle();
-    expect(runner.stopped, [_shopWeb]);
-    expect(runner.started, [const ItemRef(projectId: _id, serviceId: 'web')]);
-  });
-
-  testWidgets('비어 있는 포트의 꺼진 내 항목은 [시작], 내 항목이 쓰면 [중지]', (tester) async {
-    final runner = _RecordingRunner(projects);
-    const myWeb = ItemRef(projectId: _id, serviceId: 'web');
-    await pump(
-      tester,
-      tab(
-        ports: FakePortProbe(inUse: [const PortInUse(5173, pid: 10, processName: 'node')]),
-        runtime: FakeRuntimeQuery(owned: [(port: 5173, pid: 10, item: myWeb)]),
-        runner: runner,
-      ),
-    );
-    expect(find.text('web 중지'), findsOneWidget, reason: '목업 v2: 버튼에 항목 이름');
-    final starts = find.textContaining(RegExp(r'^\S+ 시작$'));
-    expect(starts, findsWidgets);
-    await tester.tap(find.text('web 중지'));
-    await tester.pumpAndSettle();
-    expect(runner.stopped, [myWeb]);
-    await tester.tap(starts.first);
-    await tester.pumpAndSettle();
-    expect(runner.started, isNotEmpty);
-  });
-
   testWidgets('no history', (tester) async {
     await pump(tester, tab(diff: FakeEnvDiff(projects)));
-    expect(find.text('아직 성공한 실행 기록이 없어요.'), findsOneWidget);
+    expect(find.textContaining('달라진 것 '), findsNothing);
+    expect(find.text('마지막 성공 환경과 비교하지 못했어요'), findsNothing);
   });
 
   testWidgets('diff rows', (tester) async {
     await pump(tester, tab(diff: FakeEnvDiff(projects, changes: {_id: [const EnvChange(name: 'node', before: '20.11.1', after: '22.3.0')]})));
-    expect(find.text('1가지'), findsOneWidget);
     expect(find.text('달라진 것 1'), findsOneWidget);
+    await tester.tap(find.text('자세히 확인하기'));
+    await tester.pumpAndSettle();
     expect(find.text('20.11.1'), findsOneWidget, reason: '마지막 성공 때 칸');
   });
 
@@ -309,39 +188,21 @@ void main() {
     expect(find.text('환경을 다시 점검했어요'), findsOneWidget);
   });
 
-  testWidgets('[중지]: 누른 동안 "중지하는 중…", 끝나면 결과 알림', (tester) async {
-    final runner = _SlowStop(projects);
-    const myWeb = ItemRef(projectId: _id, serviceId: 'web');
-    await pump(
-      tester,
-      tab(
-        ports: FakePortProbe(inUse: [const PortInUse(5173, pid: 10, processName: 'node')]),
-        runtime: FakeRuntimeQuery(owned: [(port: 5173, pid: 10, item: myWeb)]),
-        runner: runner,
-      ),
-    );
-    await tester.tap(find.text('web 중지'));
+  testWidgets('[환경 다시 점검]: requires 가 비어 있으면 실행 항목에서 채우고, 적혀 있으면 그대로 둔다', (tester) async {
+    final p = await projects.getProject(_id);
+    final written = p.config!.requires;
+    await pump(tester, tab());
+    await tester.tap(find.text('환경 다시 점검'));
+    await tester.pump(const Duration(seconds: 1));
+    expect((await projects.getProject(_id)).config!.requires.map((r) => r.toMap()), written.map((r) => r.toMap()), reason: '적혀 있으면 그대로');
+
+    await projects.updateProject(p.copyWith(config: p.config!.copyWith(requires: const [])));
+    ScaffoldMessenger.of(tester.element(find.text('환경 다시 점검'))).clearSnackBars(); // 앞 알림이 먼저 보이지 않게
     await tester.pump();
-    expect(find.text('web 중지하는 중…'), findsOneWidget);
-    expect(find.byType(RunnerLoader), findsOneWidget, reason: '버튼 안에 달리는 캐릭터');
-    runner.gate.complete();
-    await tester.pumpAndSettle();
-    expect(find.text('web을(를) 중지했어요'), findsOneWidget);
-  });
-
-  testWidgets('켜져 있는데 포트가 아직 비어 있으면 버튼이 사라지지 않고 [중지]', (tester) async {
-    await pump(tester, tab(runner: _Starting(projects)));
-    expect(find.text('web 중지'), findsOneWidget);
-    expect(find.text('web 시작'), findsNothing);
-  });
-
-  testWidgets('항목 상태가 바뀌면 포트 표를 다시 그린다(앱을 켠 뒤 실행 기록을 되찾을 때 등)', (tester) async {
-    final runner = FakeOrchestrator(projects);
-    await pump(tester, tab(runner: runner));
-    expect(find.text('web 시작'), findsOneWidget);
-    await runner.start(const ItemRef(projectId: _id, serviceId: 'web'));
-    await tester.pumpAndSettle();
-    expect(find.text('web 중지'), findsOneWidget);
+    await tester.tap(find.text('환경 다시 점검'));
+    await tester.pump(const Duration(seconds: 1));
+    expect((await projects.getProject(_id)).config!.requires, isNotEmpty, reason: '비어 있으면 채움');
+    expect(find.textContaining('popoling.yaml 의 requires 에 채웠어요'), findsOneWidget, reason: '채웠으면 알린다');
   });
 
   testWidgets('포트를 확인하는 중에 온 알림은 버리지 않고 끝난 뒤 다시 확인한다(#218)', (tester) async {
@@ -438,6 +299,82 @@ void main() {
     await counts.cancel();
   });
 
+  /// 포트를 적은 Docker 항목만 있는 프로젝트(#237). 포트를 안 적은 항목은 줄이 없다.
+  FakeProjectRepository composeOnly() => FakeProjectRepository(projects: [
+        Project(
+          id: _id,
+          name: _id,
+          folderPath: '/projects/$_id',
+          registeredAt: DateTime(2026, 12, 1),
+          config: const ProjectConfig(services: [
+            ComposeService(id: 'backend', file: './docker-compose.yml', services: ['backend']),
+            ComposeService(id: 'db', file: './docker-compose.yml', services: ['db'], ports: [5432]),
+          ]),
+        ),
+      ]);
+
+  testWidgets('Docker 항목의 포트도 표에 나오고, 밖에서 Docker 가 쓰면 종료 버튼 없이 사용 중(#237)', (tester) async {
+    projects = composeOnly();
+    await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5432, processName: 'com.docker.backend.exe')])));
+    expect(find.text('5432'), findsOneWidget);
+    expect(find.text('db'), findsOneWidget);
+    expect(find.text('backend'), findsNothing);
+    expect(find.text('사용 중 1'), findsOneWidget);
+    expect(find.text('Docker'), findsOneWidget);
+    expect(find.text('Docker Desktop'), findsOneWidget);
+    expect(find.textContaining('종료하고'), findsNothing);
+    expect(find.byTooltip('포폴링이 띄우지 않은 프로그램이 쓰고 있고, 포폴링이 대신 끌 수 없어요. 그 프로그램(Docker라면 그 컨테이너)을 직접 끄거나 포트를 바꿔 주세요.'), findsOneWidget);
+  });
+
+  testWidgets('Docker 항목: 내 컨테이너가 쓰면 Docker 로 적지 않고 문제로 세지 않는다(#237)', (tester) async {
+    projects = composeOnly();
+    const db = ItemRef(projectId: _id, serviceId: 'db');
+    await pump(
+      tester,
+      tab(
+        ports: FakePortProbe(inUse: [const PortInUse(5432, processName: 'com.docker.backend.exe')]),
+        runtime: FakeRuntimeQuery(owned: [(port: 5432, pid: null, item: db)]),
+      ),
+    );
+    expect(find.text('Docker Desktop'), findsNothing);
+    expect(find.text('모두 비어 있어요'), findsOneWidget);
+  });
+
+  test('탭 숫자에 Docker 항목 포트도 센다(#237)', () async {
+    Future<int> count(PortProbe ports) => envProblemCount(
+        projectId: _id, projects: composeOnly(), env: _PathChecker(), ports: ports, runtime: FakeRuntimeQuery(), envFiles: const _NoEnvFiles()).first;
+    expect(await count(FakePortProbe()), 0);
+    expect(await count(FakePortProbe(inUse: [const PortInUse(5432, processName: 'com.docker.backend.exe')])), 1);
+  });
+
+  testWidgets('Docker 와 PC 의 postgres 가 같이 들으면 둘 다 적고 직접 끄라고 안내(#237)', (tester) async {
+    projects = composeOnly();
+    await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5432, processName: 'com.docker.backend.exe, postgres.exe')])));
+    for (final text in ['Docker', 'Docker Desktop', 'postgres.exe', 'PC 프로그램']) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    expect(find.textContaining('종료하고'), findsNothing);
+  });
+
+  testWidgets('Docker 항목이 켜져 있어도 포트를 밖의 Docker 가 쓰면 Docker 로 적고 [중지]는 없다(#237)', (tester) async {
+    projects = composeOnly();
+    await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5432, processName: 'com.docker.backend.exe')]), runner: _Starting(projects)));
+    expect(find.text('Docker Desktop'), findsOneWidget);
+    expect(find.text('중지'), findsNothing);
+  });
+
+  testWidgets('프로세스 항목이 켜져 있으면 Docker 가 듣는 포트여도 Docker 로 적지 않는다(docker 명령으로 띄운 내 항목)', (tester) async {
+    await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5173, processName: 'com.docker.backend.exe')]), runner: _Starting(projects)));
+    expect(find.text('Docker Desktop'), findsNothing);
+  });
+
+  testWidgets('wslrelay 만 들으면 Docker 라고 하지 않고 WSL 로 적는다(WSL 안에서 켠 서버일 수 있다)', (tester) async {
+    await pump(tester, tab(ports: FakePortProbe(inUse: [const PortInUse(5173, processName: 'wslrelay.exe')])));
+    expect(find.text('WSL'), findsOneWidget);
+    expect(find.text('포폴링 밖에서 켬'), findsOneWidget);
+    expect(find.text('Docker Desktop'), findsNothing);
+  });
+
   testWidgets('port probe throws shows unknown, not free', (tester) async {
     await pump(tester, tab(ports: _BrokenPorts()));
     expect(find.text('비어 있음'), findsNothing);
@@ -447,7 +384,6 @@ void main() {
 
   testWidgets('diff throws shows could not check', (tester) async {
     await pump(tester, tab(diff: _BrokenDiff()));
-    expect(find.text('아직 성공한 실행 기록이 없어요.'), findsNothing);
     expect(find.text('마지막 성공 환경과 비교하지 못했어요'), findsOneWidget);
   });
 

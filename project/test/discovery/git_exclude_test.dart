@@ -15,10 +15,38 @@ void main() {
     expect(Directory('${dir.path}/.git').existsSync(), isFalse);
   });
 
-  test('.git 이 파일(worktree·서브모듈)이면 아무것도 안 한다', () async {
+  test('.git 파일이 가리키는 곳이 Git 폴더가 아니면 아무것도 안 한다', () async {
     await File('${dir.path}/.git').writeAsString('gitdir: /elsewhere');
     await addGitExclude(dir.path, 'popoling.yaml');
     expect(await File('${dir.path}/.git').readAsString(), 'gitdir: /elsewhere');
+
+    final fake = await Directory('${dir.path}/not-git').create(); // HEAD 가 없다
+    await File('${dir.path}/.git').writeAsString('gitdir: ${fake.path}\n');
+    await addGitExclude(dir.path, 'popoling.yaml');
+    expect(File('${fake.path}/info/exclude').existsSync(), isFalse);
+  });
+
+  test('worktree 는 원래 저장소의 exclude 에 쓴다(상대 경로 commondir)', () async {
+    final origin = await Directory('${dir.path}/origin/.git').create(recursive: true);
+    await File('${origin.path}/HEAD').writeAsString('ref: refs/heads/main\n');
+    final wt = await Directory('${origin.path}/worktrees/dev').create(recursive: true);
+    await File('${wt.path}/HEAD').writeAsString('ref: refs/heads/dev\n');
+    await File('${wt.path}/commondir').writeAsString('../..\n');
+    final folder = await Directory('${dir.path}/dev').create();
+    await File('${folder.path}/.git').writeAsString('gitdir: ${wt.path}\n');
+    await addGitExclude(folder.path, 'popoling.yaml');
+    await addGitExclude(folder.path, 'popoling.yaml');
+    expect(await File('${origin.path}/info/exclude').readAsString(), 'popoling.yaml\n');
+    expect(File('${wt.path}/info/exclude').existsSync(), isFalse);
+  });
+
+  test('서브모듈(commondir 없음)은 그 Git 폴더의 exclude 에 쓴다', () async {
+    final module = await Directory('${dir.path}/modules/sub').create(recursive: true);
+    await File('${module.path}/HEAD').writeAsString('ref: refs/heads/main\n');
+    final folder = await Directory('${dir.path}/sub').create();
+    await File('${folder.path}/.git').writeAsString('gitdir: ../modules/sub\n');
+    await addGitExclude(folder.path, 'popoling.yaml');
+    expect(await File('${module.path}/info/exclude').readAsString(), 'popoling.yaml\n');
   });
 
   test('info/ 가 없으면 만들고 한 줄을 쓴다', () async {
