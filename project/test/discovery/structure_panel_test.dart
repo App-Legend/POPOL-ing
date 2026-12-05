@@ -66,7 +66,8 @@ void main() {
 
   testWidgets('분석이 없으면 "아직 분석하지 않았어요" 와 [분석하기]', (t) async {
     await pump(t);
-    expect(find.text('아직 분석하지 않았어요'), findsOneWidget);
+    expect(find.textContaining('아직 분석하지 않았어요'), findsOneWidget);
+    expect(find.textContaining('[분석하기]를 누르면'), findsOneWidget, reason: '빈 상태에서 다음 행동을 알려 준다 (#56)');
     await t.tap(find.text('분석하기'));
     await t.pumpAndSettle();
     expect(find.textContaining('분석: 12/1 09:05'), findsOneWidget);
