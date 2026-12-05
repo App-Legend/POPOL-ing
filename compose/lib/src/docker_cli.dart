@@ -171,3 +171,33 @@ Map<String, String> buildImages(String configJson, String composeProject, List<S
 
 const _buildMarks = ['failed to solve', 'failed to build'];
 const _pullMarks = ['pull access denied', 'manifest unknown', 'failed to resolve reference', 'manifest for'];
+
+/// `docker compose up` 실패 출력에서 "이미 쓰이는 포트" 번호를 꺼낸다. 그런 실패가 아니거나 문구가 낯설면 null.
+///
+/// Docker 가 거절한 경우(`Bind for …: port is already allocated`)와 OS 가 거절한 경우(`bind: address already in use`,
+/// Windows 는 `Only one usage of each socket address`)를 본다. Windows 가 예약해 둔 포트는 쓰는 쪽이 없어 뺀다.
+int? busyPort(String output) {
+  for (final mark in _busyPortMarks) {
+    final m = mark.firstMatch(output);
+    if (m != null) return int.parse(m[1]!);
+  }
+  return null;
+}
+
+final _busyPortMarks = [
+  RegExp(r'Bind for \S*:(\d+) failed: port is already allocated'),
+  RegExp(r'listen tcp[46]? \S*:(\d+): bind: (?:address already in use|Only one usage of each socket address)'),
+];
+
+/// 실패 출력에서 Docker 데몬이 보낸 오류 한 줄(주소에 든 아이디·비밀번호는 가림). 없으면 null.
+///
+/// 데몬 줄만 고른다. compose 가 설정을 읽다 내는 오류는 문제의 값을 그대로 찍어서(compose 파일에 직접 적은
+/// 비밀번호는 `.env` 값 가리기에 걸리지 않는다) 화면과 실행 기록에 남기지 않는다.
+String? dockerErrorLine(String output, {int maxLength = 200}) {
+  final found = const LineSplitter().convert(output).map((l) => l.trim()).where((l) => l.startsWith('Error response from daemon'));
+  if (found.isEmpty) return null;
+  final line = found.last.replaceAll(_urlCredentials, '://****@');
+  return line.length > maxLength ? '${line.substring(0, maxLength)}…' : line;
+}
+
+final _urlCredentials = RegExp(r'://[^/\s"@]+@');

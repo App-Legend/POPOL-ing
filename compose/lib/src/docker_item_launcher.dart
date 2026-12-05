@@ -265,10 +265,50 @@ class _Compose {
           );
         }
         if (f.pull) throw ImagePullException(exitCode: r.exitCode, output: output);
+        throw ComposeCommandException(
+            action: action, exitCode: r.exitCode, output: output, message: await _upFailureMessage('${r.stderr}', r.exitCode, action));
       }
       throw ComposeCommandException(action: action, exitCode: r.exitCode, output: output);
     }
     return r;
+  }
+
+  /// 빌드·받기가 아닌 `up` 실패의 안내. 포트 충돌이면 누가 쓰는지, 아니면 Docker 데몬의 오류 한 줄을 덧붙인다.
+  /// 데몬 줄이 없으면(설정 오류 등) 출력은 옮기지 않고 확인할 곳만 알려 준다.
+  Future<String> _upFailureMessage(String stderr, int exitCode, String action) async {
+    final port = busyPort(stderr);
+    if (port != null) return _busyPortMessage(port);
+    final general = 'Compose 를 $action 못했어요 (종료 코드 $exitCode).';
+    // 가린 뒤에 자른다. 먼저 자르면 잘린 `.env` 값이 가려지지 않고 남는다.
+    if (stderr.trim().isEmpty) return general;
+    final line = dockerErrorLine(maskSecrets(stderr, secrets));
+    return line == null ? '$general\ncompose 파일 설정을 확인해 주세요.' : '$general\nDocker: $line';
+  }
+
+  /// 포트 [port] 를 쓰는 컨테이너를 Docker 에 묻는다. 아무것도 끄지 않는다.
+  Future<String> _busyPortMessage(int port) async {
+    var holder = const <String>[];
+    try {
+      final r = await _docker.run(
+          ['ps', '--filter', 'publish=$port', '--format', '{{.Names}}\t{{.Label "com.docker.compose.project"}}']);
+      if (r.exitCode == 0) holder = '${r.stdout}'.trim().split('\n').first.split('\t');
+    } on Exception {
+      // 확인하지 못해도 포트 충돌이라는 안내는 남긴다.
+    }
+    final name = holder.isEmpty ? '' : holder.first.trim();
+    // 컨테이너가 안 보이면 Docker 밖의 프로그램이거나 그새 꺼진 것이라 누구라고 말하지 않는다.
+    if (name.isEmpty) {
+      return '$port 포트가 이미 쓰이고 있어 시작하지 못했어요. 그 포트를 쓰는 프로그램을 끄거나 compose 파일의 포트를 바꾼 뒤 다시 시작해 주세요.';
+    }
+    final composeProject = holder.length > 1 ? holder[1].trim() : '';
+    if (composeProject == base[2]) {
+      return "$port 포트를 이 프로젝트의 컨테이너 '$name'에서 쓰고 있어 시작하지 못했어요. compose 파일에서 포트가 겹치지 않는지 확인해 주세요.";
+    }
+    if (composeProject.startsWith(DockerItemLauncher.projectPrefix)) {
+      final other = composeProject.substring(DockerItemLauncher.projectPrefix.length);
+      return "$port 포트를 포폴링의 다른 프로젝트 '$other'에서 쓰고 있어 시작하지 못했어요. 그 프로젝트에서 중지한 뒤 다시 시작해 주세요.";
+    }
+    return "$port 포트를 Docker 컨테이너 '$name'에서 쓰고 있어 시작하지 못했어요. 그 컨테이너를 끄거나 compose 파일의 포트를 바꾼 뒤 다시 시작해 주세요.";
   }
 
   /// `popoling-<id>` 프로젝트에 남은 컨테이너가 없는지. 다른 compose 파일로 띄운 항목까지 본다.

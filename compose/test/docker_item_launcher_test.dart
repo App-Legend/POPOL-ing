@@ -196,6 +196,93 @@ services:
       expect(docker.calls.where((c) => c.contains('up')), isEmpty);
     });
 
+    // Windows 의 Docker 가 실제로 남긴 문구(컨테이너 ID 는 줄였다).
+    const allocated = ' Container popoling-shop-mysql-1  Starting\n'
+        'Error response from daemon: failed to set up container networking: driver failed programming external connectivity '
+        'on endpoint popoling-shop-mysql-1 (7c1e): Bind for 0.0.0.0:5432 failed: port is already allocated';
+
+    Future<String> startMessage() async {
+      try {
+        await launcher.start('shop', db);
+      } on ComposeCommandException catch (e) {
+        return e.message;
+      }
+      fail('시작이 실패해야 해요');
+    }
+
+    test('포트를 다른 컨테이너가 쓰면 포트 번호와 컨테이너 이름을 알려 주고, 끄지 않는다', () async {
+      docker.failOn['up'] = allocated;
+      docker.stdout['ps'] = 'hur-postgres_db-1\thur\n';
+      expect(await startMessage(),
+          "5432 포트를 Docker 컨테이너 'hur-postgres_db-1'에서 쓰고 있어 시작하지 못했어요. 그 컨테이너를 끄거나 compose 파일의 포트를 바꾼 뒤 다시 시작해 주세요.");
+      final lookup = docker.calls.last;
+      expect(lookup.take(3), ['ps', '--filter', 'publish=5432']);
+      expect(docker.calls.where((c) => c.any(const ['stop', 'kill', 'rm', 'down'].contains)), isEmpty);
+    });
+
+    test('포트를 포폴링의 다른 프로젝트가 쓰면 그 프로젝트에서 중지하라고 알려 준다', () async {
+      docker.failOn['up'] = allocated;
+      docker.stdout['ps'] = 'popoling-blog-db-1\tpopoling-blog\n';
+      expect(await startMessage(),
+          "5432 포트를 포폴링의 다른 프로젝트 'blog'에서 쓰고 있어 시작하지 못했어요. 그 프로젝트에서 중지한 뒤 다시 시작해 주세요.");
+    });
+
+    test('포트를 이 프로젝트의 컨테이너가 쓰면 포트가 겹치는지 보라고 알려 준다', () async {
+      docker.failOn['up'] = allocated;
+      docker.stdout['ps'] = 'popoling-shop-old-1\tpopoling-shop\n';
+      expect(await startMessage(),
+          "5432 포트를 이 프로젝트의 컨테이너 'popoling-shop-old-1'에서 쓰고 있어 시작하지 못했어요. compose 파일에서 포트가 겹치지 않는지 확인해 주세요.");
+    });
+
+    const unknownHolder = '5432 포트가 이미 쓰이고 있어 시작하지 못했어요. 그 포트를 쓰는 프로그램을 끄거나 compose 파일의 포트를 바꾼 뒤 다시 시작해 주세요.';
+
+    test('포트를 쓰는 컨테이너가 안 보이면 누구라고 단정하지 않는다', () async {
+      docker.failOn['up'] = allocated;
+      expect(await startMessage(), unknownHolder);
+    });
+
+    test('누가 쓰는지 조회가 실패해도 포트 충돌 안내는 남는다', () async {
+      docker.failOn['up'] = allocated;
+      docker.failOn['ps'] = 'error during connect';
+      expect(await startMessage(), unknownHolder);
+    });
+
+    test('모르는 실패는 Docker 가 보낸 오류 한 줄을 덧붙인다', () async {
+      docker.failOn['up'] = ' Network popoling-shop_default  Creating\nError response from daemon: network xxx not found\n';
+      expect(await startMessage(), 'Compose 를 시작하지 못했어요 (종료 코드 1).\nDocker: Error response from daemon: network xxx not found');
+    });
+
+    test('덧붙인 오류 줄은 .env 값을 가리고, 길면 자른다', () async {
+      final dir = await Directory.systemTemp.createTemp('popoling-err-');
+      addTearDown(() => dir.delete(recursive: true));
+      File('${dir.path}${Platform.pathSeparator}.env').writeAsStringSync('SECRET=hunter22\n');
+      repo.addFolder(dir.path, config: const ProjectConfig(services: [db]));
+      final id = (await repo.addProject(dir.path)).id;
+      docker.failOn['up'] = 'Error response from daemon: bad value hunter22 ${'x' * 400}';
+      await expectLater(
+          launcher.start(id, db),
+          throwsA(isA<ComposeCommandException>().having(
+              (e) => e.message, 'message', allOf(contains('bad value ****'), isNot(contains('hunter22')), endsWith('…'), hasLength(lessThan(260))))));
+    });
+
+    test('compose 설정 오류는 출력에 값이 찍혀 있어 원문을 붙이지 않는다', () async {
+      // `docker compose` 가 실제로 내는 모양: 마지막 줄이 문제의 값 그대로다.
+      docker.failOn['up'] = 'invalid interpolation format for services.web.environment.PASSWORD.\n'
+          'You may need to escape any \$ with another \$.\n'
+          'FAKEpw\${oops';
+      expect(await startMessage(), 'Compose 를 시작하지 못했어요 (종료 코드 1).\ncompose 파일 설정을 확인해 주세요.');
+    });
+
+    test('덧붙인 오류 줄의 주소에 든 아이디·비밀번호는 가린다', () async {
+      docker.failOn['up'] = 'Error response from daemon: Get "https://bob:FAKEpw@registry.example.com/v2/": EOF';
+      expect(await startMessage(), endsWith('Docker: Error response from daemon: Get "https://****@registry.example.com/v2/": EOF'));
+    });
+
+    test('Docker 가 아무 말 없이 실패하면 일반 문구만', () async {
+      docker.failOn['up'] = '';
+      expect(await startMessage(), 'Compose 를 시작하지 못했어요 (종료 코드 1).');
+    });
+
     test('compose 명령이 실패하면 ComposeCommandException, 출력은 남긴다', () async {
       docker.failOn['up'] = 'no such image: mysql:99';
       await expectLater(
@@ -242,6 +329,24 @@ services:
       expect(buildImages(json, 'popoling-shop', const []), {'backend': 'popoling-shop-backend', 'web': 'my/web:dev'});
       expect(buildImages(json, 'popoling-shop', const ['db']), isEmpty);
       expect(buildImages(json, 'popoling-shop', const ['backend']), {'backend': 'popoling-shop-backend'});
+    });
+
+    test('busyPort: 이미 쓰이는 포트 오류에서만 번호를 꺼낸다', () {
+      expect(busyPort('Bind for 0.0.0.0:5432 failed: port is already allocated'), 5432);
+      expect(busyPort('Bind for [::]:80 failed: port is already allocated'), 80);
+      expect(
+          busyPort('ports are not available: exposing port TCP 0.0.0.0:5000 -> 0.0.0.0:0: listen tcp 0.0.0.0:5000: bind: address already in use'),
+          5000);
+      expect(
+          busyPort('ports are not available: exposing port TCP 0.0.0.0:80 -> 127.0.0.1:0: listen tcp4 0.0.0.0:80: bind: '
+              'Only one usage of each socket address (protocol/network address/port) is normally permitted.'),
+          80);
+      // Windows 가 예약한 포트는 누가 쓰는 것이 아니다.
+      expect(
+          busyPort('ports are not available: exposing port TCP 0.0.0.0:50000 -> 127.0.0.1:0: listen tcp4 0.0.0.0:50000: bind: '
+              'An attempt was made to access a socket in a way forbidden by its access permissions.'),
+          isNull);
+      expect(busyPort('yaml: line 3: mapping values are not allowed here'), isNull);
     });
 
     test('.env 값은 4글자 이상만 가린다', () {
