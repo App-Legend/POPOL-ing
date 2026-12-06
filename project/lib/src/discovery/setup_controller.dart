@@ -75,6 +75,27 @@ class SetupController extends ChangeNotifier {
 
   SetupState _fromAnalysis(ProjectAnalysis a) => a.services.isEmpty ? NotFound(a) : NeedsConfirm(a);
 
+  /// 규칙으로 다시 분석해도 AI 가 찾아 준 결과(요약·API 목록)는 사라지지 않는다(#240 리뷰).
+  ///
+  /// 규칙 분석은 AI 가 못 찾은 것만 채우므로, AI 결과가 있으면 그걸 덮어쓰지 않고 남겨 둔다.
+  ProjectAnalysis _withAi(ProjectAnalysis rules, ProjectAnalysis? previous) {
+    if (previous == null || !previous.sources.contains(AnalysisSource.ai)) return rules;
+    final apiSeen = {for (final r in rules.apis) '${r.method} ${r.path}'};
+    return ProjectAnalysis(
+      summary: rules.summary ?? previous.summary,
+      stack: {for (final s in [...rules.stack, ...previous.stack]) s}.toList(),
+      platforms: rules.platforms.isEmpty ? previous.platforms : rules.platforms,
+      parts: rules.parts.isEmpty ? previous.parts : rules.parts,
+      databases: rules.databases.isEmpty ? previous.databases : rules.databases,
+      externals: rules.externals.isEmpty ? previous.externals : rules.externals,
+      apis: [...rules.apis, for (final r in previous.apis) if (apiSeen.add('${r.method} ${r.path}')) r],
+      services: rules.services.isEmpty ? previous.services : rules.services,
+      requires: rules.requires.isEmpty ? previous.requires : rules.requires,
+      sources: {...rules.sources, ...previous.sources},
+      analyzedAt: rules.analyzedAt,
+    );
+  }
+
   /// 저장된 분석이 있으면 그걸로 상태를 정하고, 없으면 분석한다. 실행 항목이 있어도 구조는 파악해 둔다.
   Future<void> ensure(Project p) async {
     if (_states.containsKey(p.id) || _running.contains(p.id)) return;
@@ -91,9 +112,10 @@ class SetupController extends ChangeNotifier {
     try {
       if (!configured) _set(p.id, const Analyzing(AnalysisStep.stack));
       final a = await analyzer.analyze(p.folderPath, onStep: configured ? null : (s) => _set(p.id, Analyzing(s)));
-      await store.save(p.id, a);
-      _analyses[p.id] = a;
-      _set(p.id, _fromAnalysis(a));
+      final merged = _withAi(a, _analyses[p.id] ?? await store.get(p.id));
+      await store.save(p.id, merged);
+      _analyses[p.id] = merged;
+      _set(p.id, _fromAnalysis(merged));
     } on Object catch (e) {
       _set(p.id, Failed('분석하지 못했어요: ${e is PopolingException ? e.message : e}'));
     } finally {

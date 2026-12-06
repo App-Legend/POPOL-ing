@@ -274,7 +274,7 @@ class _SettingsTabState extends State<SettingsTab> {
             Text('처음 실행하거나 명령이 바뀌었어요. 아래 명령을 확인한 뒤 [확인하고 실행 허용]을 눌러 주세요.',
                 style: TextStyle(fontSize: 14, color: C.warn.$2, height: 1.5)),
             if (_commit case final c?)
-              Text('popoling.yaml 을 마지막으로 바꾼 커밋: ${c.shortHash} · ${c.subject} · ${c.author} · ${_commitDate(c.committedAt)}',
+              Text('popoling.yaml 을 마지막으로 바꾼 커밋: ${c.shortHash} · ${c.subject} · ${c.author} · ${_commitDate(c.committedAt)}\n커밋하지 않은 변경은 반영되지 않아요. 위 명령은 지금 폴더에 있는 내용이에요.',
                   style: TextStyle(fontSize: 12.5, color: C.warn.$2, height: 1.5)),
             Container(
               padding: const EdgeInsets.all(12),
@@ -648,4 +648,8 @@ extension on String {
 }
 
 /// 커밋 시각. 예: `12/3 14:20`.
-String _commitDate(DateTime t) => '${t.month}/${t.day} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+/// `%cI` 처럼 시간대가 붙은 값은 DateTime.parse 가 UTC 로 바꾸므로, 이 컴퓨터 시간대로 되돌려서 보여 준다.
+String _commitDate(DateTime t) {
+  final local = t.toLocal();
+  return '${local.month}/${local.day} ${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+}

@@ -351,12 +351,20 @@ void main() {
       ('unconfirmed', 'popoling.yaml'): FileCommit(
         shortHash: '4d6153a',
         author: '김작가',
-        committedAt: DateTime(2026, 12, 3, 14, 20),
+        // Git 이 주는 시간대가 붙은 값(%cI)을 DateTime.parse 로 읽으면 UTC 가 된다. 화면은 이 컴퓨터 시간대로 보여 줘야 한다
+        committedAt: DateTime.parse('2026-12-03T08:00:00+09:00'),
         subject: '실행 방법 추가',
       ),
     });
     await pump(tester, 'unconfirmed', repo: repo, fileHistory: history);
     expect(find.textContaining('4d6153a · 실행 방법 추가 · 김작가'), findsOneWidget);
+    expect(find.textContaining('커밋하지 않은 변경은 반영되지 않아요'), findsOneWidget, reason: '커밋과 지금 폴더의 내용이 다를 수 있음을 알려 준다 (#240 리뷰)');
+    final local = DateTime.parse('2026-12-03T08:00:00+09:00').toLocal();
+    expect(
+      find.textContaining('${local.month}/${local.day} ${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}'),
+      findsOneWidget,
+      reason: '커밋 시각은 이 컴퓨터 시간대로 보여 줘야 한다',
+    );
   });
 
   testWidgets('커밋을 못 읽어도 명령 확인은 그대로 할 수 있다 (#93)', (tester) async {
