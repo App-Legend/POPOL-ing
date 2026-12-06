@@ -88,13 +88,12 @@ class DockerItemLauncher implements ItemLauncher {
         return; // 원격은 켜고 끄지 않는다(FR-18).
       case ComposeService():
         final c = await _compose(project, service);
-        // 이 항목의 서비스만 멈추고 지운다. `-v` 는 그 컨테이너의 **이름 없는** 볼륨만 지운다(이름 있는 볼륨은 남는다).
-        // 이름 없는 볼륨은 컨테이너를 지우면 다시 쓰이지 않고(다음 시작 때 새로 생김) 실행할 때마다 쌓이기만 해서다.
+        // 이 항목의 서비스만 멈춘다. 컨테이너는 지우지 않는다. 컨테이너를 지우면 이름 없는 볼륨(compose 파일에
+        // `volumes:` 로 이름을 안 붙인 DB 의 데이터)을 다음 컨테이너가 이어받지 못해 데이터가 사라진다(#257).
+        // 멈춘 컨테이너는 포트를 잡지 않고, 다시 시작하면 같은 컨테이너를 그대로 켠다. 상태에는 안 보인다([_status]).
         final names = service.services.isNotEmpty ? service.services : await c.fileServices();
         if (names.isEmpty) return;
-        await c.run(['rm', '--stop', '--force', '-v', ...names], action: '멈추지');
-        // 이 프로젝트에 컨테이너가 하나도 안 남았으면 compose 가 만든 네트워크를 정리한다. 이름 있는 볼륨은 남긴다(`down` 에 `-v` 없음).
-        if (await c.projectEmpty()) await c.run(['down'], action: '정리하지');
+        await c.run(['stop', ...names], action: '멈추지');
     }
   }
 
@@ -207,10 +206,15 @@ class DockerItemLauncher implements ItemLauncher {
     ));
   }
 
+  /// 컨테이너 상태. **떠 있는 컨테이너만** 담는다(실행 중·재시작 중·일시 정지).
+  /// 멈춘 컨테이너는 [stop] 이 데이터를 지키려고 일부러 남겨 둔 것이라 없는 것으로 본다. 그래야 `ItemLauncher` 약속
+  /// ("멈추면 컨테이너가 비어 있다")과 A 의 `containers.isNotEmpty`(남아 있나?) 판단이 그대로 맞는다.
   Future<ComposeStatus> _status(_Compose c) async {
     final r = await c.run(['ps', '--all', '--format', 'json', ...c.service.services], action: '확인하지');
-    return ComposeStatus(parseComposePs(r.stdout as String));
+    return ComposeStatus([for (final s in parseComposePs(r.stdout as String)) if (_alive.contains(s.state)) s]);
   }
+
+  static const _alive = {ContainerState.running, ContainerState.restarting, ContainerState.paused};
 
   /// Docker 가 켜져 있는지 확인하고, 이 항목의 compose 명령 앞부분을 만든다.
   Future<_Compose> _compose(Project project, ComposeService service) async {
@@ -269,12 +273,6 @@ class _Compose {
       throw ComposeCommandException(action: action, exitCode: r.exitCode, output: output);
     }
     return r;
-  }
-
-  /// `popoling-<id>` 프로젝트에 남은 컨테이너가 없는지. 다른 compose 파일로 띄운 항목까지 본다.
-  Future<bool> projectEmpty() async {
-    final r = await _docker.run(['ps', '--all', '--quiet', '--filter', 'label=com.docker.compose.project=${base[2]}']);
-    return r.exitCode == 0 && '${r.stdout}'.trim().isEmpty;
   }
 
   /// compose 파일에 정의된 서비스 이름. 항목이 `services` 를 비워 파일 전체를 쓸 때 멈출 대상을 알아낸다.
