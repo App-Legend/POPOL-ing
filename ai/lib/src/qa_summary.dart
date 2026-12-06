@@ -1,6 +1,7 @@
-import 'dart:convert';
-
 import 'package:popoling_core/models.dart';
+
+import 'reply_json.dart';
+import 'time_text.dart';
 
 /// AI-03 QA 결과 요약에 쓰는 화면 없는 로직(기획서 §2 "기본 QA와의 연계").
 ///
@@ -137,7 +138,7 @@ class QaSummaryInput {
     }
     if (lastRun case final summary?) {
       final items = [for (final i in summary.items) '${i.item.serviceId} ${_outcome(i)}'];
-      lines.add('[마지막 전체 실행] ${_mdHm(summary.startedAt)} · ${items.join(' · ')}');
+      lines.add('[마지막 전체 실행] ${mdHm(summary.startedAt)} · ${items.join(' · ')}');
     }
     return lines.join('\n');
   }
@@ -161,7 +162,7 @@ class QaSummaryInput {
         qaStatusLabel(r.status),
         if (r.statusCode case final c?) '$c',
         if (r.elapsed case final e?) '${e.inMilliseconds}ms',
-        '(${_mdHm(r.checkedAt)})',
+        '(${mdHm(r.checkedAt)})',
       ].join(' ');
 
   static String _outcome(ItemResult i) {
@@ -197,18 +198,8 @@ class QaSummarySentence {
 ///
 /// 근거 번호가 이번 검사에 없거나(범위 밖·숫자 아님) 비어 있는 문장은 뺀다. "문장마다 근거"가 완료 기준이라서.
 List<QaSummarySentence>? parseQaSummary(String reply, QaRun run) {
-  final start = reply.indexOf('{');
-  final end = reply.lastIndexOf('}');
-  if (start < 0 || end <= start) {
-    return null;
-  }
-  final Object? json;
-  try {
-    json = jsonDecode(reply.substring(start, end + 1));
-  } on FormatException {
-    return null;
-  }
-  if (json is! Map || json['sentences'] is! List) {
+  final json = replyJson(reply);
+  if (json == null || json['sentences'] is! List) {
     return null;
   }
   final out = <QaSummarySentence>[];
@@ -234,8 +225,6 @@ String evidenceLabel(QaResult r) {
   return [r.name, qaStatusLabel(r.status), ?value, _hm(r.checkedAt)].join(' · ');
 }
 
-String _two(int n) => n.toString().padLeft(2, '0');
-String _hm(DateTime t) => '${_two(t.hour)}:${_two(t.minute)}';
-String _hms(DateTime t) => '${_hm(t)}:${_two(t.second)}';
-String _mdHm(DateTime t) => '${t.month}/${t.day} ${_hm(t)}';
-String _ymdHm(DateTime t) => '${t.year}-${_two(t.month)}-${_two(t.day)} ${_hm(t)}';
+String _hm(DateTime t) => '${two(t.hour)}:${two(t.minute)}';
+String _hms(DateTime t) => '${_hm(t)}:${two(t.second)}';
+String _ymdHm(DateTime t) => '${t.year}-${two(t.month)}-${two(t.day)} ${_hm(t)}';
