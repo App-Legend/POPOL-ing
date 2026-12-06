@@ -44,6 +44,18 @@ void main() {
     expect(parseCodeCheck('{"criteria":[{"id":"config","level":"good","reason":"ok"}]}', projectId: 'p', at: DateTime(2026), model: 'm', sent: sent()), isNull);
   });
 
+  test('#222 프로젝트 하나의 검사 결과를 지우면 파일에서도 빠진다', () async {
+    final tmp = Directory.systemTemp.createTempSync('popoling_ai_checks_rm_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final file = File('${tmp.path}/ai-checks.json');
+    final store = CodeCheckStore(() async => file);
+    await store.save(parseCodeCheck(reply, projectId: 'p', at: DateTime(2026, 12, 6), model: 'm', sent: sent())!);
+    await store.save(parseCodeCheck(reply, projectId: 'q', at: DateTime(2026, 12, 6), model: 'm', sent: sent())!);
+    await store.remove('p');
+    expect((await store.load()).keys, ['q']);
+    expect((await CodeCheckStore(() async => file).load()).keys, ['q']);
+  });
+
   test('ai-checks.json 에 프로젝트마다 마지막 하나만 남는다', () async {
     final tmp = Directory.systemTemp.createTempSync('popoling_ai_checks_');
     addTearDown(() => tmp.deleteSync(recursive: true));
