@@ -275,3 +275,21 @@ Map<String, Object?> _configServices(String configJson) {
     return const {};
   }
 }
+
+/// `docker compose config --no-env-resolution --format json` 에서 서비스들의 `env_file:` 이 가리키는 파일 경로.
+/// 옛 Compose 는 글자만, 새 Compose 는 `{path: ...}` 로 적는다. 읽지 못하면 빈 목록.
+List<String> envFilePaths(String configJson) {
+  final out = <String>[];
+  for (final svc in _configServices(configJson).values) {
+    final files = svc is Map<String, Object?> ? svc['env_file'] : null;
+    if (files is String) out.add(files);
+    for (final f in files is List ? files : const []) {
+      if (f is String) {
+        out.add(f);
+      } else if (f is Map<String, Object?> && f['path'] is String) {
+        out.add(f['path'] as String);
+      }
+    }
+  }
+  return out;
+}

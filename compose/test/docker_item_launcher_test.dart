@@ -1,6 +1,7 @@
 @Timeout(Duration(minutes: 5)) // 실제 Docker 테스트는 처음에 이미지를 받는다.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -398,6 +399,92 @@ services:
       expect(await startMessage(), endsWith('Docker: Error response from daemon: Get "https://****@registry.example.com/v2/": EOF'));
     });
 
+    // #256: 가릴 `.env` 값은 Docker 가 실제로 읽는 파일에서 가져온다. compose 파일이 하위 폴더에 있으면
+    // 그 폴더의 `.env` 를, 서비스에 `env_file:` 이 있으면 그 파일을 읽는다(프로젝트 맨 위 `.env` 만 보면 놓친다).
+    const sub = ComposeService(id: 'db', file: './docker/docker-compose.yml', services: ['mysql']);
+    final sep = Platform.pathSeparator;
+
+    Future<({String id, Directory dir})> secretProject(Map<String, String> files, {ComposeService item = sub}) async {
+      final dir = await Directory.systemTemp.createTemp('popoling-secret-');
+      addTearDown(() => dir.delete(recursive: true));
+      for (final MapEntry(:key, :value) in files.entries) {
+        File('${dir.path}$sep$key')
+          ..createSync(recursive: true)
+          ..writeAsStringSync(value);
+      }
+      repo.addFolder(dir.path, config: ProjectConfig(services: [item]));
+      return (id: (await repo.addProject(dir.path)).id, dir: dir);
+    }
+
+    String envFileConfig(List<String> paths) => jsonEncode({
+          'services': {
+            'mysql': {
+              'env_file': [for (final p in paths) {'path': p}],
+            },
+          },
+        });
+
+    test('compose 파일 폴더의 .env 값도 시작 실패 안내에서 가린다', () async {
+      final p = await secretProject({'docker/.env': 'DB_PASSWORD=hunter22\n'});
+      docker.failOn['up'] = 'Error response from daemon: bad value hunter22';
+      await expectLater(
+          launcher.start(p.id, sub),
+          throwsA(isA<ComposeCommandException>().having((e) => e.message, 'message', allOf(contains('bad value ****'), isNot(contains('hunter22'))))));
+    });
+
+    test('compose 파일 폴더의 .env 값은 이미지 빌드 오류 줄에서도 가린다', () async {
+      final p = await secretProject({'docker/.env': 'DB_PASSWORD=hunter22\n'});
+      docker.failOn['up'] = 'ERROR [api 3/5] RUN echo hunter22';
+      await expectLater(
+          launcher.start(p.id, sub),
+          throwsA(isA<ImageBuildException>()
+              .having((e) => e.errorLines, 'errorLines', ['ERROR [api 3/5] RUN echo ****'])
+              .having((e) => e.output, 'output', isNot(contains('hunter22')))));
+    });
+
+    test('서비스의 env_file 값도 가린다', () async {
+      final p = await secretProject({'api/.env': 'API_TOKEN=tok-abc-123456\n'});
+      docker.stdout['config'] = envFileConfig(['${p.dir.path}${sep}api$sep.env']);
+      docker.failOn['up'] = 'Error response from daemon: denied tok-abc-123456';
+      await expectLater(
+          launcher.start(p.id, sub),
+          throwsA(isA<ComposeCommandException>().having((e) => e.message, 'message', allOf(contains('denied ****'), isNot(contains('tok-abc-123456'))))));
+    });
+
+    test('프로젝트 폴더 밖을 가리키는 env_file 은 읽지 않는다', () async {
+      final outside = await Directory.systemTemp.createTemp('popoling-outside-');
+      addTearDown(() => outside.delete(recursive: true));
+      File('${outside.path}$sep.env').writeAsStringSync('OTHER_APP_KEY=outside-value-99\n');
+      final p = await secretProject(const {});
+      docker.stdout['config'] = envFileConfig(['${outside.path}$sep.env']);
+      docker.failOn['up'] = 'Error response from daemon: leaked outside-value-99';
+      await expectLater(
+          launcher.start(p.id, sub),
+          throwsA(isA<ComposeCommandException>().having((e) => e.message, 'message', contains('outside-value-99'))));
+    });
+
+    test('env_file 을 알아내지 못해도(config 실패) 맨 위 .env 와 compose 폴더 .env 는 가린다', () async {
+      final p = await secretProject({'.env': 'ROOT_SECRET=rootpw-77\n', 'docker/.env': 'DB_PASSWORD=hunter22\n'});
+      docker.failOn['config'] = 'invalid compose file';
+      docker.failOn['up'] = 'Error response from daemon: rootpw-77 and hunter22';
+      await expectLater(
+          launcher.start(p.id, sub),
+          throwsA(isA<ComposeCommandException>().having((e) => e.message, 'message', allOf(contains('**** and ****'), isNot(contains('hunter22'))))));
+    });
+
+    test('시작이 잘 되면 env_file 을 알아내려고 compose 설정을 더 읽지 않는다', () async {
+      final p = await secretProject({'docker/.env': 'DB_PASSWORD=hunter22\n'});
+      await launcher.start(p.id, sub);
+      expect(docker.calls.where((c) => c.contains('--no-env-resolution')), isEmpty);
+    });
+
+    test('로그 줄의 .env 값도 가린다(compose 폴더 .env 와 env_file)', () async {
+      final p = await secretProject({'docker/.env': 'DB_PASSWORD=hunter22\n', 'api/.env': 'API_TOKEN=tok-abc-123456\n'});
+      docker.stdout['config'] = envFileConfig(['${p.dir.path}${sep}api$sep.env']);
+      docker.logOutput = 'login hunter22\ntoken tok-abc-123456\nplain line\n';
+      expect(await launcher.logs(p.id, sub).toList(), ['login ****', 'token ****', 'plain line']);
+    });
+
     // 시작 뒤 포트 확인: compose 설정이 열라고 한 포트와 `docker compose ps` 가 알려 주는 실제로 연 포트를 견준다.
     String config(Map<String, ({List<int> ports, List<String> dependsOn})> services) => '{"services":{${[
           for (final MapEntry(:key, :value) in services.entries)
@@ -585,6 +672,14 @@ services:
       expect(busyPort('yaml: line 3: mapping values are not allowed here'), isNull);
     });
 
+    test('envFilePaths: 서비스들의 env_file 경로를 모은다(글자·path 모양 모두, 읽지 못하면 빈 목록)', () {
+      const json = '{"services":{"a":{"env_file":[{"path":"/p/api/.env"},{"path":"/p/x.env","required":false}]},'
+          '"b":{"env_file":["/p/old.env"]},"c":{"image":"nginx"}}}';
+      expect(envFilePaths(json), unorderedEquals(['/p/api/.env', '/p/x.env', '/p/old.env']));
+      expect(envFilePaths('{"services":{"a":{"image":"nginx"}}}'), isEmpty);
+      expect(envFilePaths('not json'), isEmpty);
+    });
+
     test('wantedHostPorts: 정해진 PC 포트만 서비스별로 꺼낸다(PC 포트를 Docker 가 고르는 것은 뺀다)', () {
       const json = '{"services":{"a":{"ports":[{"target":80,"published":"5432"},{"target":80,"host_ip":"127.0.0.1","published":"8081"},'
           '{"target":80}]},"b":{}}}';
@@ -707,10 +802,10 @@ class _RecordingDocker {
 
   final started = <List<String>>[];
 
-  late final cli = DockerCli(start: (exe, args, {workingDirectory}) async {
-    started.add(args);
-    return Process.start('git', ['--version']);
-  }, run: (exe, args, {workingDirectory}) async {
+  /// `docker compose logs` 가 내보낼 출력.
+  var logOutput = '';
+
+  late final cli = DockerCli(run: (exe, args, {workingDirectory}) async {
     if (args.first == 'version') return ProcessResult(0, daemon ? 0 : 1, '', '');
     calls.add(args);
     onCall?.call(args);
@@ -719,6 +814,10 @@ class _RecordingDocker {
     String? pick(Map<String, String> m) => (args.first == 'compose' ? m['compose:$sub'] : null) ?? m[sub];
     final fail = pick(failOn);
     return ProcessResult(0, fail == null ? 0 : 1, pick(stdout) ?? '', fail ?? '');
+  }, start: (exe, args, {workingDirectory}) async {
+    calls.add(args);
+    started.add(args);
+    return _FakeProcess(logOutput);
   });
 }
 
@@ -729,4 +828,21 @@ class _OneProject extends Fake implements ProjectRepository {
   final String _id;
   @override
   Future<Project> getProject(String id) => _repo.getProject(_id);
+}
+
+/// `docker compose logs` 흉내. 출력 한 덩어리를 내보내고 끝난다.
+class _FakeProcess implements Process {
+  _FakeProcess(String output) : stdout = Stream.value(utf8.encode(output));
+
+  @override
+  final Stream<List<int>> stdout;
+
+  @override
+  Stream<List<int>> get stderr => const Stream.empty();
+
+  @override
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) => true;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
