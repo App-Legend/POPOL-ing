@@ -154,4 +154,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(btn('다시 검사'), findsOneWidget);
   });
+
+  testWidgets('#56 등록한 프로젝트가 없으면 [내 프로젝트로 가기]', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: CodeCheckScreen(
+        projects: FakeProjectRepository(),
+        keys: MemoryApiKeyStore('AQ.test-key-abcdefghij3F2A'),
+        client: CountingLlm(),
+        store: CodeCheckStore.memory(),
+        clock: () => now,
+      ),
+      routes: {'/home': (_) => const Scaffold(body: Text('내 프로젝트 화면'))},
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('등록한 프로젝트가 없어요. 내 프로젝트에서 먼저 추가해 주세요.'), findsOneWidget);
+    await tester.tap(btn('내 프로젝트로 가기'));
+    await tester.pumpAndSettle();
+    expect(find.text('내 프로젝트 화면'), findsOneWidget);
+  });
 }
