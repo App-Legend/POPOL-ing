@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -209,6 +210,35 @@ services:
     expect(content, contains('name: 최초')); // 설정 값(수정 전)은 그대로 남고
   });
 
+  test('같은 폴터를 경로 모양만 바꿔도 두 번 등록되지 않는다 (#250)', () async {
+    final dir = await folder('Dup');
+    final r = repo();
+    await r.addProject(dir.path);
+
+    // 끝에 구분자가 붙은 경로
+    expect(() => r.addProject('${dir.path}/'), throwsA(isA<ProjectAlreadyRegisteredException>()));
+    // Windows 는 \ 와 / 를 같이 쓴다. macOS 에서는 \ 가 글자 하나라 다른 폴터가 돼서 FolderNotFoundException
+    if (Platform.isWindows) {
+      expect(() => r.addProject(dir.path.replaceAll('/', r'\')), throwsA(isA<ProjectAlreadyRegisteredException>()));
+    }
+  });
+
+  test('대소문자만 다른 경로는 파일 시스템 규칙을 따른다 (#250)', () async {
+    final dir = await folder('CaseCheck');
+    final r = repo();
+    await r.addProject(dir.path);
+
+    final swapped = dir.path.replaceAll('CaseCheck', 'casecheck');
+    final exists = await Directory(swapped).exists(); // APFS·NTFS 기본은 대소문자를 구분하지 않는다
+    if (!exists) {
+      // 대소문자를 구분하는 파일 시스템이면 다른 폴터라 등록되는 게 맞다
+      await Directory(swapped).create();
+      expect(await r.addProject(swapped), isA<Project>());
+      return;
+    }
+    expect(() => r.addProject(swapped), throwsA(isA<ProjectAlreadyRegisteredException>()), reason: '대소문자만 다르고 실제로는 같은 폴터다');
+  });
+
   test('설정이 없는 프로젝트는 popoling.yaml 을 만들지 않는다', () async {
     final dir = await folder('no-config');
     final r = repo();
@@ -219,6 +249,99 @@ services:
 
     final yaml = File('${dir.path}/popoling.yaml');
     expect(await yaml.exists(), isFalse);
+  });
+
+  test('한 칸만 고쳐도 주석·한 줄 목록·BOM 이 그대로 남는다 (#251)', () async {
+    final dir = await folder('keep-format');
+    final yaml = File('${dir.path}/popoling.yaml');
+    // BOM 은 파일 맨 앞 바이트라서 문자열이 아니라 바이트로 직접 붙여 쓴다
+    await yaml.writeAsBytes([
+      0xEF, 0xBB, 0xBF,
+      ...utf8.encode('''
+# 우리 팀 프로젝트 설정
+version: 1
+name: 한글 프로젝트
+services:
+  - id: api   # 백엔드
+    type: process
+    command: [node, server.js]
+    ports: [8080]
+'''),
+    ]);
+    final r = repo();
+    final project = await r.addProject(dir.path);
+
+    final services = project.config!.services;
+    final api = services.first as ProcessService;
+    final changed = project.copyWith(
+      config: project.config!.copyWith(
+        services: [
+          ProcessService(id: api.id, command: api.command, cwd: api.cwd, env: api.env, envFile: api.envFile, ports: const [9090], stopTimeout: api.stopTimeout),
+        ],
+      ),
+    );
+    await r.updateProject(changed);
+
+    // Dart 의 readAsString 은 BOM 을 자동으로 벗겨내므로 바이트로 확인한다
+    final bytes = await yaml.readAsBytes();
+    expect(bytes.take(3).toList(), [0xEF, 0xBB, 0xBF], reason: 'BOM 이 사라지면 안 된다');
+    final content = await yaml.readAsString();
+    expect(content, contains('# 우리 팀 프로젝트 설정'));
+    expect(content, contains('# 백엔드'), reason: '안 고친 항목의 주석이 사라지면 안 된다');
+    expect(content, contains('command: [node, server.js]'), reason: '안 고친 한 줄 목록이 여러 줄로 바뀌면 안 된다');
+    expect(content, contains('ports: [9090]'), reason: '고친 칸만 바뀌어야 한다');
+  });
+
+  test('항목을 추가·삭제해도 다른 항목의 주석은 건드리지 않는다 (#251)', () async {
+    final dir = await folder('keep-comments');
+    final yaml = File('${dir.path}/popoling.yaml');
+    await yaml.writeAsString('''version: 1
+services:
+  - id: api   # 백엔드
+    type: process
+    command: [node, server.js]
+  - id: web   # 프론트엔드
+    type: process
+    command: [npm, run, dev]
+''');
+    final r = repo();
+    final project = await r.addProject(dir.path);
+    final services = project.config!.services;
+
+    // web 을 지운다
+    await r.updateProject(project.copyWith(config: project.config!.copyWith(services: [services.first])));
+    var content = await yaml.readAsString();
+    expect(content, contains('# 백엔드'), reason: '지운 항목이 아닌 다른 항목의 주석은 남는다');
+    expect(content, isNot(contains('web')));
+
+    // 다시 web 을 추가한다
+    await r.updateProject(project.copyWith(config: project.config!.copyWith(services: services)));
+    content = await yaml.readAsString();
+    expect(content, contains('# 백엔드'), reason: '항목을 추가핏 api 주석은 그대로다');
+  });
+
+  test('항목 순서가 바뀌면 파일 순서도 바뀐다 (#251)', () async {
+    final dir = await folder('reorder');
+    final yaml = File('${dir.path}/popoling.yaml');
+    await yaml.writeAsString('''version: 1
+services:
+  - id: api   # 백엔드
+    type: process
+    command: [node, server.js]
+  - id: web   # 프론트엔드
+    type: process
+    command: [npm, run, dev]
+''');
+    final r = repo();
+    final project = await r.addProject(dir.path);
+    final services = project.config!.services;
+
+    // web 을 앞에 옮긴다
+    await r.updateProject(project.copyWith(config: project.config!.copyWith(services: [services[1], services[0]])));
+
+    final content = await yaml.readAsString();
+    expect(content.indexOf('id: web'), lessThan(content.indexOf('id: api')), reason: '순서가 바뀌어야 한다');
+    expect(content, contains('# 백엔드'), reason: '옮기지 않은 항목의 주석은 남는다');
   });
 
   test('새 파일로 저장하고 다시 읽으면 같다 (stack·services·따옴표·역슬래시·여러 줄 메모)', () async {
