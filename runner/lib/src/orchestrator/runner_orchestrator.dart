@@ -737,6 +737,13 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
         ComposeService() => _upCompose(project, service, item, cancel, rebuild: rebuild),
         ProcessService() => _upProcess(project, service, item, cancel),
       };
+    } on ImageBuildException catch (e) {
+      // 실패 안내 카드(D, #180)가 빌드 로그 오류 줄과 [다시 빌드하고 시작]을 보이게 원인을 붙인다(기획서 §8).
+      if (cancel.isCompleted) return _cancelled(item);
+      return _fail(item, e.message, cause: ImageBuildFailed(evidence: e.errorLines));
+    } on ImagePullException catch (e) {
+      if (cancel.isCompleted) return _cancelled(item);
+      return _fail(item, e.message, cause: const ImagePullFailed());
     } catch (e) {
       if (cancel.isCompleted) return _cancelled(item);
       return _fail(item, switch (e) {

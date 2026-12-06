@@ -51,7 +51,7 @@ class RecordingRunner implements Orchestrator {
 
 Finder btn(String label) => find.ancestor(of: find.text(label), matching: find.byType(Btn));
 
-Future<String?> show(WidgetTester tester, FailureCause cause, RecordingRunner runner) async {
+Future<String?> show(WidgetTester tester, FailureCause cause, RecordingRunner runner, {Future<ItemResult> Function(ItemRef item)? rebuild}) async {
   String? opened;
   tester.view.physicalSize = const Size(1280, 900);
   tester.view.devicePixelRatio = 1;
@@ -62,7 +62,7 @@ Future<String?> show(WidgetTester tester, FailureCause cause, RecordingRunner ru
       opened = '${s.name} ${s.arguments}';
       return MaterialPageRoute(builder: (_) => const Text('열림'));
     },
-    home: Scaffold(body: SingleChildScrollView(child: FailureGuideCard(item: failed(cause), runner: runner))),
+    home: Scaffold(body: SingleChildScrollView(child: FailureGuideCard(item: failed(cause), runner: runner, rebuild: rebuild))),
   ));
   await tester.pumpAndSettle();
   return opened;
@@ -110,6 +110,27 @@ void main() {
       expect(g.what, 'web이 실행 중에 멈췄어요 (종료 코드 137).');
       expect(g.evidence, contains('Killed'));
       expect(labels(g), ['다시 켜기']);
+    });
+
+    test('#180 이미지 빌드 실패는 빌드 로그 오류 줄을 근거로, [다시 빌드하고 시작]', () {
+      final g = failureGuide(failed(const ImageBuildFailed(evidence: ['ERROR: failed to solve: npm ci exited 1'])));
+      expect(g.what, 'web 이미지를 만들지 못했어요.');
+      expect(g.evidence, ['빌드 로그 오류 줄:', 'ERROR: failed to solve: npm ci exited 1']);
+      expect(g.tryThis, contains('[다시 빌드하고 시작]'));
+      expect(labels(g), ['다시 빌드하고 시작']);
+    });
+
+    test('#180 빌드 오류 줄을 못 찾았으면 근거 없이 로그 칸을 보라고 한다', () {
+      final g = failureGuide(failed(const ImageBuildFailed()));
+      expect(g.evidence, isEmpty);
+      expect(g.tryThis, contains('로그'));
+    });
+
+    test('#180 이미지 받기 실패는 인터넷·이미지 이름 안내와 [다시 시작], 설치 버튼 없음', () {
+      final g = failureGuide(failed(const ImagePullFailed()));
+      expect(g.what, 'web 이미지를 받지 못했어요.');
+      expect(g.tryThis, startsWith('인터넷 연결이나 이미지 이름을 확인해 주세요.'));
+      expect(labels(g), ['다시 시작']);
     });
 
     test('근거 로그의 비밀값은 다시 한 번 가린다', () {
@@ -219,6 +240,26 @@ void main() {
       await tester.tap(btn('shop-clone으로 이동'));
       await tester.pumpAndSettle();
       expect(opened, '/dashboard shop-clone');
+    });
+
+    testWidgets('#180 [다시 빌드하고 시작]은 이미지를 다시 만들어 그 항목을 시작한다', (tester) async {
+      final runner = RecordingRunner();
+      final rebuilt = <ItemRef>[];
+      await show(tester, const ImageBuildFailed(evidence: ['ERROR: x']), runner, rebuild: (item) async {
+        rebuilt.add(item);
+        return ItemResult(item: item, outcome: ItemOutcome.ok);
+      });
+      expect(find.text('ERROR: x'), findsOneWidget);
+      await tester.tap(btn('다시 빌드하고 시작'));
+      await tester.pumpAndSettle();
+      expect(rebuilt, [web]);
+      expect(runner.calls, isEmpty, reason: '그냥 시작이 아니라 다시 빌드');
+    });
+
+    testWidgets('#180 다시 빌드할 곳이 없으면 버튼을 두지 않는다', (tester) async {
+      await show(tester, const ImageBuildFailed(evidence: ['ERROR: x']), RecordingRunner());
+      expect(btn('다시 빌드하고 시작'), findsNothing);
+      expect(find.text('ERROR: x'), findsOneWidget, reason: '근거는 그대로 보인다');
     });
 
     testWidgets('[다시 켜기]는 그 항목만 시작한다', (tester) async {

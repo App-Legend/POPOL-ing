@@ -26,6 +26,9 @@ enum GuideAction {
 
   /// 같은 프로젝트 화면의 환경 점검 탭(`env`)을 연다. 도구 설치·예시 파일 복사는 그 탭(C)에 있다.
   openEnvTab,
+
+  /// Docker 항목의 이미지를 다시 만든 뒤 시작한다(`up -d --build`, #180). 다시 만들 곳([FailureGuideCard.rebuild])이 있을 때만.
+  rebuild,
 }
 
 /// 실패 안내 한 장: 무슨 일 / 근거 / 이렇게 해 보세요 / 조치 버튼.
@@ -105,17 +108,20 @@ FailureGuide failureGuide(ItemResult result) {
         tryThis: '로그 마지막 줄에서 원인을 확인한 뒤 다시 켜 주세요.',
         actions: const [(GuideAction.start, '다시 켜기')],
       ),
-    // 기획서 v1.8 §8. C 의 계약 추가(#179)로 컴파일이 깨지지 않게 넣은 최소 안내다.
-    // [다시 빌드하고 시작]·[로그 보기] 버튼과 문구 다듬기는 D(#180).
+    // 기획서 v1.8 §8(#180). Docker 항목은 도구가 이미지 안에 있어 로컬 도구 설치 안내를 하지 않는다.
+    // [로그 보기]는 두지 않는다. 빌드가 깨지면 컨테이너가 없어 로그 칸이 비고, 오류 줄은 근거에 이미 보여서.
     ImageBuildFailed() => FailureGuide(
         what: '$id 이미지를 만들지 못했어요.',
-        evidence: logs,
-        tryThis: '아래 오류 줄을 보고 코드를 고친 뒤 다시 시작해 주세요.',
+        evidence: logs.isEmpty ? const [] : ['빌드 로그 오류 줄:', ...logs],
+        tryThis: logs.isEmpty
+            ? '빌드 오류 줄을 찾지 못했어요. Dockerfile 과 코드를 확인해 고친 뒤 [다시 빌드하고 시작]을 눌러 주세요. 로그 칸에 남은 줄이 있으면 함께 봐 주세요.'
+            : '오류 줄을 보고 Dockerfile 이나 코드를 고친 뒤 [다시 빌드하고 시작]을 눌러 주세요. 이미지를 새로 만들어 시작해요.',
+        actions: const [(GuideAction.rebuild, '다시 빌드하고 시작')],
       ),
     ImagePullFailed() => FailureGuide(
         what: '$id 이미지를 받지 못했어요.',
         evidence: logs,
-        tryThis: '인터넷 연결이나 이미지 이름을 확인해 주세요.',
+        tryThis: '인터넷 연결이나 이미지 이름을 확인해 주세요. 이미지 이름은 docker-compose.yml 의 image: 줄에 있어요. 확인한 뒤 [다시 시작]을 눌러 주세요.',
         actions: const [(GuideAction.start, '다시 시작')],
       ),
   };
@@ -123,7 +129,7 @@ FailureGuide failureGuide(ItemResult result) {
 
 /// 실패 안내 카드(#89, 기획서 §8). 로그 탭의 "○○이 실패한 이유" 칸에서 AI 원인 분석보다 먼저 보인다.
 class FailureGuideCard extends StatefulWidget {
-  const FailureGuideCard({super.key, required this.item, required this.runner, this.ports});
+  const FailureGuideCard({super.key, required this.item, required this.runner, this.ports, this.rebuild});
 
   /// 실패한 항목. [ItemResult.cause] 가 없으면 [ItemResult.reason] 한 줄만 보인다.
   final ItemResult item;
@@ -131,6 +137,9 @@ class FailureGuideCard extends StatefulWidget {
 
   /// 외부 프로그램을 끄는 곳. 없으면 [종료하고 시작] 버튼을 숨긴다.
   final PortProbe? ports;
+
+  /// Docker 항목의 이미지를 다시 만든 뒤 시작한다(실행기의 [다시 빌드하고 시작], #180). 없으면 그 버튼을 숨긴다.
+  final Future<ItemResult> Function(ItemRef item)? rebuild;
 
   @override
   State<FailureGuideCard> createState() => _FailureGuideCardState();
@@ -169,6 +178,7 @@ class _FailureGuideCardState extends State<FailureGuideCard> {
         GuideAction.stopOwnerAndStart => await widget.runner.stop(owner!).then((r) => r.outcome == ItemOutcome.ok ? widget.runner.start(item) : Future.value(r)),
         GuideAction.start || GuideAction.endOwnerAndStart => await widget.runner.start(item),
         GuideAction.stop => await widget.runner.stop(item),
+        GuideAction.rebuild => await widget.rebuild!(item),
         GuideAction.openOwner || GuideAction.openEnvTab => throw StateError('위에서 처리'),
       };
       if (result.outcome != ItemOutcome.ok) problem = result.reason ?? '${result.item.serviceId}을 처리하지 못했어요.';
@@ -196,7 +206,10 @@ class _FailureGuideCardState extends State<FailureGuideCard> {
     final canOpenTab = ProjectTabOpener.maybeOf(context) != null;
     final actions = [
       for (final a in guide.actions)
-        if ((a.$1 != GuideAction.endOwnerAndStart || widget.ports != null) && (a.$1 != GuideAction.openEnvTab || canOpenTab)) a,
+        if ((a.$1 != GuideAction.endOwnerAndStart || widget.ports != null) &&
+            (a.$1 != GuideAction.openEnvTab || canOpenTab) &&
+            (a.$1 != GuideAction.rebuild || widget.rebuild != null))
+          a,
     ];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
       Text(guide.what, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: C.text)),
