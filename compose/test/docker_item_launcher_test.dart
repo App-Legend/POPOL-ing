@@ -278,6 +278,94 @@ services:
       expect(await startMessage(), endsWith('Docker: Error response from daemon: Get "https://****@registry.example.com/v2/": EOF'));
     });
 
+    // 시작 뒤 포트 확인: compose 설정이 열라고 한 포트와 `docker compose ps` 가 알려 주는 실제로 연 포트를 견준다.
+    String config(Map<String, ({List<int> ports, List<String> dependsOn})> services) => '{"services":{${[
+          for (final MapEntry(:key, :value) in services.entries)
+            '"$key":{${[
+              if (value.ports.isNotEmpty)
+                '"ports":[${[for (final p in value.ports) '{"target":80,"published":"$p","protocol":"tcp"}'].join(',')}]',
+              if (value.dependsOn.isNotEmpty) '"depends_on":{${[for (final d in value.dependsOn) '"$d":{"condition":"service_started"}'].join(',')}}',
+            ].join(',')}}',
+        ].join(',')}}}';
+    String psRow(String service, {String state = 'running', List<int> open = const []}) =>
+        '{"Service":"$service","Name":"popoling-shop-$service-1","State":"$state","Health":"","ExitCode":0,"Publishers":'
+        '[${[for (final p in open) '{"URL":"0.0.0.0","TargetPort":80,"PublishedPort":$p,"Protocol":"tcp"}', '{"URL":"","TargetPort":81,"PublishedPort":0,"Protocol":"tcp"}'].join(',')}]}';
+    const mysqlWants = {'mysql': (ports: [3306], dependsOn: <String>[])};
+    const portClosed = "mysql 서비스가 3306 포트를 열지 못했어요.";
+
+    List<List<String>> removed() => [for (final c in docker.calls) if (c.length > 5 && c[0] == 'compose' && c[5] == 'rm') c];
+
+    test('시작했는데 열라고 한 포트가 안 열렸으면 그 컨테이너를 지우고 실패로 알린다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql');
+      docker.stdout['ps'] = 'hur-postgres_db-1\thur\n';
+      expect(
+          await startMessage(),
+          "$portClosed 그 포트를 Docker 컨테이너 'hur-postgres_db-1'에서 쓰고 있어요. "
+          '그 컨테이너를 끄거나 compose 파일의 포트를 바꿔 포트를 비운 뒤 다시 시작해 주세요. (포트가 열리지 않은 컨테이너는 지웠어요.)');
+      // 지우는 것은 이 서비스 컨테이너뿐이고, 볼륨(-v)은 지우지 않는다.
+      expect(removed().single.sublist(5), ['rm', '--stop', '--force', 'mysql']);
+    });
+
+    test('쓰는 쪽을 모르면 누구라고 단정하지 않는다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql');
+      expect(
+          await startMessage(),
+          "$portClosed 그 포트를 쓰는 프로그램을 끄거나 compose 파일의 포트를 바꿔 포트를 비운 뒤 다시 시작해 주세요. (포트가 열리지 않은 컨테이너는 지웠어요.)");
+    });
+
+    test('포트가 열렸으면 그대로 성공하고 아무것도 지우지 않는다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql', open: [3306]);
+      await launcher.start('shop', db);
+      expect(removed(), isEmpty);
+    });
+
+    test('함께 켜진 의존 서비스의 포트가 안 열려도 알린다(backend 를 켰는데 DB 가 문제)', () async {
+      docker.stdout['config'] = config({
+        'backend': (ports: <int>[], dependsOn: ['mysql']),
+        'mysql': (ports: [3306], dependsOn: <String>[]),
+      });
+      docker.stdout['compose:ps'] = '${psRow('backend', open: [])}\n${psRow('mysql')}';
+      await expectLater(launcher.start('shop', backend), throwsA(isA<ComposeCommandException>().having((e) => e.message, 'message', startsWith(portClosed))));
+      expect(removed().single.sublist(5), ['rm', '--stop', '--force', 'mysql']);
+    });
+
+    test('이 항목과 상관없는 서비스, 실행 중이 아닌 컨테이너는 보지 않는다', () async {
+      docker.stdout['config'] = config({
+        'backend': (ports: <int>[], dependsOn: <String>[]),
+        'mysql': (ports: [3306], dependsOn: <String>[]),
+        'redis': (ports: [6379], dependsOn: <String>[]),
+      });
+      // mysql 은 backend 와 상관없고, redis 는 멈춰 있다
+      docker.stdout['compose:ps'] = '${psRow('mysql')}\n${psRow('redis', state: 'exited')}';
+      await launcher.start('shop', backend);
+      expect(removed(), isEmpty);
+    });
+
+    test('다시 빌드하고 시작해도 같은 확인을 한다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql');
+      await expectLater(launcher.rebuildAndStart('shop', db), throwsA(isA<ComposeCommandException>()));
+    });
+
+    test('확인하지 못하면(설정·상태를 못 읽음) 시작을 실패로 만들지 않는다', () async {
+      docker.failOn['config'] = 'boom';
+      await launcher.start('shop', db);
+      docker.failOn.remove('config');
+      docker.stdout['config'] = 'not json';
+      await launcher.start('shop', db);
+      expect(removed(), isEmpty);
+    });
+
+    test('컨테이너를 지우지 못해도 실패 안내는 나간다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql');
+      docker.failOn['rm'] = 'cannot remove';
+      expect(await startMessage(), startsWith(portClosed));
+    });
+
     test('Docker 가 아무 말 없이 실패하면 일반 문구만', () async {
       docker.failOn['up'] = '';
       expect(await startMessage(), 'Compose 를 시작하지 못했어요 (종료 코드 1).');
@@ -349,6 +437,22 @@ services:
       expect(busyPort('yaml: line 3: mapping values are not allowed here'), isNull);
     });
 
+    test('wantedHostPorts: 정해진 PC 포트만 서비스별로 꺼낸다(PC 포트를 Docker 가 고르는 것은 뺀다)', () {
+      const json = '{"services":{"a":{"ports":[{"target":80,"published":"5432"},{"target":80,"host_ip":"127.0.0.1","published":"8081"},'
+          '{"target":80}]},"b":{}}}';
+      expect(wantedHostPorts(json), {'a': {5432, 8081}});
+      expect(wantedHostPorts('not json'), isEmpty);
+      expect(wantedHostPorts(''), isEmpty);
+    });
+
+    test('withDependencies: 이 서비스들과 그것이 기다리는 서비스, 비우면 전부', () {
+      const json = '{"services":{"web":{"depends_on":{"api":{}}},"api":{"depends_on":{"db":{}}},"db":{},"other":{}}}';
+      expect(withDependencies(json, ['web']), {'web', 'api', 'db'});
+      expect(withDependencies(json, ['db']), {'db'});
+      expect(withDependencies(json, const []), {'web', 'api', 'db', 'other'});
+      expect(withDependencies('not json', ['web']), {'web'});
+    });
+
     test('.env 값은 4글자 이상만 가린다', () {
       expect(maskSecrets('pw=hunter2 user=ab', ['hunter2', 'ab']), 'pw=**** user=ab');
     });
@@ -373,7 +477,9 @@ class _RecordingDocker {
     if (args.first == 'version') return ProcessResult(0, daemon ? 0 : 1, '', '');
     calls.add(args);
     final sub = args.first == 'compose' ? args[5] : args.first;
-    final fail = failOn[sub];
-    return ProcessResult(0, fail == null ? 0 : 1, stdout[sub] ?? '', fail ?? '');
+    // `compose:ps` 처럼 적으면 `docker compose ps` 에만, `ps` 는 `docker ps` 와 `docker compose ps` 모두에 쓴다.
+    String? pick(Map<String, String> m) => (args.first == 'compose' ? m['compose:$sub'] : null) ?? m[sub];
+    final fail = pick(failOn);
+    return ProcessResult(0, fail == null ? 0 : 1, pick(stdout) ?? '', fail ?? '');
   });
 }

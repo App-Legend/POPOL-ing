@@ -201,3 +201,46 @@ String? dockerErrorLine(String output, {int maxLength = 200}) {
 }
 
 final _urlCredentials = RegExp(r'://[^/\s"@]+@');
+
+/// `docker compose config --format json` 에서 서비스마다 compose 파일이 PC 에 열라고 한 포트(`published`).
+/// PC 포트를 Docker 가 고르는 것(`published` 없음)은 뺀다. 읽지 못하면 빈 맵.
+Map<String, Set<int>> wantedHostPorts(String configJson) {
+  final all = _configServices(configJson);
+  final out = <String, Set<int>>{};
+  for (final MapEntry(key: name, value: svc) in all.entries) {
+    final ports = svc is Map<String, Object?> ? svc['ports'] : null;
+    final wanted = {
+      for (final p in ports is List ? ports : const [])
+        if (p is Map<String, Object?>) ?int.tryParse('${p['published'] ?? ''}'),
+    };
+    if (wanted.isNotEmpty) out[name] = wanted;
+  }
+  return out;
+}
+
+/// [names] 와 그것이 `depends_on` 으로 기다리는 서비스들. [names] 가 비면 파일의 모든 서비스.
+/// 설정을 읽지 못하면 [names] 그대로.
+Set<String> withDependencies(String configJson, Iterable<String> names) {
+  final all = _configServices(configJson);
+  if (all.isEmpty) return {...names};
+  final found = <String>{};
+  void visit(String name) {
+    if (!found.add(name)) return;
+    final svc = all[name];
+    final deps = svc is Map<String, Object?> ? svc['depends_on'] : null;
+    if (deps is Map<String, Object?>) deps.keys.forEach(visit);
+  }
+
+  (names.isEmpty ? all.keys : names).forEach(visit);
+  return found;
+}
+
+Map<String, Object?> _configServices(String configJson) {
+  try {
+    final root = jsonDecode(configJson);
+    final services = root is Map<String, Object?> ? root['services'] : null;
+    return services is Map<String, Object?> ? services : const {};
+  } on FormatException {
+    return const {};
+  }
+}
