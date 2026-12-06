@@ -25,11 +25,11 @@ Future<void> enter(WidgetTester tester, Finder f, String text) async {
 }
 
 void main() {
-  Future<void> pump(WidgetTester tester, String id, {ProjectRepository? repo, Future<void> Function(String)? openFile, double width = 1280, bool shell = false}) async {
+  Future<void> pump(WidgetTester tester, String id, {ProjectRepository? repo, Future<void> Function(String)? openFile, double width = 1280, bool shell = false, FileHistory? fileHistory}) async {
     tester.view.physicalSize = Size(width, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    Widget tab = SettingsTab(projectId: id, projects: repo ?? FakeProjectRepository.withSamples(), openFile: openFile);
+    Widget tab = SettingsTab(projectId: id, projects: repo ?? FakeProjectRepository.withSamples(), openFile: openFile, fileHistory: fileHistory);
     if (shell) {
       // 실제 창에서는 왼쪽 메뉴 224 + AppPage 좌우 여백 64를 뺀 폭만 쓴다(본문 최대 1240)
       final content = (width - 288).clamp(0.0, 1240.0);
@@ -109,7 +109,8 @@ void main() {
       Project(id: 'empty', name: 'empty', folderPath: '/projects/empty', registeredAt: DateTime(2026)),
     ]);
     await pump(tester, 'empty', repo: repo);
-    expect(find.text('실행 방법이 아직 없어요'), findsOneWidget);
+    expect(find.textContaining('실행 방법이 아직 없어요'), findsOneWidget);
+    expect(find.textContaining('[항목 추가]로 직접 적을 수 있어요'), findsOneWidget, reason: '빈 상태에서 다음 행동을 알려 준다 (#56)');
     expect(tester.takeException(), isNull);
   });
 
@@ -333,6 +334,53 @@ void main() {
     expect(find.textContaining('[ api ]'), findsOneWidget);
     expect(find.textContaining('작업 폴더: ./backend'), findsOneWidget);
     expect(find.textContaining('비밀값 파일: ./backend/.env'), findsOneWidget);
+  });
+
+  testWidgets('명령을 확인받아야 할 때 popoling.yaml 의 마지막 커밋을 보여 준다 (#93)', (tester) async {
+    final repo = FakeProjectRepository(projects: [
+      Project(
+        id: 'unconfirmed',
+        name: 'unconfirmed',
+        folderPath: '/projects/unconfirmed',
+        registeredAt: DateTime(2026),
+        config: ProjectConfig(services: [ProcessService(id: 'web', command: const ['npm', 'run', 'dev'])]),
+        configIssues: const [ConfigIssue.unconfirmedCommands],
+      ),
+    ]);
+    final history = FakeFileHistory(repo, commits: {
+      ('unconfirmed', 'popoling.yaml'): FileCommit(
+        shortHash: '4d6153a',
+        author: '김작가',
+        // Git 이 주는 시간대가 붙은 값(%cI)을 DateTime.parse 로 읽으면 UTC 가 된다. 화면은 이 컴퓨터 시간대로 보여 줘야 한다
+        committedAt: DateTime.parse('2026-12-03T08:00:00+09:00'),
+        subject: '실행 방법 추가',
+      ),
+    });
+    await pump(tester, 'unconfirmed', repo: repo, fileHistory: history);
+    expect(find.textContaining('4d6153a · 실행 방법 추가 · 김작가'), findsOneWidget);
+    expect(find.textContaining('커밋하지 않은 변경은 반영되지 않아요'), findsOneWidget, reason: '커밋과 지금 폴더의 내용이 다를 수 있음을 알려 준다 (#240 리뷰)');
+    final local = DateTime.parse('2026-12-03T08:00:00+09:00').toLocal();
+    expect(
+      find.textContaining('${local.month}/${local.day} ${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}'),
+      findsOneWidget,
+      reason: '커밋 시각은 이 컴퓨터 시간대로 보여 줘야 한다',
+    );
+  });
+
+  testWidgets('커밋을 못 읽어도 명령 확인은 그대로 할 수 있다 (#93)', (tester) async {
+    final repo = FakeProjectRepository(projects: [
+      Project(
+        id: 'no-git',
+        name: 'no-git',
+        folderPath: '/projects/no-git',
+        registeredAt: DateTime(2026),
+        config: ProjectConfig(services: [ProcessService(id: 'web', command: const ['npm', 'run', 'dev'])]),
+        configIssues: const [ConfigIssue.unconfirmedCommands],
+      ),
+    ]);
+    await pump(tester, 'no-git', repo: repo, fileHistory: FakeFileHistory(repo)); // 커밋이 없는 폴더
+    expect(find.textContaining('마지막으로 바꾼 커밋'), findsNothing);
+    expect(find.text('확인하고 실행 허용'), findsOneWidget);
   });
 }
 

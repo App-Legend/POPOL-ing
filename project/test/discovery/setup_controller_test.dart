@@ -145,6 +145,38 @@ void main() {
     expect(store.saved[p.id]!.services.single.id, 'web');
   });
 
+  test('AI 분석 뒤 규칙으로 다시 분석핏 AI 결과(요약·API 목록)가 사라지지 않는다 (#240 리뷰)', () async {
+    analyzer.byFolder.clear(); // 규칙으로는 실행 방법을 못 찾는 폴터
+    final p = await repo.addProject(folder.path);
+    await c.analyze(p);
+    expect(c.stateOf(p), isA<NotFound>());
+
+    final ai = ProjectAnalysis(
+      summary: 'AI 가 찾은 설명',
+      stack: const ['Next.js'],
+      apis: const [ApiRoute(method: 'GET', path: '/api/users', evidence: Evidence(path: 'route.ts'))],
+      sources: const {AnalysisSource.rules, AnalysisSource.ai},
+      analyzedAt: DateTime(2026, 12, 1),
+    );
+    await c.merge(p, ai);
+
+    await c.analyze(p); // 다시 분석
+    final saved = store.saved[p.id]!;
+    expect(saved.summary, 'AI 가 찾은 설명', reason: 'AI 요약이 사라지면 안 된다');
+    expect(saved.apis.single.path, '/api/users', reason: 'AI 가 찾은 API 목록이 사라지면 안 된다');
+    expect(saved.sources, contains(AnalysisSource.ai));
+    expect(saved.stack, contains('Next.js'));
+  });
+
+  test('AI 없이 규칙만으로 다시 분석하면 새 규칙 결과로 바뀐다', () async {
+    final p = await repo.addProject(folder.path);
+    await c.analyze(p);
+    expect(store.saved[p.id]!.summary, '쇼핑몰');
+    analyzer.byFolder.clear();
+    await c.analyze(p);
+    expect(store.saved[p.id]!.summary, isNull);
+  });
+
   test('confirm 뒤 실행 항목을 모두 지우면 다시 NeedsConfirm(빈 카드가 되지 않는다)', () async {
     final p = await repo.addProject(folder.path);
     await c.analyze(p);

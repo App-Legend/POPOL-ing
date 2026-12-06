@@ -68,7 +68,13 @@ class _SetupStatusState extends State<SetupStatus> {
             NotFound(:final analysis) => column([
                 const StatusChip('실행 방법 못 찾음', C.idle),
                 headline(analysis),
+                // 빈 폴더로 등록한 뒤 코드를 넣으면 저장된 '못 찾음' 이 그대로라, 다시 분석하는 길이 필요하다(#217)
+                Text(
+                  analysis.parts.isEmpty ? '나중에 코드를 넣었다면 [다시 분석]으로 실행 방법을 다시 찾아요.' : '[다시 분석]으로 코드를 다시 살펴봐요.',
+                  style: small,
+                ),
                 Wrap(spacing: 8, runSpacing: 8, children: [
+                  Btn('다시 분석', small: true, onPressed: () => widget.controller.analyze(widget.project)),
                   if (widget.ai != null) Btn('AI로 파악하기', small: true, onPressed: () => _ai(analysis)),
                   Btn('직접 적기', small: true, onPressed: widget.onEdit),
                 ]),

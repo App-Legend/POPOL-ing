@@ -74,7 +74,7 @@ class _StructurePanelState extends State<StructurePanel> {
       return Panel(
         title: '프로젝트 구조',
         actions: [Btn('분석하기', small: true, onPressed: () => widget.controller.analyze(widget.project))],
-        child: const Text('아직 분석하지 않았어요', style: small),
+        child: const Text('아직 분석하지 않았어요. [분석하기]를 누르면 구조와 실행 방법을 찾아봐요', style: small),
       );
     }
     final source = a.sources.contains(AnalysisSource.ai) ? (a.sources.contains(AnalysisSource.rules) ? '규칙 + AI' : 'AI') : '규칙';

@@ -15,7 +15,7 @@ import '../file_project_repository.dart';
 ///
 /// `.env` 파일은 이름만 보여 주고 내용은 읽지 않는다.
 class SettingsTab extends StatefulWidget {
-  const SettingsTab({super.key, required this.projectId, required this.projects, this.sync, this.structure, this.openFile});
+  const SettingsTab({super.key, required this.projectId, required this.projects, this.sync, this.structure, this.openFile, this.fileHistory});
 
   final String projectId;
   final ProjectRepository projects;
@@ -29,6 +29,9 @@ class SettingsTab extends StatefulWidget {
   /// 설정 파일을 기본 프로그램으로 여는 함수. 열기 코드는 OS마다 달라 `runner/` 에 있어야 해서 밖에서 받는다.
   /// 없으면 [파일 열기] 버튼을 숨기고 경로 복사만 된다.
   final Future<void> Function(String path)? openFile;
+
+  /// popoling.yaml 을 마지막으로 바꾼 커밋(#93). 없으면(데모 모드 등) 커밋을 보여 주지 않는다.
+  final FileHistory? fileHistory;
 
   @override
   State<SettingsTab> createState() => _SettingsTabState();
@@ -56,6 +59,9 @@ class _SettingsTabState extends State<SettingsTab> {
   /// 앱 밖에서 바뀐 popoling.yaml 이 있으면 true. [다시 불러오기]를 누르기 전까지 화면은 예전 값이다.
   bool _changedOutside = false;
   StreamSubscription<Project>? _outside;
+
+  /// popoling.yaml 을 마지막으로 바꾼 커밋. Git 저장소가 아니거나 커밋된 적 없으면 null.
+  FileCommit? _commit;
 
   @override
   void initState() {
@@ -125,6 +131,16 @@ class _SettingsTabState extends State<SettingsTab> {
     _issues = [...p.configIssues.where((i) => !i.isUnconfirmedCommands)];
     _open = null;
     _gen++;
+    _commit = null;
+    if (p.configIssues.any((i) => i.isUnconfirmedCommands)) unawaited(_loadCommit());
+  }
+
+  /// 명령 확인을 받을 때 popoling.yaml 이 마지막으로 바뀐 커밋을 함께 보여 준다(#93, 기획서 §8).
+  /// 읽지 못해도 확인은 할 수 있게 두고 커밋만 안 보인다.
+  Future<void> _loadCommit() async {
+    final p = _project;
+    final c = await widget.fileHistory?.lastCommit(widget.projectId, FileProjectRepository.configFileName).catchError((Object _) => null);
+    if (mounted && identical(_project, p)) setState(() => _commit = c);
   }
 
   /// 읽지 못한 설정 위에 저장하면 원래 내용이 지워지므로, 파일을 읽지 못했으면 보기만 한다.
@@ -257,6 +273,9 @@ class _SettingsTabState extends State<SettingsTab> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
             Text('처음 실행하거나 명령이 바뀌었어요. 아래 명령을 확인한 뒤 [확인하고 실행 허용]을 눌러 주세요.',
                 style: TextStyle(fontSize: 14, color: C.warn.$2, height: 1.5)),
+            if (_commit case final c?)
+              Text('popoling.yaml 을 마지막으로 바꾼 커밋: ${c.shortHash} · ${c.subject} · ${c.author} · ${_commitDate(c.committedAt)}\n커밋하지 않은 변경은 반영되지 않아요. 위 명령은 지금 폴더에 있는 내용이에요.',
+                  style: TextStyle(fontSize: 12.5, color: C.warn.$2, height: 1.5)),
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(color: C.surface, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(8)),
@@ -340,7 +359,11 @@ class _SettingsTabState extends State<SettingsTab> {
       ],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (services.isEmpty)
-          const Padding(padding: EdgeInsets.fromLTRB(20, 4, 20, 8), child: Text('실행 방법이 아직 없어요', style: TextStyle(fontSize: 14)))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+            // 빈 상태에서 무엇을 하면 되는지 알려 준다(#56). 파일을 못 읽었으면 [항목 추가] 도 없으므로 뒷말은 뺀다
+            child: Text(editable ? '실행 방법이 아직 없어요. [항목 추가]로 직접 적을 수 있어요.' : '실행 방법이 아직 없어요', style: const TextStyle(fontSize: 14)),
+          )
         else
           // 좁은 창(#227)에서는 표 전체가 한 덩어리로 가로 스크롤돼야 머리줄과 내용 줄이 같이 움직인다
           LayoutBuilder(builder: (context, box) {
@@ -622,4 +645,11 @@ class _SettingsTabState extends State<SettingsTab> {
 
 extension on String {
   String? get emptyToNull => isEmpty ? null : this;
+}
+
+/// 커밋 시각. 예: `12/3 14:20`.
+/// `%cI` 처럼 시간대가 붙은 값은 DateTime.parse 가 UTC 로 바꾸므로, 이 컴퓨터 시간대로 되돌려서 보여 준다.
+String _commitDate(DateTime t) {
+  final local = t.toLocal();
+  return '${local.month}/${local.day} ${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
 }

@@ -88,6 +88,36 @@ void main() {
     expect(edited, isTrue);
   });
 
+  testWidgets('못 찾은 뒤 코드를 넣으면 [다시 분석]으로 실행 방법을 찾는다 (#217)', (t) async {
+    analyzer.byFolder.clear(); // 빈 폴더로 등록해 '실행 방법 못 찾음' 이 저장된다
+    await pump(t);
+    await t.pumpAndSettle();
+    expect(find.text('실행 방법 못 찾음'), findsOneWidget);
+    expect(find.text('다시 분석'), findsOneWidget);
+
+    analyzer.byFolder[folder.path] = found; // 그 뒤 코드를 넣었다
+    await t.tap(find.text('다시 분석'));
+    await t.pumpAndSettle();
+    expect(find.text('실행 방법 확인 필요'), findsOneWidget);
+    expect(find.text('실행 방법 못 찾음'), findsNothing);
+    expect(find.text('실행 방법 확인'), findsOneWidget);
+  });
+
+  testWidgets('처음부터 코드가 있던 폴더는 "나중에 코드를 넣었다면" 안내를 하지 않는다 (#240 리뷰)', (t) async {
+    analyzer.byFolder[folder.path] = ProjectAnalysis(
+      parts: const [ProjectPart(path: '.', role: PartRole.frontend, stack: ['React'], evidence: Evidence(path: 'package.json'))],
+      services: const [],
+      sources: const {AnalysisSource.rules},
+      analyzedAt: DateTime(2026, 11, 30),
+    ); // 코드는 있지만 실행 방법은 못 찾는 폴터
+    await pump(t);
+    await t.pumpAndSettle();
+    expect(find.text('실행 방법 못 찾음'), findsOneWidget);
+    expect(find.textContaining('나중에 코드를 넣었다면'), findsNothing);
+    expect(find.textContaining('[다시 분석]으로 코드를 다시 살펴봐요'), findsOneWidget);
+    expect(find.text('다시 분석'), findsOneWidget);
+  });
+
   testWidgets('[AI로 파악하기] 에서 null(보내기 취소) 이면 그대로, 결과가 오면 확인 필요로', (t) async {
     analyzer.byFolder.clear();
     final ai = FakeAiProjectAnalyzer();

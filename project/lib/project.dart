@@ -67,6 +67,7 @@ void register(AppRegistry app, {Future<void> Function(String path)? openFile}) {
         projects: projects,
         sync: projects is ConfigFileSync ? projects as ConfigFileSync : null,
         openFile: openFile,
+        fileHistory: _tryRead<FileHistory>(app), // runner 가 나중에 올려도 탭을 그릴 때 읽는다
         structure: (p) => StructurePanel(project: p, store: app.read<ProjectAnalysisStore>(), controller: _setup(app), ai: _tryRead<AiProjectAnalyzer>(app)),
       );
     },
