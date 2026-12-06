@@ -50,7 +50,15 @@ void register(AppRegistry app) {
   final checks = CodeCheckStore(() async => File('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}ai-checks.json'));
   app.route(
     '/ai',
-    (_) => CodeCheckScreen(projects: app.read<ProjectRepository>(), keys: keys, client: app.read<LlmClient>(), store: checks, source: ProjectScanSource(app.read<ProjectScan>()), checkKey: gemini.checkKey),
+    (_) => CodeCheckScreen(
+      projects: app.read<ProjectRepository>(),
+      keys: keys,
+      client: app.read<LlmClient>(),
+      store: checks,
+      source: ProjectScanSource(app.read<ProjectScan>()),
+      checkKey: gemini.checkKey,
+      history: app.read<AnalysisHistory>(), // [검사 기록 지우기]가 이 프로젝트의 분석 기록도 지운다(#222). 데모 모드에서 바꿔 끼운 것을 쓰게 그릴 때 꺼낸다
+    ),
   );
   // 왼쪽 메뉴 [앱 설정](#105). API 키와 GitHub 연동.
   app.route('/app-settings', (_) {

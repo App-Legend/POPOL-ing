@@ -50,6 +50,34 @@ void main() {
     expect((await h.list()).map((r) => r.title).toSet(), {'a', 'b'});
   });
 
+  test('#222 프로젝트 하나의 기록만 지우고, 지운 개수를 돌려준다', () async {
+    final h = AnalysisHistory(() async => file);
+    await h.add(rec('a', DateTime(2026, 12, 6, 1)));
+    await h.add(AnalysisRecord(
+      kind: AnalysisKind.qaSummary,
+      projectId: 'shop-clone',
+      title: '다른 프로젝트',
+      sentSummary: '헬스체크 결과 1건',
+      at: DateTime(2026, 12, 6, 2),
+      outcome: AnalysisOutcome.received,
+    ));
+    await h.add(rec('b', DateTime(2026, 12, 6, 3)));
+    final changed = h.changes.first;
+    expect(await h.count('my-team-project'), 2);
+    expect(await h.removeProject('my-team-project'), 2);
+    await changed;
+    final left = await AnalysisHistory(() async => file).list();
+    expect(left.map((r) => r.projectId), ['shop-clone']);
+    expect(await h.removeProject('my-team-project'), 0, reason: '없으면 0');
+  });
+
+  test('#222 기록 파일이 없으면 지울 것도 없다', () async {
+    final h = AnalysisHistory(() async => file);
+    expect(await h.count('p'), 0);
+    expect(await h.removeProject('p'), 0);
+    expect(file.existsSync(), isFalse, reason: '없던 파일을 만들지 않는다');
+  });
+
   test('missing file is empty', () async {
     expect(await AnalysisHistory(() async => file).list(), isEmpty);
   });
