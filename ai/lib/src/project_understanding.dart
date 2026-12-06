@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +7,7 @@ import 'ai_sender.dart';
 import 'api_key_store.dart';
 import 'messages.dart';
 import 'redact.dart';
+import 'reply_json.dart';
 
 /// AI-01 프로젝트 파악(기획서 v1.5, #157). 규칙 분석(FR-23)이 못 찾은 구조·API 목록·실행 방법을 AI 로 채운다.
 ///
@@ -189,11 +189,8 @@ class AiUnderstanding {
 /// AI 답을 읽는다. JSON 이 아니면 null. 근거에는 `AI` 를 붙인다.
 AiUnderstanding? parseUnderstanding(String reply) {
   try {
-    final start = reply.indexOf('{');
-    final end = reply.lastIndexOf('}');
-    if (start < 0 || end <= start) return null;
-    final json = jsonDecode(reply.substring(start, end + 1));
-    if (json is! Map) return null;
+    final json = replyJson(reply);
+    if (json == null) return null;
     List<Map<Object?, Object?>> maps(String key) => [for (final x in json[key] as List? ?? const []) if (x is Map) x];
     Evidence evidence(Object? path) => Evidence(path: path is String && path.isNotEmpty ? path : '(AI)', detail: 'AI');
     FoundThing thing(Map<Object?, Object?> m) => FoundThing(name: '${m['name']}', evidence: [evidence(m['evidence'])]);

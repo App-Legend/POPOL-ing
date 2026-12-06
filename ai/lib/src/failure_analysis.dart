@@ -1,8 +1,8 @@
-import 'dart:convert';
-
 import 'package:popoling_core/contracts.dart';
 
 import 'qa_summary.dart' show stripHost;
+import 'reply_json.dart';
+import 'time_text.dart';
 
 /// AI-02 실행 실패 원인 분석에 쓰는 화면 없는 로직(기획서 §2 AI-02).
 ///
@@ -118,7 +118,7 @@ class FailureAnalysisInput {
     final others = [for (final r in run.items) if (r.item != item.item) _outcome(r)];
     final logs = this.logs;
     return [
-      '[실패한 항목] ${[id, ?kind, '${_mdHm(run.finishedAt)} 전체 실행'].join(' · ')}',
+      '[실패한 항목] ${[id, ?kind, '${mdHm(run.finishedAt)} 전체 실행'].join(' · ')}',
       '#R ${failureReasonText(item)}',
       ..._settings(),
       if (others.isNotEmpty) '[같은 실행의 다른 항목] ${others.join(' · ')}',
@@ -241,18 +241,8 @@ class FailureCandidate {
 /// 이번 글에 없는 근거 번호는 그 번호만 무시하고, 근거가 하나도 남지 않은 후보는 뺀다("근거와 함께"가 원칙).
 /// 가능성 높음을 앞으로(같은 가능성끼리는 AI 순서) 세우고 후보 3개, 해결 방법 4개까지 남긴다.
 List<FailureCandidate>? parseFailureAnalysis(String reply, FailureAnalysisInput input) {
-  final start = reply.indexOf('{');
-  final end = reply.lastIndexOf('}');
-  if (start < 0 || end <= start) {
-    return null;
-  }
-  final Object? json;
-  try {
-    json = jsonDecode(reply.substring(start, end + 1));
-  } on FormatException {
-    return null;
-  }
-  if (json is! Map || json['candidates'] is! List) {
+  final json = replyJson(reply);
+  if (json == null || json['candidates'] is! List) {
     return null;
   }
   final logs = input.logs ?? const <String>[];
@@ -299,5 +289,3 @@ List<int> pickNumbers(Object? value, int count) => [
         },
     ];
 
-String _two(int n) => n.toString().padLeft(2, '0');
-String _mdHm(DateTime t) => '${t.month}/${t.day} ${_two(t.hour)}:${_two(t.minute)}';
