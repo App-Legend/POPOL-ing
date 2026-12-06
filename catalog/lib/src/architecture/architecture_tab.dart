@@ -101,7 +101,7 @@ class _ArchitectureTabState extends State<ArchitectureTab> {
     if (analysis == null) return const _Empty(title: '아직 구조를 파악하지 않았어요', body: '설정 탭에서 [다시 분석]을 누르면 폴더를 읽어 구조를 찾아요.');
     final diagram = buildArchitecture(analysis, _config);
     if (diagram.isEmpty) {
-      return const _Empty(title: '구조에서 찾은 부분이 없어요', body: '프론트엔드·백엔드·DB 를 찾지 못했어요. 설정 탭에서 다시 분석하거나 [AI로 더 파악하기]를 써 보세요.');
+      return const _Empty(title: '구조에서 찾은 부분이 없어요', body: '프론트엔드·백엔드·DB를 찾지 못했어요. 설정 탭에서 다시 분석하거나 [AI로 더 파악하기]를 써 보세요.');
     }
     final selected = diagram.boxes.where((b) => b.id == _selected).firstOrNull;
     return _Pad(

@@ -141,7 +141,10 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
         if (projects == null)
           const Loading('프로젝트를 불러오는 중이에요…', 36, true)
         else if (projects.isEmpty)
-          const Text('등록한 프로젝트가 없어요. 내 프로젝트에서 먼저 추가해 주세요.', style: TextStyle(fontSize: 14, color: C.muted))
+          Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            const Text('등록한 프로젝트가 없어요. 내 프로젝트에서 먼저 추가해 주세요.', style: TextStyle(fontSize: 14, color: C.muted)),
+            Btn('내 프로젝트로 가기', small: true, onPressed: () => go(context, '/home')),
+          ])
         else
           Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 20, children: [
             SizedBox(width: 280, child: _list(projects)),
