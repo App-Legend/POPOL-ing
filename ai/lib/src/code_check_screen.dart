@@ -12,7 +12,7 @@ import 'code_check.dart';
 
 /// 8. AI 검사 = 프로젝트별 코드 점검(AI-04, 목업 v2 7-1~7-5, #108).
 ///
-/// 왼쪽 프로젝트 목록에서 고르면, 기준 4개마다 `좋음`·`주의`·`위험`과 이유·고칠 방법·"앱이 확인" 줄·근거를 보여 준다.
+/// 왼쪽 프로젝트 목록에서 고르면, 기준 3개마다 `좋음`·`주의`·`위험`과 이유·고칠 방법·"앱이 확인" 줄·근거를 보여 준다.
 /// 점수는 쓰지 않는다. 결과는 [store] 에 프로젝트마다 마지막 하나만 둔다.
 class CodeCheckScreen extends StatefulWidget {
   const CodeCheckScreen({
@@ -133,7 +133,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           const Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
               Text('AI 검사', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
-              Text('프로젝트를 기준 4개로 살펴보고 좋음·주의·위험으로 알려 줘요.', style: TextStyle(fontSize: 14, color: C.text2)),
+              Text('프로젝트를 기준 3개로 살펴보고 좋음·주의·위험으로 알려 줘요.', style: TextStyle(fontSize: 14, color: C.text2)),
             ]),
           ),
           Flexible(child: Align(alignment: Alignment.topRight, child: ApiKeyStatus(keys: widget.keys, client: widget.client, checkKey: widget.checkKey))),

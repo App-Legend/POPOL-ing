@@ -48,7 +48,7 @@ void main() {
     final f = await source.appFindings('p');
     expect(f[CheckCriterion.config], ['비밀값처럼 보이는 줄 2곳', '.gitignore에 .env 있음']);
     expect(f[CheckCriterion.quality], ['600줄 넘는 파일 1개', '10MB 넘는 파일 없음']);
-    expect(f[CheckCriterion.performance], ['규칙으로 세는 항목 없음 · AI가 봐요']);
+    expect(f.keys, CheckCriterion.values, reason: '#223 기준 3개');
     expect(f[CheckCriterion.release], ['README 실행 방법 있음', '테스트 파일 12개', 'CI 설정 없음']);
   });
 
