@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
+import '../process/flutter_devices.dart';
+import 'device_menu.dart';
 import '../git/git_adapter.dart';
 import '../github/open_url.dart';
 import '../log/log_store.dart';
@@ -47,6 +49,9 @@ class DashboardScreen extends StatefulWidget {
     this.externalPid,
     this.outsideCompose,
     this.checkExternal,
+    this.hasMobile,
+    this.deviceList,
+    this.selectDevice,
     this.endOutside,
     this.containsSelf,
     this.dockerDown,
@@ -103,6 +108,11 @@ class DashboardScreen extends StatefulWidget {
 
   /// 포트 없는 항목이 포폴링 밖에서 켜져 있는지 다시 본다. 화면을 열 때와 새로고침(F5) 때 부른다.
   final Future<void> Function(String projectId)? checkExternal;
+
+  /// 모바일 앱의 기기 목록과 선택. 없으면 드롭다운을 두지 않는다.
+  final Future<bool> Function(String projectId)? hasMobile;
+  final Future<DeviceList?> Function(String projectId)? deviceList;
+  final void Function(String projectId, MobileTarget target)? selectDevice;
 
   /// 터미널 등에서 켠 항목을 끈다. 확인 창에서 동의한 뒤에만 부른다. 없으면 [끄기] 버튼을 두지 않는다.
   final Future<OutsideEnd> Function(ItemRef item, {bool force})? endOutside;
@@ -609,6 +619,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<Widget> _runButtons(({String label, (Color, Color) tone}) summary, bool anyUp, bool allBusy) {
     final cancel = _busy.contains('all') && _control != null;
     return [
+      if (widget.deviceList case final load?)
+        DeviceMenu(key: ValueKey('device-menu-$_id'), applies: () async => await widget.hasMobile?.call(_id) ?? false, load: () => load(_id), onSelect: (t) => widget.selectDevice?.call(_id, t)),
       if (cancel) _iconAction('시작 취소', Icons.close, _busy.contains('cancel') ? null : () => _cancelRun(_control!), quiet: true),
       if (anyUp || allBusy)
         // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 정지는 테두리형으로(목업 v2 3b).

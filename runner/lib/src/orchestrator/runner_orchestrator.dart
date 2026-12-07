@@ -61,12 +61,28 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   /// 설정과 다르게 쓴 준비 조건. [더 기다리기]가 같은 조건으로 기다려야 앱이 뜨기 전에 `준비 완료`가 되지 않는다.
   final _conditions = <ItemRef, ReadyCondition>{};
 
-  /// 모바일 앱을 띄울 기기를 사용자에게 묻는다. [취소]면 null. 화면이 없으면(테스트) 첫 번째를 쓴다.
-  /// 시작 버튼마다 묻지 않고 여기서 물어야 어느 버튼으로 시작해도 선택창이 뜬다.
-  Future<MobileTarget?> Function(List<MobileTarget> targets)? chooseDevice;
+  /// 프로젝트마다 고른(또는 지난번에 쓴) 기기. 앱을 켜 둔 동안만 기억한다.
+  final _selected = <String, MobileTarget>{};
 
-  /// 항목마다 지난번에 띄운 기기. 앱을 켜 둔 동안 다시 실행하면 묻지 않고 거기에 띄운다.
-  final _used = <ItemRef, MobileTarget>{};
+  /// 기기를 골라야 하는 모바일 앱이 있는 프로젝트인가. 폴더만 보고 바로 답한다.
+  Future<bool> hasMobile(String projectId) async {
+    if (mobile == null) return false;
+    final project = await _project(projectId, checkConfig: false);
+    return _services(project).whereType<ProcessService>().any((s) {
+      final cwd = _inside(project.folderPath, s.cwd);
+      return cwd != null && FlutterDevices.applies(s.command, cwd);
+    });
+  }
+
+  /// 실행 버튼 옆 드롭다운에 보일 기기 목록. `flutter devices` 를 불러 몇 초 걸린다. 모바일 앱이 없으면 null.
+  Future<({List<MobileTarget> targets, MobileTarget? selected})?> deviceList(String projectId) async {
+    final devices = mobile;
+    if (devices == null || !await hasMobile(projectId)) return null;
+    final targets = await devices.targets();
+    return (targets: targets, selected: FlutterDevices.again(_selected[projectId], targets) ?? targets.firstOrNull);
+  }
+
+  void selectDevice(String projectId, MobileTarget target) => _selected[projectId] = target;
 
   final ProjectRepository Function() projects;
   final ItemLauncher Function() launcher;
@@ -322,7 +338,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     _externalPids.removeWhere((i, _) => mine(i));
     _unknownPids.removeWhere((i, _) => mine(i));
     _lateReady.removeWhere(mine);
-    _used.removeWhere((i, _) => mine(i));
+    _selected.remove(projectId);
     _recovered.removeWhere(mine);
     _dockerDown.remove(projectId);
     _dockerChecked.remove(projectId);
@@ -1005,18 +1021,8 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
       final targets = await devices.targets();
       if (cancel.isCompleted) return _cancelled(item);
       if (targets.isEmpty) return _fail(item, '연결된 휴대폰·에뮬레이터 없음 · Android Studio 에서 에뮬레이터 생성 필요');
-      var target = FlutterDevices.again(_used[item], targets);
-      if (target == null) {
-        _set(item, ItemState.starting, reason: '기기 선택 중');
-        final asked = chooseDevice?.call(targets) ?? Future.value(targets.first);
-        target = await Future.any<MobileTarget?>([asked, cancel.future.then((_) => null)]);
-        if (cancel.isCompleted) return _cancelled(item);
-        if (target == null) {
-          _set(item, ItemState.stopped);
-          return ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '기기 선택 취소');
-        }
-      }
-      _used[item] = target;
+      final target = FlutterDevices.again(_selected[project.id], targets) ?? targets.first;
+      _selected[project.id] = target;
       if (target.off) _set(item, ItemState.starting, reason: '에뮬레이터 켜는 중');
       final id = await devices.ready(target, cancelled: () => cancel.isCompleted);
       if (id == null || cancel.isCompleted) return _cancelled(item);

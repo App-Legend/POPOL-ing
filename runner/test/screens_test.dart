@@ -630,7 +630,13 @@ void main() {
     });
 
     testWidgets('다시 실행 중 차례를 기다리는 항목은 지난 건너뜀이 아니라 대기 중', (tester) async {
-      await pumpScreen(tester, dashboard(_WaitingAfterSkip(projects)));
+      tester.view.physicalSize = const Size(1280, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      // 기다리는 항목은 로딩이 계속 돌아 pumpAndSettle 이 끝나지 않는다
+      await tester.pumpWidget(MaterialApp(home: dashboard(_WaitingAfterSkip(projects))));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
       expect(find.text('대기 중'), findsOneWidget);
       expect(find.text('건너뜀'), findsNothing);
     });
