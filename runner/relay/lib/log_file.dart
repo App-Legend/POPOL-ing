@@ -10,6 +10,12 @@ String maskSecrets(String text, Iterable<String> secrets) {
   return masks.fold(text, (acc, s) => acc.replaceAll(s, '****'));
 }
 
+// ESC 로 시작하는 터미널 제어 문자: 색·커서(CSI), 창 제목·링크(OSC), 그 밖의 짧은 것.
+final _ansi = RegExp(r'\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\)|[ -/]*[0-~])');
+
+/// 색상 코드 같은 터미널 제어 문자를 지운다. 로그 화면은 색을 그리지 않아 글자로 보인다.
+String stripAnsi(String text) => text.replaceAll(_ansi, '');
+
 /// 실행마다 맨 앞에 넣는 구분 줄.
 String startLine(DateTime at) => '--- 시작 ${at.toIso8601String()} ---';
 
