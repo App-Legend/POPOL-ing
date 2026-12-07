@@ -40,7 +40,11 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     this.git,
     this.env,
     this.outsideEndWait = const Duration(seconds: 5),
+    this.composeCheckInterval = const Duration(seconds: 5),
   });
+
+  /// 켜 둔 Docker 항목이 살아 있는지 다시 보는 간격.
+  final Duration composeCheckInterval;
 
   /// 터미널에서 켠 항목에 종료 신호를 보낸 뒤 꺼지기를 기다리는 시간.
   final Duration outsideEndWait;
@@ -331,6 +335,48 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
               const {ItemState.starting, ItemState.running, ItemState.ready, ItemState.readyTimeout}.contains(stateOf(item)))
             (item: item, service: service),
       ];
+
+  Timer? _composeTimer;
+  bool _checkingCompose = false;
+
+  /// 켜 둔 Docker 항목의 컨테이너가 죽었는지 본다. 프로세스와 달리 종료를 알려 주는 곳이 없어 직접 묻는다.
+  /// 시작하는 중인 항목이 있는 프로젝트는 건너뛴다(`up` 이 컨테이너를 다시 만드는 사이를 죽음으로 보지 않게).
+  Future<void> _checkCompose() async {
+    if (_checkingCompose) return;
+    _checkingCompose = true;
+    try {
+      final live = liveCompose.toList();
+      if (live.isEmpty) {
+        _composeTimer?.cancel();
+        _composeTimer = null;
+        return;
+      }
+      for (final (:item, :service) in live) {
+        final state = stateOf(item);
+        bool unchanged() =>
+            stateOf(item) == state &&
+            identical(_launched[item], service) &&
+            !_stopping.contains(item) &&
+            !_starting.keys.any((i) => i.projectId == item.projectId);
+        if (!unchanged()) continue;
+        String reason;
+        try {
+          final status = await launcher().status(item.projectId, service);
+          if (status is! ComposeStatus) continue;
+          final alive = {for (final c in status.containers) c.service};
+          if (alive.isNotEmpty && service.services.every(alive.contains)) continue;
+          reason = '실행 중 컨테이너 종료';
+        } on DockerNotRunningException {
+          reason = 'Docker 꺼짐';
+        } on Exception {
+          continue; // 잠깐 확인하지 못한 것은 죽음이 아니다
+        }
+        if (unchanged()) _fail(item, reason, cause: const Crashed());
+      }
+    } finally {
+      _checkingCompose = false;
+    }
+  }
 
   /// 앱을 다시 켜기 전에 띄운 프로세스·Compose 항목의 상태를 되살린다(FR-11). 앱 시작 때 한 번 부른다.
   ///
@@ -1189,6 +1235,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
       _causes[item] = cause;
     }
     _events.add(ItemStateChanged(item, state, reason: reason, exitCode: exitCode, cause: cause));
+    if (_launched[item] is ComposeService && (state == ItemState.running || state == ItemState.ready)) {
+      _composeTimer ??= Timer.periodic(composeCheckInterval, (_) => unawaited(_checkCompose()));
+    }
   }
 
   /// 실패 원인의 근거: 비밀값을 가린 로그 파일의 마지막 몇 줄(중계가 남긴 종료 코드 줄은 뺀다). 읽지 못하면 빈 목록.
