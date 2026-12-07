@@ -360,6 +360,43 @@ void main() {
     });
   });
 
+  group('AI 근거(AI-01, 단서 AI)는 확실한 근거가 아니라 선·잇기에 쓰지 않는다', () {
+    ProjectAnalysis withAi({List<FoundThing> databases = const [], List<FoundThing> externals = const [], List<ProjectPart>? parts}) => ProjectAnalysis(
+          parts: parts ?? _shop.parts,
+          databases: [..._shop.databases, ...databases],
+          externals: [..._shop.externals, ...externals],
+          analyzedAt: _at,
+        );
+
+    test('AI 가 댄 근거 파일이 부분 폴더 안이어도 화살표를 긋지 않는다', () {
+      final d = buildArchitecture(
+        withAi(
+          databases: const [FoundThing(name: 'Redis', evidence: [Evidence(path: 'backend/src/main/resources/application.yml', detail: 'AI')])],
+          externals: const [FoundThing(name: 'Stripe', evidence: [Evidence(path: 'frontend/src/pay.ts', detail: 'AI')])],
+        ),
+        _shopConfig,
+      );
+      expect(d.arrows.where((a) => a.to == 'db:Redis' || a.to == 'ext:Stripe'), isEmpty);
+    });
+
+    test('근거 경로가 (AI) 여도 루트 폴더 상자에서 긋지 않는다', () {
+      final d = buildArchitecture(
+        withAi(
+          parts: [_part('.', PartRole.backend, const ['Node.js'], 'package.json')],
+          databases: const [FoundThing(name: 'Redis', evidence: [Evidence(path: '(AI)', detail: 'AI')])],
+        ),
+        null,
+      );
+      expect(d.arrows.where((a) => a.to == 'db:Redis'), isEmpty);
+    });
+
+    test('AI 근거로는 Compose 항목을 DB 상자에 잇지 않는다(이름에 ai 가 들어간 mail 등)', () {
+      const config = ProjectConfig(services: [ComposeService(id: 'mail', file: 'docker-compose.yml', services: ['mail'], ports: [1025])]);
+      final d = buildArchitecture(withAi(databases: const [FoundThing(name: 'Redis', evidence: [Evidence(path: 'docker-compose.yml', detail: 'AI')])]), config);
+      expect(d.boxes.singleWhere((b) => b.id == 'db:Redis').serviceIds, isEmpty);
+    });
+  });
+
   test('분석 결과가 비어 있으면 상자도 화살표도 없다', () {
     final d = buildArchitecture(ProjectAnalysis(analyzedAt: _at), _shopConfig);
     expect(d.boxes, isEmpty);

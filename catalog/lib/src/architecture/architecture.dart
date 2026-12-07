@@ -249,12 +249,12 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
     }
   }
 
-  // 2. 근거 파일이 부분 폴더 안에 있으면 부분 → DB·외부 연결
+  // 2. 근거 파일이 부분 폴더 안에 있으면 부분 → DB·외부 연결. AI 가 댄 근거는 추정이라 쓰지 않는다.
   void byEvidence(String prefix, List<FoundThing> things) {
     for (final t in things) {
       for (final e in t.evidence) {
         final file = _norm(e.path);
-        if (_isCompose(file)) continue;
+        if (_isCompose(file) || _isAi(e)) continue;
         if (_deepestPart(file, parts) case final p?) add('part:$p', '$prefix:${t.name}', ArrowWhy.evidence);
       }
     }
@@ -276,7 +276,7 @@ String? _label(ArchBox from, ArchBox to, ProjectAnalysis analysis) {
   // 그 부분 폴더 안에서 찾은 근거만 본다
   final inside = [
     for (final e in to.evidence)
-      if (!_isCompose(e.path) && _inPart(_norm(e.path), from.path!)) e,
+      if (!_isCompose(e.path) && !_isAi(e) && _inPart(_norm(e.path), from.path!)) e,
   ];
   if (inside.isEmpty) return null;
   if (to.kind == ArchKind.external) return inside.any((e) => !e.path.contains('.env')) ? 'SDK' : null;
@@ -306,11 +306,11 @@ String? _boxOfService(ServiceConfig s, List<({String path, ProjectPart part})> p
       return parts.any((p) => p.path == dir) ? 'part:$dir' : null;
     case ComposeService(:final id, :final services):
       final names = {id, ...services}.map((n) => n.toLowerCase()).toSet();
-      // 같은 Compose 파일의 DB 근거
+      // 같은 Compose 파일의 DB 근거. AI 가 댄 근거(단서 `AI`)는 서비스·이미지를 담지 않아 쓰지 않는다.
       final composeDbs = [
         for (final db in databases)
           for (final e in db.evidence)
-            if (e.detail != null && _isCompose(e.path) && _norm(e.path) == _norm(s.file)) (db: db.name, detail: composeDbDetail(e.detail!)),
+            if (e.detail != null && !_isAi(e) && _isCompose(e.path) && _norm(e.path) == _norm(s.file)) (db: db.name, detail: composeDbDetail(e.detail!)),
       ];
       // 근거에 적힌 서비스 이름과 같으면 그 DB(예: db: mysql:8 → db). 이름이 DB 종류와 상관없어도 잇는다.
       for (final c in composeDbs) {
@@ -331,6 +331,9 @@ String? _boxOfService(ServiceConfig s, List<({String path, ProjectPart part})> p
       return null;
   }
 }
+
+/// AI-01([AI로 더 파악하기])이 더한 근거. 단서가 `AI` 다. 파일을 보고 추정한 것이라 확실한 근거가 아니다(FR-24: 화살표는 근거가 확실할 때만).
+bool _isAi(Evidence e) => e.detail == 'AI';
 
 /// Compose 로 찾은 DB 근거의 단서(`db: mysql:8`)를 서비스 이름과 이미지로 나눈다.
 /// 예전에 저장한 분석은 이미지뿐(`mysql:8`)이라 [service] 가 null 이다. 이미지 이름에는 `: `(쌍점 뒤 빈칸)가 없다.
