@@ -8,6 +8,7 @@ import '../env/cli_location.dart';
 import '../env/env_file.dart';
 import '../fix/fix_recipe.dart';
 import '../fix/fix_runner.dart';
+import '../fix/running_fixes.dart';
 import 'env_change_view.dart';
 import 'env_file_panel.dart';
 import 'fix_dialogs.dart';
@@ -30,6 +31,7 @@ class EnvTab extends StatefulWidget {
     this.onProblems,
     this.recorded = const Stream.empty(),
     this.fixRunner = runFixCommands,
+    this.fixes,
     this.hasCli = _hasCli,
     this.fixOs,
   });
@@ -54,6 +56,9 @@ class EnvTab extends StatefulWidget {
 
   /// "마지막 성공 환경"을 새로 저장한 프로젝트 ID. 받으면 달라진 것을 다시 비교한다.
   final Stream<String> recorded;
+
+  /// 도는 중인 [설치하기]·[버전 바꾸기].
+  final RunningFixes? fixes;
 
   /// [설치하기]·[버전 바꾸기] 명령을 실행한다.
   final FixRunner fixRunner;
@@ -89,10 +94,9 @@ class _EnvTabState extends State<EnvTab> {
   /// [환경 다시 점검]을 눌러 점검하는 중(빨리 끝나도 잠깐은 보이게).
   var _rechecking = false;
   StreamSubscription<RunEvent>? _events;
-  /// 도구 이름 → 설치·바꾸는 중 버튼 글자.
-  final _fixing = <String, String>{};
-  /// 도구 이름 → 고치기가 실패했거나 끝났는데 아직 못 찾을 때 그 줄에 보여 줄 말.
-  final _fixNotes = <String, String>{};
+  late final RunningFixes _fixes = widget.fixes ?? RunningFixes();
+  /// 지난번 알림 때 돌던 도구. 여기서 빠지면 끝난 것이라 다시 점검한다.
+  var _wasFixing = <String>{};
   var _refreshingPorts = false;
   /// 확인하는 중에 알림이 와서, 지금 확인이 끝나면 한 번 더 봐야 한다.
   var _portsStale = false;
@@ -102,6 +106,8 @@ class _EnvTabState extends State<EnvTab> {
   @override
   void initState() {
     super.initState();
+    _wasFixing = {..._fixes.running.keys};
+    _fixes.addListener(_onFixes);
     unawaited(_load());
     // 항목 상태가 바뀌면(앱을 켠 뒤 실행 기록을 되찾을 때, 다른 화면에서 시작·중지할 때) 포트 표만 다시 그린다.
     _events = widget.runner.events.listen((e) {
@@ -112,6 +118,7 @@ class _EnvTabState extends State<EnvTab> {
 
   @override
   void dispose() {
+    _fixes.removeListener(_onFixes);
     unawaited(_events?.cancel());
     unawaited(_recorded?.cancel());
     super.dispose();
@@ -169,7 +176,18 @@ class _EnvTabState extends State<EnvTab> {
         changes: _changes?.length ?? 0,
       ));
 
+  /// 설치·바꾸기가 시작하거나 끝났다. 끝난 것이 있으면 새 버전을 읽는다.
+  void _onFixes() {
+    if (!mounted) return;
+    final now = {..._fixes.running.keys};
+    final done = _wasFixing.difference(now).isNotEmpty;
+    _wasFixing = now;
+    setState(() {});
+    if (done) unawaited(_load());
+  }
+
   Future<void> _load() async {
+    if (!mounted) return; // 오래 걸리는 일을 기다린 사이에 화면이 닫혔을 수 있다(#258)
     setState(() => _loading = true);
     final ProjectConfig? config;
     final String folder;
@@ -490,7 +508,7 @@ class _EnvTabState extends State<EnvTab> {
   /// 결과 칸 아래 [설치하기]·[버전 바꾸기](#88). 표에 없는 도구는 직접 설치 안내 한 줄.
   List<Widget> _fixCell(EnvCheckResult t) {
     final tool = _toolName(t);
-    final note = _fixNotes[tool];
+    final note = _fixNote(tool, t.status);
     final fixable = t.status == EnvStatus.notInstalled || t.status == EnvStatus.versionMismatch;
     final noteText = note == null ? null : Text(note, style: TextStyle(fontSize: 12, color: C.bad.$2));
     if (!fixable) return [?noteText];
@@ -501,14 +519,24 @@ class _EnvTabState extends State<EnvTab> {
       ?noteText,
       Padding(
         padding: const EdgeInsets.only(top: 4),
-        child: _fixing.containsKey(tool)
-            ? _doing(_fixing[tool]!)
+        child: _fixes.running.containsKey(tool)
+            ? _doing(_fixes.running[tool]!)
             : Btn(install ? '설치하기' : '버전 바꾸기',
                 icon: install ? Icons.download_rounded : Icons.swap_horiz_rounded,
                 small: true,
-                onPressed: _loading || _fixing.isNotEmpty ? null : () => _fix(t)),
+                onPressed: _loading || _fixes.running.isNotEmpty ? null : () => _fix(t)),
       ),
     ];
+  }
+
+  /// 마지막 설치·바꾸기가 실패했거나, 끝났는데 아직 못 찾을 때 그 줄에 보여 줄 말.
+  String? _fixNote(String tool, EnvStatus status) {
+    final done = _fixes.finished(tool);
+    if (done == null || status == EnvStatus.passed) return null;
+    final r = done.result;
+    if (!r.ok) return '${commandLine(r.failed!)} 이(가) 실패했어요${r.output.isEmpty ? '.' : ': ${r.output}'}';
+    // Windows 는 설치로 바뀐 PATH 가 이미 떠 있는 앱에는 적용되지 않는다.
+    return done.install && status == EnvStatus.notInstalled ? '설치는 끝났어요. 포폴링을 다시 켜야 찾을 수 있어요.' : null;
   }
 
   /// 누른 순간 도구 관리자가 있는지 보고 실행할 일을 정한다. 실행은 확인 창에서 [설치하기]·[바꾸기]를 눌렀을 때만.
@@ -521,29 +549,14 @@ class _EnvTabState extends State<EnvTab> {
         if (await showFixGuide(context, plan) && mounted) await _recheck();
       case RunFix(:final tool, :final install):
         if (!await confirmFix(context, plan) || !mounted) return;
-        setState(() {
-          _fixing[tool] = install ? '설치하는 중…' : '바꾸는 중…';
-          _fixNotes.remove(tool);
-        });
-        FixRunResult r;
-        try {
-          r = await widget.fixRunner(plan.commands);
-        } catch (e) {
-          r = FixRunResult.failed(plan.commands.first, '$e');
-        }
-        await _load();
-        if (!mounted) return;
-        final still = _tools?.where((x) => _toolName(x) == tool).firstOrNull?.status;
-        setState(() {
-          _fixing.remove(tool);
-          if (!r.ok) {
-            _fixNotes[tool] = '${commandLine(r.failed!)} 이(가) 실패했어요${r.output.isEmpty ? '.' : ': ${r.output}'}';
-          } else if (install && still == EnvStatus.notInstalled) {
-            // Windows 는 설치로 바뀐 PATH 가 이미 떠 있는 앱에는 적용되지 않는다.
-            _fixNotes[tool] = '설치는 끝났어요. 포폴링을 다시 켜야 찾을 수 있어요.';
-          }
-        });
-        if (r.ok) _say(install ? '$tool을(를) 설치했어요' : '$tool 버전을 바꿨어요');
+        // 알림 창구는 앱에 하나라서 미리 잡아 두면, 설치가 끝날 때 다른 화면에 있어도 알릴 수 있다.
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final r = await _fixes.run(tool, install: install, commands: plan.commands, runner: widget.fixRunner);
+        if (messenger == null || !messenger.mounted) return;
+        messenger.showSnackBar(SnackBar(
+            content: Text(r.ok
+                ? (install ? '$tool을(를) 설치했어요' : '$tool 버전을 바꿨어요')
+                : '$tool ${install ? '설치' : '버전 바꾸기'}에 실패했어요. 환경 점검 탭에서 확인해 주세요')));
     }
   }
 

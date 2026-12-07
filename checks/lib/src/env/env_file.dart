@@ -104,7 +104,8 @@ final class EnvCopyFailed extends EnvCopyResult {
 }
 
 /// [example] 을 [target] 으로 복사한다(둘 다 프로젝트 기준 경로). 이미 있으면 덮어쓰지 않는다.
-Future<EnvCopyResult> copyEnvExample(String folder, {required String example, required String target}) async {
+Future<EnvCopyResult> copyEnvExample(String folder,
+    {required String example, required String target, Future<void> Function(File file, List<int> bytes) write = _writeBytes}) async {
   final from = insidePath(folder, example);
   final to = insidePath(folder, target);
   if (from == null || to == null) return const EnvOutside();
@@ -119,7 +120,17 @@ Future<EnvCopyResult> copyEnvExample(String folder, {required String example, re
     if (await _exists(to)) return const EnvAlreadyExists();
     // exclusive: 그사이 누가 만들었으면 실패한다. 덮어쓰지 않으려고.
     await file.create(exclusive: true);
-    await file.writeAsBytes(bytes, flush: true);
+    try {
+      await write(file, bytes);
+    } on FileSystemException catch (e) {
+      // 방금 우리가 만든 파일이다. 빈 채로 두면 다음 점검에서 '있음'이 되어 앱이 빈 값으로 실행된다(#259).
+      try {
+        await file.delete();
+      } on FileSystemException {
+        // 못 지워도 실패라고는 알린다.
+      }
+      return EnvCopyFailed(e.osError?.message ?? e.message);
+    }
     return const EnvCopied();
   } on PathExistsException {
     return const EnvAlreadyExists();
@@ -128,6 +139,8 @@ Future<EnvCopyResult> copyEnvExample(String folder, {required String example, re
     return EnvCopyFailed(e.osError?.message ?? e.message);
   }
 }
+
+Future<void> _writeBytes(File file, List<int> bytes) async => file.writeAsBytes(bytes, flush: true);
 
 /// 프로젝트 기준 경로 [rel] 의 절대 경로. 절대 경로이거나 `..` 로 폴더 밖을 가리키면 null.
 String? insidePath(String folder, String rel) {
