@@ -1137,7 +1137,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
         for (final line in tail.skip(tail.lastIndexWhere((l) => l.startsWith('--- 시작 ')) + 1))
           if (exitCodeOf(line) == null && stripLogPrefix(line).trim().isNotEmpty) stripLogPrefix(line),
       ];
-      final error = lines.indexWhere(RegExp(r'Error|error:|Exception|ERR!').hasMatch);
+      final error = lines.indexWhere(errorLine.hasMatch);
       // 오류 줄이 끝에 가까우면(Python 등) 앞 줄까지 6줄을 채운다.
       final start = max(0, error < 0 ? lines.length - 6 : min(error, lines.length - 6));
       return lines.skip(start).take(6).toList();
