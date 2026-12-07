@@ -79,16 +79,15 @@ Future<FolderScan> scanFolder(String folderPath, {int maxFiles = 20000}) async {
   final root = Directory(folderPath);
   if (!await root.exists()) return result;
 
-  final rootIgnore = await _readText(File('${root.path}/.gitignore'));
-  if (rootIgnore != null) {
-    result.gitignoreHasEnv = GitignoreRules().withFile(rootIgnore).ignores('.env', isDir: false);
-  }
+  // 만난 .env 가 모두 빠지는지(#260). 하나도 못 만나면 어느 .gitignore 든 .env 를 빼는지로 답한다.
+  var envFound = false, envExposed = false, ruleForEnv = false;
 
   var seen = 0;
   Future<void> walk(Directory dir, String rel, GitignoreRules rules) async {
     if (result.truncated) return;
-    final ignoreText = rel.isEmpty ? rootIgnore : await _readText(File('${dir.path}/.gitignore'));
+    final ignoreText = await _readText(File('${dir.path}/.gitignore'));
     final here = ignoreText == null ? rules : rules.withFile(ignoreText, base: rel);
+    if (ignoreText != null && here.ignores(rel.isEmpty ? '.env' : '$rel/.env', isDir: false)) ruleForEnv = true;
 
     final List<FileSystemEntity> entries;
     try {
@@ -107,6 +106,10 @@ Future<FolderScan> scanFolder(String folderPath, {int maxFiles = 20000}) async {
         if (name == '.git' || _skipDirs.contains(name) || here.ignores(path, isDir: true)) continue;
         await walk(entity, path, here);
       } else if (entity is File) {
+        if (name == '.env') {
+          envFound = true;
+          if (!here.ignores(path, isDir: false)) envExposed = true;
+        }
         if (name == '.git' || _isEnvFile(name) || here.ignores(path, isDir: false)) continue;
         if (++seen > maxFiles) {
           result.truncated = true;
@@ -118,6 +121,7 @@ Future<FolderScan> scanFolder(String folderPath, {int maxFiles = 20000}) async {
   }
 
   await walk(root, '', GitignoreRules());
+  result.gitignoreHasEnv = envFound ? !envExposed : ruleForEnv;
   for (final c in _pickFiles(result._candidates)) {
     final file = await _readPicked(root, c);
     if (file != null) result._filesToSend.add(file);
