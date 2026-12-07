@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:popoling_core/contracts.dart';
 
+import 'src/process/flutter_devices.dart';
 import 'src/git/git_adapter.dart';
 import 'src/git/runner_file_history.dart';
 import 'src/github/github_ci.dart';
@@ -53,6 +54,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
     store: RuntimeStore(() async => File('${await data()}${Platform.pathSeparator}runtime.json')),
     git: git,
     env: () => app.read<EnvChecker>(),
+    mobile: FlutterDevices(environment: toolEnvironment),
   );
   app.provide<Orchestrator>(orchestrator);
   // 사용량 패널(FR-21). 항목이 켜져 있는 동안 2초마다 잰다.
@@ -102,6 +104,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
       tabs: app.tabs,
       panels: _tryRead<ProjectPanels>(app) ?? const ProjectPanels(),
       setupPanels: _tryRead<ProjectSetupPanels>(app) ?? const ProjectSetupPanels(),
+      rail: _tryRead<ProjectRail>(app),
       qa: _tryRead<QaRunner>(app),
       fileHistory: history,
       runFlow: runFlow,
@@ -114,6 +117,9 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
       endOutside: real ? orchestrator.endOutside : null,
       containsSelf: real ? orchestrator.containsSelf : null,
       dockerDown: real ? orchestrator.dockerDown : null,
+      hasMobile: real ? orchestrator.hasMobile : null,
+      deviceList: real ? orchestrator.deviceList : null,
+      selectDevice: real ? orchestrator.selectDevice : null,
     );
   });
   app.tab(ProjectTab(
@@ -161,7 +167,7 @@ Widget githubIntro(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widg
 /// 제목 줄의 [사용량](FR-21). 어느 화면에서든 포폴링 전체 사용량 카드를 연다.
 /// 데모 모드처럼 실행기가 가짜면 잴 프로세스가 없으니 붙이지 않는다.
 Widget usageTitle(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widget child) => switch (app.read<Orchestrator>()) {
-      RunnerOrchestrator() => UsageTitle(usage: app.read<UsageTracker>(), projects: app.read<ProjectRepository>(), navigatorKey: navigatorKey, child: child),
+      RunnerOrchestrator() => UsageTitle(usage: app.read<UsageTracker>(), projects: app.read<ProjectRepository>(), child: child),
       _ => child,
     };
 

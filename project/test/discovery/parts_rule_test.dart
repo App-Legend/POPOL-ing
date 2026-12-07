@@ -22,6 +22,13 @@ void main() {
     expect(parts[0].evidence.path, 'backend/build.gradle');
   });
 
+  test('Flutter 앱의 android 폴더는 Java 서버로 보지 않는다', () async {
+    await writeFiles(dir, {'pubspec.yaml': 'name: a\ndependencies:\n  flutter:\n    sdk: flutter\n', 'android/build.gradle.kts': ''});
+    final parts = await findParts(FolderReader(dir.path));
+    expect(parts.single.path, '.');
+    expect(parts.single.role, PartRole.app);
+  });
+
   test('루트에만 package.json(express) 이면 부분 하나, path 는 "."', () async {
     await writeFiles(dir, {'package.json': '{"dependencies":{"express":"4"}}'});
     final parts = await findParts(FolderReader(dir.path));
