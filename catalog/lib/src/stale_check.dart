@@ -20,12 +20,12 @@ String envProblemText(EnvCheckResult r) {
   };
   return switch (r.status) {
     EnvStatus.passed => '$name 통과',
-    EnvStatus.notInstalled => '$name 가 설치돼 있지 않아요',
+    EnvStatus.notInstalled => '$name 설치 안 됨',
     EnvStatus.versionMismatch => [
         '$name ${want ?? ''}'.trim(),
         '필요, 지금 ${r.foundVersion ?? '알 수 없음'}',
       ].join(' '),
-    EnvStatus.daemonNotRunning => '$name 가 꺼져 있어요',
+    EnvStatus.daemonNotRunning => '$name 꺼짐',
     EnvStatus.checkFailed => '$name 버전을 읽지 못했어요',
   };
 }
@@ -48,6 +48,6 @@ Future<StaleCheckResult> runStaleCheck(Project project, {required EnvChecker env
   final health = qa is FakeQaRunner ? '헬스체크(샘플)' : '헬스체크';
   if (run.failed > 0) return (ok: false, message: '실행은 됐지만 $health ${run.failed}개가 실패했어요.');
   final setup = run.needsSetup > 0 ? ', ${run.needsSetup}개는 설정 필요' : '';
-  if (run.passed == 0) return (ok: true, message: setup.isEmpty ? '지금도 실행돼요. $health할 주소는 없어요.' : '지금도 실행돼요. $health는 ${run.needsSetup}개 모두 설정 필요.');
+  if (run.passed == 0) return (ok: true, message: setup.isEmpty ? '지금도 실행돼요. 검사할 주소가 없어 $health는 건너뛰었어요.' : '지금도 실행돼요. $health는 ${run.needsSetup}개 모두 설정 필요.');
   return (ok: true, message: '지금도 실행돼요. $health ${run.passed}개 통과$setup.');
 }

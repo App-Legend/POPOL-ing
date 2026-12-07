@@ -222,7 +222,7 @@ void main() {
     expect(find.text(realLine), findsOneWidget, reason: '근거 칸은 AI 가 쓴 글이 아니라 실제 로그 줄');
     expect(find.text('Error: fake'), findsNothing);
     expect(find.text('환경 차이 · node 20.11.0 → 22.3.0'), findsOneWidget);
-    expect(find.text('해결 방법'), findsOneWidget);
+    expect(find.text('이렇게 해 보세요'), findsOneWidget);
     expect(find.text('1. npm install 을 다시 해 주세요.'), findsOneWidget);
     expect(find.text('분석 완료 · gemini-flash-latest'), findsOneWidget);
     expect(find.text('AI 결과는 틀릴 수 있어요. 근거(로그 줄, 검사 항목)를 확인한 뒤 판단해 주세요.'), findsOneWidget);
@@ -234,7 +234,7 @@ void main() {
     await analyze(tester);
     expect(find.text('원인 후보 · 가능성 있음'), findsOneWidget);
     expect(find.text('실패 이유 · 시작하자마자 종료됐어요 (종료 코드 1).'), findsOneWidget);
-    expect(find.text('해결 방법'), findsNothing);
+    expect(find.text('이렇게 해 보세요'), findsNothing);
   });
 
   testWidgets('Review 1: 로그에 남은 비밀값은 가리고 몇 곳인지 알린다', (tester) async {

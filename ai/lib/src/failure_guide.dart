@@ -58,28 +58,28 @@ FailureGuide failureGuide(ItemResult result) {
         actions: const [(GuideAction.start, '다시 켜기')],
       ),
     ToolMissing(:final tool) => FailureGuide(
-        what: '$tool 명령을 찾지 못해 $id을 시작하지 못했어요.',
+        what: '$tool 명령을 찾지 못해 $id 항목을 시작하지 못했어요.',
         evidence: ['필요한 도구: $tool', ...logs],
-        tryThis: '$tool을 설치하거나, 이미 설치했다면 PATH 에 들어 있는지 확인해 주세요. 필요한 버전은 환경 점검 탭에서 볼 수 있어요.',
+        tryThis: '필요한 도구($tool)를 설치해 주세요. 이미 설치했다면 터미널에서 $tool 명령이 실행되는지 확인해 주세요. 필요한 버전은 환경 점검 탭에서 볼 수 있어요.',
         actions: const [(GuideAction.openEnvTab, '환경 점검 탭 열기')],
       ),
     EnvFileMissing(:final path) => FailureGuide(
-        what: '$path 파일이 없어 $id을 시작하지 못했어요.',
+        what: '$path 파일이 없어 $id 항목을 시작하지 못했어요.',
         evidence: ['필요한 파일: $path', ...logs],
         tryThis: '환경 점검 탭의 [예시 파일 복사해서 만들기]로 예시 파일(.env.example 등)을 복사해 $path 를 만들고, 값은 팀원에게 따로 받아 채워 주세요.',
         actions: const [(GuideAction.openEnvTab, '환경 점검 탭 열기')],
       ),
     PortBusy(:final usage, owner: final mine?) => FailureGuide(
-        what: '${usage.port} 포트를 ${mine.projectId} / ${mine.serviceId}이 쓰고 있어서 $id을 시작하지 않았어요.',
+        what: '${usage.port} 포트를 ${mine.projectId} / ${mine.serviceId} 항목이 쓰고 있어서 $id 항목을 시작하지 않았어요.',
         evidence: ['포트 주인: ${mine.projectId} / ${mine.serviceId} (포폴링이 띄운 항목)', ...logs],
-        tryThis: '그 항목을 멈추고 $id을 시작하거나, 그 프로젝트로 가서 직접 정리해 주세요.',
+        tryThis: '그 항목을 멈추고 $id 항목을 시작하거나, 그 프로젝트로 가서 직접 정리해 주세요.',
         actions: [
           (GuideAction.stopOwnerAndStart, '${mine.projectId} / ${mine.serviceId} 중지하고 $id 시작'),
           (GuideAction.openOwner, '${mine.projectId}으로 이동'),
         ],
       ),
     PortBusy(:final usage) => FailureGuide(
-        what: '${usage.port} 포트를 다른 프로그램이 쓰고 있어서 $id을 시작하지 않았어요.',
+        what: '${usage.port} 포트를 다른 프로그램이 쓰고 있어서 $id 항목을 시작하지 않았어요.',
         evidence: [
           '포트 주인: ${[usage.processName ?? '알 수 없는 프로그램', if (usage.pid != null) '(PID ${usage.pid})'].join(' ')}, 포폴링이 띄우지 않은 프로그램',
           ...logs,
@@ -94,13 +94,13 @@ FailureGuide failureGuide(ItemResult result) {
         ],
       ),
     ReadyTimeout(:final timeout) => FailureGuide(
-        what: '$id이 ${timeout.inSeconds}초 안에 준비되지 않았어요. 프로그램은 아직 켜져 있어요.',
+        what: '$id 항목이 ${timeout.inSeconds}초 안에 준비되지 않았어요. 프로그램은 아직 켜져 있어요.',
         evidence: logs,
         tryThis: '로그를 보고 아직 시작 중인지 확인해 주세요. 원래 오래 걸린다면 설정 탭에서 준비 조건의 시간을 늘려 주세요.',
         actions: const [(GuideAction.stop, '끄기')],
       ),
     Crashed(:final exitCode) => FailureGuide(
-        what: '$id이 실행 중에 멈췄어요${code(exitCode)}.',
+        what: '$id 항목이 실행 중에 멈췄어요${code(exitCode)}.',
         evidence: logs,
         tryThis: '로그 마지막 줄에서 원인을 확인한 뒤 다시 켜 주세요.',
         actions: const [(GuideAction.start, '다시 켜기')],
@@ -171,7 +171,7 @@ class _FailureGuideCardState extends State<FailureGuideCard> {
         GuideAction.stop => await widget.runner.stop(item),
         GuideAction.openOwner || GuideAction.openEnvTab => throw StateError('위에서 처리'),
       };
-      if (result.outcome != ItemOutcome.ok) problem = result.reason ?? '${result.item.serviceId}을 처리하지 못했어요.';
+      if (result.outcome != ItemOutcome.ok) problem = result.reason ?? '${result.item.serviceId} 항목을 처리하지 못했어요.';
     } on PopolingException catch (e) {
       problem = e.message;
     } catch (_) {

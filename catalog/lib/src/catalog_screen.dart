@@ -48,7 +48,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   List<Project>? _projects;
   Map<String, RunInfo> _runs = const {};
   Object? _error;
-  late final StreamSubscription<List<Project>> _projectSub;
+  late StreamSubscription<List<Project>> _projectSub;
   late final StreamSubscription<Map<String, RunInfo>> _runSub;
 
   var _query = '';
@@ -87,6 +87,13 @@ class _CatalogScreenState extends State<CatalogScreen> {
     widget.layout?.load().then((p) {
       if (mounted) setState(() => _placements = p);
     });
+    _watchProjects();
+    // 실행 정보를 못 받으면 이전 값(처음엔 "실행 기록 없음")을 그대로 둔다.
+    _runSub = widget.runs.watchRunInfo().listen((runs) => setState(() => _runs = runs), onError: (Object _) {});
+  }
+
+  /// 프로젝트 목록을 구독한다. 읽기에 실패하면 [다시 불러오기]가 다시 부른다(#56).
+  void _watchProjects() {
     _projectSub = widget.projects.watchProjects().listen(
       (projects) => setState(() {
         _projects = projects;
@@ -94,8 +101,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
       }),
       onError: (Object e) => setState(() => _error = e),
     );
-    // 실행 정보를 못 받으면 이전 값(처음엔 "실행 기록 없음")을 그대로 둔다.
-    _runSub = widget.runs.watchRunInfo().listen((runs) => setState(() => _runs = runs), onError: (Object _) {});
+  }
+
+  void _reloadProjects() {
+    unawaited(_projectSub.cancel()); // 끝난 구독이라 기다리지 않는다
+    setState(() => _error = null);
+    _watchProjects();
   }
 
   @override
@@ -205,7 +216,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
               Text(projects == null ? '내 프로젝트' : '내 프로젝트  ${projects.length}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-              const Text("오래 실행하지 않은 프로젝트는 '오래됨'으로 표시돼요.", style: TextStyle(fontSize: 13.5, color: C.text2)),
+              const Text("90일 넘게 실행하지 않은 프로젝트는 '오래됨'으로 표시돼요.", style: TextStyle(fontSize: 13.5, color: C.text2)),
             ]),
           ),
           if (projects != null && projects.isNotEmpty) Btn('프로젝트 추가', primary: true, icon: Icons.add, onPressed: _addProject),
@@ -398,7 +409,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
           const Text('프로젝트 폴더를 고르면 실행 방법(popoling.yaml)을 찾아 불러와요. 없으면 실행 방법을 함께 적어요.',
               textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: C.text2)),
           Btn('프로젝트 폴더 고르기', primary: true, icon: Icons.add, onPressed: _addProject),
-          const Text('명령은 처음 실행할 때 목록을 보여주고 확인받은 뒤에만 실행해요.', style: TextStyle(fontSize: 13, color: C.muted)),
+          const Text('명령은 처음 실행할 때 목록을 보여 주고 확인받은 뒤에만 실행해요.', style: TextStyle(fontSize: 13, color: C.muted)),
         ]),
       );
 
@@ -407,7 +418,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
         border: C.bad.$2.withValues(alpha: 0.3),
         icon: Icons.error_outline,
         iconColor: C.bad.$2,
-        child: Text(error is PopolingException ? '프로젝트 목록을 읽지 못했어요. ${error.message}' : '프로젝트 목록을 읽지 못했어요.'),
+        child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text(error is PopolingException ? '프로젝트 목록을 읽지 못했어요. ${error.message}' : '프로젝트 목록을 읽지 못했어요.'),
+          Btn('다시 불러오기', small: true, onPressed: _reloadProjects),
+        ]),
       );
 
   /// 목록에서 빼기(FR-01). 폴더·설정 파일·실행 기록은 지우지 않는다.

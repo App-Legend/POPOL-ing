@@ -9,9 +9,9 @@ void main() {
   group('envProblemText (PR #114 리뷰 1)', () {
     test('무엇이 문제인지 항목마다 쓴다', () {
       expect(envProblemText(r(const CliRequirement('node', version: '>=18'), EnvStatus.versionMismatch, found: '16.20.0')), 'node 18 이상 필요, 지금 16.20.0');
-      expect(envProblemText(r(const CliRequirement('java'), EnvStatus.notInstalled)), 'java 가 설치돼 있지 않아요');
-      expect(envProblemText(r(const DockerRequirement(), EnvStatus.daemonNotRunning)), 'Docker 가 꺼져 있어요');
-      expect(envProblemText(r(const DockerRequirement(), EnvStatus.notInstalled)), 'Docker 가 설치돼 있지 않아요');
+      expect(envProblemText(r(const CliRequirement('java'), EnvStatus.notInstalled)), 'java 설치 안 됨');
+      expect(envProblemText(r(const DockerRequirement(), EnvStatus.daemonNotRunning)), 'Docker 꺼짐');
+      expect(envProblemText(r(const DockerRequirement(), EnvStatus.notInstalled)), 'Docker 설치 안 됨');
       expect(envProblemText(r(const CliRequirement('java'), EnvStatus.checkFailed)), 'java 버전을 읽지 못했어요');
       expect(envProblemText(r(const CliRequirement('node', version: '20.x'), EnvStatus.versionMismatch, found: '22.3.0')), 'node 20.x 필요, 지금 22.3.0');
     });
@@ -24,7 +24,7 @@ void main() {
       final runner = FakeOrchestrator(repo);
       final result = await runStaleCheck(SampleProjects.shopClone, env: FakeEnvChecker(dockerRunning: false), runner: runner, qa: FakeQaRunner(repo));
       expect(result.ok, isFalse);
-      expect(result.message, '환경 점검에서 막혀 실행하지 않았어요: node 가 설치돼 있지 않아요 · Docker 가 꺼져 있어요');
+      expect(result.message, '환경 점검에서 막혀 실행하지 않았어요: node 설치 안 됨 · Docker 꺼짐');
       expect(runner.stateOf(const ItemRef(projectId: 'shop-clone', serviceId: 'web')), isNot(ItemState.running));
     });
 

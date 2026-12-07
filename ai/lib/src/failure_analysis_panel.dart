@@ -105,7 +105,7 @@ class _FailureAnalysisPanelState extends State<FailureAnalysisPanel> {
               '원인 후보 · ${likelihoodLabel(c.likelihood)}: ${c.cause}',
               for (final line in c.logLines) '근거 로그: ${redactSecrets(line).text}',
               for (final e in c.envChanges) '환경 차이: ${envChangeLabel(e)}',
-              for (final (i, fix) in c.fixes.indexed) '해결 ${i + 1}. $fix',
+              for (final (i, fix) in c.fixes.indexed) '해 볼 것 ${i + 1}. $fix',
             ],
           ].join('\n'),
         ),
@@ -143,7 +143,7 @@ class _FailureAnalysisPanelState extends State<FailureAnalysisPanel> {
           for (final e in c.envChanges) Text('환경 차이 · ${envChangeLabel(e)}', style: label),
           if (c.reason) Text('실패 이유 · ${failureReasonText(widget.item)}', style: label),
           if (c.fixes.isNotEmpty) ...[
-            const Text('해결 방법', style: label),
+            const Text('이렇게 해 보세요', style: label),
             for (final (i, fix) in c.fixes.indexed) Text('${i + 1}. $fix', style: body),
           ],
         ]),

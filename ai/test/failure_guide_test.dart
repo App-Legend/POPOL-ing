@@ -72,7 +72,7 @@ void main() {
   group('failureGuide (기획서 §8)', () {
     test('포트를 내 다른 항목이 쓰면 그 항목 중지하고 시작·그 프로젝트로 이동', () {
       final g = failureGuide(failed(const PortBusy(PortInUse(5173, pid: 4242, processName: 'node'), owner: owner)));
-      expect(g.what, '5173 포트를 shop-clone / web이 쓰고 있어서 web을 시작하지 않았어요.');
+      expect(g.what, '5173 포트를 shop-clone / web 항목이 쓰고 있어서 web 항목을 시작하지 않았어요.');
       expect(labels(g), ['shop-clone / web 중지하고 web 시작', 'shop-clone으로 이동']);
     });
 
@@ -89,25 +89,26 @@ void main() {
 
     test('도구 없음은 필요한 도구를 근거로', () {
       final g = failureGuide(failed(const ToolMissing('java')));
-      expect(g.what, 'java 명령을 찾지 못해 web을 시작하지 못했어요.');
+      expect(g.what, 'java 명령을 찾지 못해 web 항목을 시작하지 못했어요.');
+      expect(g.tryThis, isNot(contains('PATH')), reason: '#56 설명 없는 전문용어를 쓰지 않는다');
       expect(g.evidence.first, '필요한 도구: java');
     });
 
     test('.env 없음은 경로만 보이고 값은 없다', () {
       final g = failureGuide(failed(const EnvFileMissing('api/.env')));
-      expect(g.what, 'api/.env 파일이 없어 web을 시작하지 못했어요.');
+      expect(g.what, 'api/.env 파일이 없어 web 항목을 시작하지 못했어요.');
       expect(g.tryThis, contains('값'));
     });
 
     test('준비 시간 초과는 [끄기]', () {
       final g = failureGuide(failed(const ReadyTimeout(Duration(seconds: 60))));
-      expect(g.what, 'web이 60초 안에 준비되지 않았어요. 프로그램은 아직 켜져 있어요.');
+      expect(g.what, 'web 항목이 60초 안에 준비되지 않았어요. 프로그램은 아직 켜져 있어요.');
       expect(labels(g), ['끄기']);
     });
 
     test('실행 중 멈춤은 종료 코드와 [다시 켜기]', () {
       final g = failureGuide(failed(const Crashed(exitCode: 137, evidence: ['Killed'])));
-      expect(g.what, 'web이 실행 중에 멈췄어요 (종료 코드 137).');
+      expect(g.what, 'web 항목이 실행 중에 멈췄어요 (종료 코드 137).');
       expect(g.evidence, contains('Killed'));
       expect(labels(g), ['다시 켜기']);
     });
@@ -148,7 +149,7 @@ void main() {
 
     testWidgets('API 키 없이도 무슨 일·근거·이렇게 해 보세요가 보인다', (tester) async {
       await show(tester, const ToolMissing('java'), RecordingRunner());
-      expect(find.text('java 명령을 찾지 못해 web을 시작하지 못했어요.'), findsOneWidget);
+      expect(find.text('java 명령을 찾지 못해 web 항목을 시작하지 못했어요.'), findsOneWidget);
       expect(find.text('근거'), findsOneWidget);
       expect(find.text('이렇게 해 보세요'), findsOneWidget);
     });
