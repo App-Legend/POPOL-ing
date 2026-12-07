@@ -45,7 +45,7 @@ class SystemPortProbe implements PortProbe {
     return now;
   }
 
-  /// 루프백과 모든 주소에 잠깐 열어 본다. 둘 중 하나라도 이미 쓰고 있으면 실패한다.
+  /// 루프백과 모든 주소(IPv4·IPv6)에 잠깐 열어 본다. 하나라도 이미 쓰고 있으면 실패한다.
   Future<PortUsage> _tryBind(int port) async {
     for (final address in [InternetAddress.loopbackIPv4, InternetAddress.anyIPv4]) {
       try {
@@ -55,7 +55,20 @@ class SystemPortProbe implements PortProbe {
         return PortInUse(port);
       }
     }
+    for (final address in [InternetAddress.loopbackIPv6, InternetAddress.anyIPv6]) {
+      // IPv6 가 없는 컴퓨터에서도 여는 데 실패하므로, 빈 포트로도 열리는 주소일 때만 사용 중으로 본다.
+      if (!await _canBind(address, port) && await _canBind(address, 0)) return PortInUse(port);
+    }
     return PortFree(port);
+  }
+
+  Future<bool> _canBind(InternetAddress address, int port) async {
+    try {
+      await (await ServerSocket.bind(address, port, v6Only: true)).close();
+      return true;
+    } on SocketException {
+      return false;
+    }
   }
 
   @override

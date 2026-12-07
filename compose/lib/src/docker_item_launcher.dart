@@ -189,7 +189,12 @@ class DockerItemLauncher implements ItemLauncher {
         final cols = line.trim().split('\t');
         if (cols.length < 3 || !cols[0].startsWith(projectPrefix)) continue;
         if (!parsePublishedPorts(cols[2]).contains(port)) continue;
-        return await _itemFor(cols[0].substring(projectPrefix.length), cols[1]);
+        try {
+          final item = await _itemFor(cols[0].substring(projectPrefix.length), cols[1]);
+          if (item != null) return item;
+        } on Exception {
+          continue; // 이 후보의 프로젝트를 못 읽으면 다음 후보를 본다.
+        }
       }
       return null;
     } on Exception {
