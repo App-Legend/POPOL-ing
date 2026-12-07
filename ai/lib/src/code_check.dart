@@ -230,6 +230,14 @@ class CodeCheckStore {
     await _writing;
   }
 
+  /// [projectId] 의 검사 결과를 지운다(#222). 파일에서도 뺀다. 못 써도 예외를 내지 않는다([save] 와 같게).
+  Future<void> remove(String projectId) async {
+    final next = {...await load()}..remove(projectId);
+    _cache = next;
+    _writing = _writing.then((_) => _write(next));
+    await _writing;
+  }
+
   Future<Map<String, CodeCheckResult>> _read() async {
     try {
       final f = _file;

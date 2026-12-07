@@ -122,12 +122,35 @@ class AnalysisHistory {
   }
 
   Future<void> _add(AnalysisRecord record) async {
-    final next = [record, ...await list()].take(max).toList();
+    await _save([record, ...await list()].take(max).toList());
+    _changes.add(null);
+  }
+
+  /// [projectId] 의 기록 수. AI 검사 화면의 [검사 기록 지우기] 확인 창에 보여 준다(#222).
+  Future<int> count(String projectId) async => (await list()).where((r) => r.projectId == projectId).length;
+
+  /// [projectId] 의 기록만 지우고 지운 수를 돌려준다(#222). 다른 프로젝트 기록은 그대로 두고, 지울 게 없으면 파일을 건드리지 않는다.
+  Future<int> removeProject(String projectId) {
+    final done = _writing.then((_) => _removeProject(projectId));
+    _writing = done.then<void>((_) {}, onError: (Object _) {}); // 한 번 실패해도 다음 쓰기는 한다
+    return done;
+  }
+
+  Future<int> _removeProject(String projectId) async {
+    final all = await list();
+    final next = [for (final r in all) if (r.projectId != projectId) r];
+    if (next.length == all.length) return 0;
+    await _save(next);
+    _changes.add(null);
+    return all.length - next.length;
+  }
+
+  /// 임시 파일에 쓴 뒤 바꿔 끼운다. 쓰다 멈춰도 기존 기록이 깨지지 않게.
+  Future<void> _save(List<AnalysisRecord> records) async {
     final file = await _file();
     await file.parent.create(recursive: true);
     final temp = File('${file.path}.tmp');
-    await temp.writeAsString(jsonEncode([for (final r in next) r.toJson()]), flush: true);
+    await temp.writeAsString(jsonEncode([for (final r in records) r.toJson()]), flush: true);
     await temp.rename(file.path);
-    _changes.add(null);
   }
 }

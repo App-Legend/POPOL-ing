@@ -63,7 +63,37 @@ class CountingLlm implements LlmClient {
   }
 }
 
-Future<void> open(WidgetTester tester, {CodeCheckSource? source, LlmClient? client, CodeCheckStore? store}) async {
+/// 파일 없이 메모리에만 두는 분석 기록(위젯 테스트에서 파일 읽기·쓰기가 끝나지 않아서).
+class MemoryHistory extends AnalysisHistory {
+  MemoryHistory(this.records) : super(() async => throw StateError('파일을 쓰지 않는다'));
+
+  final List<AnalysisRecord> records;
+
+  @override
+  Future<List<AnalysisRecord>> list() async => [...records];
+
+  @override
+  Future<int> count(String projectId) async => records.where((r) => r.projectId == projectId).length;
+
+  @override
+  Future<int> removeProject(String projectId) async {
+    final before = records.length;
+    records.removeWhere((r) => r.projectId == projectId);
+    return before - records.length;
+  }
+}
+
+AnalysisRecord historyRecord(String projectId) => AnalysisRecord(
+      kind: AnalysisKind.failure,
+      projectId: projectId,
+      serviceId: 'web',
+      title: '포트가 겹쳐요',
+      sentSummary: 'web 로그(비밀값 가림)',
+      at: DateTime(2026, 12, 6),
+      outcome: AnalysisOutcome.received,
+    );
+
+Future<void> open(WidgetTester tester, {CodeCheckSource? source, LlmClient? client, CodeCheckStore? store, AnalysisHistory? history}) async {
   tester.view.physicalSize = const Size(1400, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -75,6 +105,7 @@ Future<void> open(WidgetTester tester, {CodeCheckSource? source, LlmClient? clie
       client: client ?? CountingLlm(),
       store: store ?? CodeCheckStore.memory(),
       source: source,
+      history: history,
       clock: () => now,
     ),
   ));
@@ -122,6 +153,43 @@ void main() {
     expect(find.text('보낸 것: 고른 파일 2개 · 가린 비밀값 1개 · gemini-flash-latest · 11/28 15:04'), findsOneWidget);
     expect(find.textContaining('점수는 매기지 않아요'), findsOneWidget);
     expect((await store.load())['my-team-project']!.countsLabel, '위험 1 · 주의 1 · 좋음 1');
+  });
+
+  testWidgets('#222 [검사 기록 지우기]는 지울 것을 보여 주고, [취소]면 그대로, [기록 지우기]면 처음 상태로', (tester) async {
+    final store = CodeCheckStore.memory();
+    final sent = prepareCodeCheck(const [CodeCheckFile('README.md', '# x')], const {});
+    await store.save(parseCodeCheck(reply, projectId: 'my-team-project', at: now, model: 'm', sent: sent)!);
+    final history = MemoryHistory([historyRecord('my-team-project'), historyRecord('my-team-project'), historyRecord('shop-clone')]);
+    await open(tester, source: FakeSource(), store: store, history: history);
+    final row = find.byKey(const ValueKey('check-row-my-team-project'));
+    expect(find.descendant(of: row, matching: find.text('검사 기록 없음 · 검사 전')), findsNothing, reason: '첫 프로젝트(my-team-project)는 검사함');
+
+    await tester.tap(btn('검사 기록 지우기'));
+    await tester.pumpAndSettle();
+    expect(find.text('my-team-project의 AI 검사 기록을 지울까요?'), findsOneWidget);
+    expect(find.textContaining('AI 검사 결과(11/28 15:04 · '), findsOneWidget);
+    expect(find.textContaining('이 프로젝트의 AI 분석 기록 2건'), findsOneWidget);
+    expect(find.textContaining('프로젝트 폴더와 설정 파일은 그대로'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, '취소'));
+    await tester.pumpAndSettle();
+    expect((await store.load()).containsKey('my-team-project'), isTrue);
+    expect(history.records, hasLength(3));
+
+    await tester.tap(btn('검사 기록 지우기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '기록 지우기'));
+    await tester.pumpAndSettle();
+    expect((await store.load()).containsKey('my-team-project'), isFalse);
+    expect(history.records.map((r) => r.projectId), ['shop-clone'], reason: '다른 프로젝트 기록은 그대로');
+    expect(find.text('기록을 지웠어요.'), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('검사 기록 없음 · 검사 전')), findsOneWidget);
+    expect(btn('AI 검사 시작'), findsOneWidget, reason: '처음 상태로 돌아간다');
+    expect(btn('검사 기록 지우기'), findsNothing, reason: '지울 기록이 없으면 버튼도 없다');
+  });
+
+  testWidgets('#222 검사한 적 없는 프로젝트에는 [검사 기록 지우기]가 없다', (tester) async {
+    await open(tester, source: FakeSource());
+    expect(btn('검사 기록 지우기'), findsNothing);
   });
 
   testWidgets('규칙 검사가 짚은 줄도 확인 창에서 가려 보낸다', (tester) async {
