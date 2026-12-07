@@ -44,11 +44,14 @@ class FieldRunner {
 ///
 /// 그림만으로 구분하지 않게 이름표에 상태 글자를 함께 쓴다.
 class FieldPanel extends StatefulWidget {
-  const FieldPanel({super.key, required this.lineup, this.narrow = false, this.onOpen, this.width = defaultWidth, this.onWidthChanged});
+  const FieldPanel({super.key, required this.lineup, this.narrow = false, this.onOpen, this.width = defaultWidth, this.onWidthChanged, this.extraActions = const []});
 
   static const defaultWidth = 300.0;
   static const minWidth = 240.0;
   static const maxWidth = 420.0;
+
+  /// 접으면 운동장 아이콘 아래에, 펼치면 머리 오른쪽(숨기기 앞)에 놓을 버튼들(예: 프로젝트 화면의 폴더 아이콘).
+  final List<Widget> extraActions;
 
   /// 레인·벤치의 캐릭터를 누르면 그 프로젝트 ID 로 부른다. null 이면 누를 수 없다.
   final void Function(String projectId)? onOpen;
@@ -130,11 +133,14 @@ class _FieldPanelState extends State<FieldPanel> {
         color: const Color(0xFF1C1E24),
         alignment: Alignment.topCenter,
         padding: const EdgeInsets.only(top: 6),
-        child: IconButton(
-          tooltip: '운동장 보기',
-          onPressed: () => _setHidden(false),
-          icon: const Icon(Icons.chevron_left, size: 18, color: C.navMuted),
-        ),
+        child: Column(mainAxisSize: MainAxisSize.min, spacing: 4, children: [
+          IconButton(
+            tooltip: '운동장 보기',
+            onPressed: () => _setHidden(false),
+            icon: const Icon(Icons.stadium_outlined, size: 20, color: C.navMuted),
+          ),
+          ...widget.extraActions,
+        ]),
       );
     }
     final lanes = widget.lineup.lanes.take(fieldLaneCount).toList();
@@ -157,6 +163,7 @@ class _FieldPanelState extends State<FieldPanel> {
                 TextSpan(text: '· 실시간', style: TextStyle(color: C.navMuted)),
               ]), style: TextStyle(fontSize: 13, color: Color(0xFFE6E8EC))),
             ),
+            ...widget.extraActions,
             IconButton(
               tooltip: '운동장 숨기기',
               onPressed: () => _setHidden(true),

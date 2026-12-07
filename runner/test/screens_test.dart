@@ -306,7 +306,7 @@ void main() {
     setUp(() => projects = FakeProjectRepository.withSamples());
 
     DashboardScreen dashboard(Orchestrator runner,
-            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, int? Function(ItemRef)? externalPid, bool Function(ItemRef)? outsideCompose, Future<void> Function(String)? checkExternal, Future<OutsideEnd> Function(ItemRef, {bool force})? endOutside, Future<bool> Function(ItemRef)? containsSelf, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa, Future<void> Function(String)? openFolder}) =>
+            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, int? Function(ItemRef)? externalPid, bool Function(ItemRef)? outsideCompose, Future<void> Function(String)? checkExternal, Future<OutsideEnd> Function(ItemRef, {bool force})? endOutside, Future<bool> Function(ItemRef)? containsSelf, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa, ProjectRail? rail}) =>
         DashboardScreen(
           projectId: id,
           projects: projects,
@@ -328,7 +328,7 @@ void main() {
           endOutside: endOutside,
           containsSelf: containsSelf,
           dockerDown: dockerDown,
-          openFolder: openFolder ?? (_) async {},
+          rail: rail,
         );
 
     testWidgets('단축키: Cmd R 은 새로고침(전체 실행 아님), Cmd . 전체 종료, 확인 창이 떠 있으면 동작하지 않는다 (AT-36)', (tester) async {
@@ -399,6 +399,30 @@ void main() {
       expect(fold.dx, closeTo(tester.getCenter(find.byType(MaterialApp)).dx, 400));
     });
 
+    testWidgets('넓은 창에서도 실행 버튼의 오른쪽 끝이 아래 본문 끝과 같다', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
+      tester.view.physicalSize = const Size(1800, 1600);
+      await tester.pumpAndSettle();
+      final body = tester.getTopRight(find.text('누르면 그 항목의 로그를 보여줘요')).dx;
+      expect(tester.getTopRight(tip('전체 실행')).dx, closeTo(body, 1));
+      await tester.tap(find.byKey(const ValueKey('fold-head')));
+      await tester.pumpAndSettle();
+      expect(tester.getTopRight(tip('전체 실행')).dx, closeTo(body, 1), reason: '접힘');
+    });
+
+    testWidgets('작은 창에서 운동장을 가장 넓게 펼쳐도 머리가 넘치지 않는다(접힘·펼침)', (tester) async {
+      tester.view.physicalSize = const Size(960, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final rail = ProjectRail(field: (context, extra, {open = false}) => SizedBox(width: 420, child: Column(children: extra)));
+      await tester.pumpWidget(MaterialApp(home: dashboard(FakeOrchestrator(projects), rail: rail)));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '펼침');
+      await tester.tap(find.byKey(const ValueKey('fold-head')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '접힘');
+    });
+
     testWidgets('실행 중이면 사각형 정지 아이콘, 아니면 재생 아이콘', (tester) async {
       final runner = FakeOrchestrator(projects);
       await pumpScreen(tester, dashboard(runner));
@@ -410,14 +434,61 @@ void main() {
       expect(tip('전체 실행'), findsNothing);
     });
 
-    testWidgets('폴더 아이콘은 넓은 창에서 오른쪽 끝 띠에 있고 누르면 프로젝트 폴더를 연다', (tester) async {
-      final opened = <String>[];
-      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), openFolder: (f) async => opened.add(f)));
+    testWidgets('폴더 아이콘은 넓은 창에서 오른쪽 끝 띠에 있고 누르면 앱 안에서 파일 트리가 펼쳐진다', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('popoling-tree');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      Directory('${dir.path}/src').createSync();
+      File('${dir.path}/.env').writeAsStringSync('SECRET=1');
+      File('${dir.path}/README.md').writeAsStringSync('hi');
+      final p = await projects.getProject('my-team-project');
+      projects = FakeProjectRepository(projects: [Project(id: p.id, name: p.name, folderPath: dir.path, registeredAt: p.registeredAt, category: p.category, config: p.config)]);
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
       expect(find.byKey(const ValueKey('folder-rail')), findsOneWidget);
       expect(tester.getCenter(find.byKey(const ValueKey('open-folder'))).dx, greaterThan(1280 - 80));
+      // 폴더 읽기는 진짜 입출력이라 시계를 흉내 내는 곳 밖에서 기다린다
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const ValueKey('open-folder')));
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('file-tree')), findsOneWidget);
+      for (final name in ['src', '.env', 'README.md']) {
+        expect(find.text(name), findsOneWidget, reason: name);
+      }
+      expect(find.text('SECRET=1'), findsNothing, reason: '파일 내용은 읽지 않는다');
+      expect(find.byKey(const ValueKey('show-field')), findsOneWidget, reason: '파일 트리에서도 운동장 아이콘이 보인다');
+      await tester.tap(find.byKey(const ValueKey('file-tree-collapse')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('file-tree')), findsNothing);
+      expect(find.byKey(const ValueKey('open-folder')), findsOneWidget, reason: '접으면 아이콘 띠로');
+    });
+
+    testWidgets('파일 트리의 운동장 아이콘을 누르면 운동장이 펼친 채로 돌아온다', (tester) async {
+      final opens = <bool>[];
+      final rail = ProjectRail(
+        field: (context, extra, {open = false}) {
+          opens.add(open);
+          return Column(children: extra);
+        },
+      );
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), rail: rail));
       await tester.tap(find.byKey(const ValueKey('open-folder')));
-      await tester.pump();
-      expect(opened, [(await projects.getProject('my-team-project')).folderPath]);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('show-field')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('file-tree')), findsNothing);
+      expect(opens.first, isFalse, reason: '처음엔 접힘');
+      expect(opens.last, isTrue);
+    });
+
+    testWidgets('운동장이 있으면 접힌 운동장 아이콘 아래에 폴더 아이콘이 놓인다', (tester) async {
+      final rail = ProjectRail(
+        field: (context, extra, {open = false}) => Container(width: 40, color: const Color(0xFF1C1E24), child: Column(children: [const Icon(Icons.stadium_outlined), ...extra])),
+      );
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), rail: rail));
+      expect(find.byKey(const ValueKey('folder-rail')), findsNothing, reason: '운동장이 띠를 채운다');
+      expect(tester.getTopLeft(find.byKey(const ValueKey('open-folder'))).dy, greaterThan(tester.getBottomLeft(find.byIcon(Icons.stadium_outlined)).dy - 1));
     });
 
     // 창 최소 폭은 960(macOS minSize·Windows 최소 크기)이다. 그보다 좁은 창은 만들 수 없다.

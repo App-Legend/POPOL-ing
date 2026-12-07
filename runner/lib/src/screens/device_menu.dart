@@ -8,7 +8,10 @@ typedef DeviceList = ({List<MobileTarget> targets, MobileTarget? selected});
 
 /// 실행 버튼 옆의 기기 드롭다운. 모바일 앱이 없는 프로젝트에서는 아무것도 그리지 않는다.
 class DeviceMenu extends StatefulWidget {
-  const DeviceMenu({super.key, required this.applies, required this.load, required this.onSelect});
+  const DeviceMenu({super.key, required this.applies, required this.load, required this.onSelect, this.compact = false});
+
+  /// 좁은 머리에서는 옆 버튼과 같은 높이로 줄인다.
+  final bool compact;
 
   /// 모바일 앱이 있는가. 목록을 읽는 동안에도 칸을 보여 주려고 먼저 묻는다.
   final Future<bool> Function() applies;
@@ -69,13 +72,13 @@ class _DeviceMenuState extends State<DeviceMenu> {
         PopupMenuItem(onTap: _load, child: const Text('목록 새로고침')),
       ],
       child: Container(
-        height: 46,
+        height: widget.compact ? 36 : 46,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(border: Border.all(color: C.border), borderRadius: BorderRadius.circular(8)),
         child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
           const Icon(Icons.smartphone, size: 18),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 160),
+            constraints: BoxConstraints(maxWidth: widget.compact ? 100 : 160),
             child: Text(_loading ? '기기 확인 중' : list.selected?.name ?? '기기 없음', overflow: TextOverflow.ellipsis),
           ),
           const Icon(Icons.arrow_drop_down, size: 20),
