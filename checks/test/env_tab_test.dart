@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,7 @@ import 'package:popoling_checks/src/screens/env_tab.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_checks/src/env/env_file.dart';
+import 'package:popoling_checks/src/port_owner/docker_holder.dart';
 
 const _id = 'my-team-project';
 
@@ -354,6 +357,35 @@ void main() {
       expect(find.text(text), findsOneWidget, reason: text);
     }
     expect(find.textContaining('종료하고'), findsNothing);
+  });
+
+  testWidgets('밖의 Docker 는 컨테이너 이름을 보여 주고, 같은 compose 파일로 켠 것은 정상으로 센다(#265)', (tester) async {
+    final folder = Directory.systemTemp.createTempSync('popoling_env_outside_');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final file = '${folder.path}${Platform.pathSeparator}docker-compose.yml';
+    File(file).writeAsStringSync('services: {}');
+    projects = FakeProjectRepository(projects: [
+      Project(
+          id: _id,
+          name: _id,
+          folderPath: folder.path,
+          registeredAt: DateTime(2026, 12, 7),
+          config: const ProjectConfig(services: [ComposeService(id: 'db', file: './docker-compose.yml', services: ['db'], ports: [5432])])),
+    ]);
+    final ports = FakePortProbe(inUse: [const PortInUse(5432, processName: 'com.docker.backend.exe')]);
+    for (final (files, label, where) in [
+      ([file], '정상', 'Docker Desktop · shop-db-1 · 포폴링 밖에서 켜 둠 · 포폴링으로 켜려면 먼저 꺼 주세요'),
+      (['$file.other'], '사용 중', 'Docker Desktop · shop-db-1'),
+    ]) {
+      Future<DockerHolder?> docker(int port) async => (name: 'shop-db-1', composeProject: 'shop', service: 'db', composeFiles: files);
+      await pump(tester, EnvTab(key: UniqueKey(), projectId: _id, projects: projects, env: _PathChecker(), ports: ports,
+          runtime: FakeRuntimeQuery(), runner: FakeOrchestrator(projects), envFiles: const _NoEnvFiles(), docker: docker));
+      expect(find.text(label), findsOneWidget);
+      expect(find.text(where), findsOneWidget);
+      final count = await tester.runAsync(() => envProblemCount(
+          projectId: _id, projects: projects, env: _PathChecker(), ports: ports, runtime: FakeRuntimeQuery(), envFiles: const _NoEnvFiles(), docker: docker).first);
+      expect(count, label == '정상' ? 0 : 1);
+    }
   });
 
   testWidgets('Docker 항목이 켜져 있어도 포트를 밖의 Docker 가 쓰면 Docker 로 적고 [중지]는 없다(#237)', (tester) async {
