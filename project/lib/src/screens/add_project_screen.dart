@@ -23,6 +23,7 @@ class AddProjectScreen extends StatefulWidget {
     this.roots = const [],
     this.home,
     this.setup,
+    this.lastCommit,
   });
 
   /// 이 PC의 프로젝트 후보 찾기. 없거나 [roots] 가 비면 후보 목록을 숨긴다.
@@ -36,6 +37,9 @@ class AddProjectScreen extends StatefulWidget {
   final SetupController? setup;
 
   final ProjectRepository projects;
+
+  /// 확인 창에 보여 줄 popoling.yaml 의 마지막 커밋. 없거나 못 읽으면 커밋만 안 보인다.
+  final Future<FileCommit?> Function(String folderPath, String path)? lastCommit;
 
   /// 폴더 고르기 창. 닫으면 null.
   final Future<String?> Function() pickFolder;
@@ -125,7 +129,10 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
         return;
       }
       final services = preview.config?.services ?? const <ServiceConfig>[];
-      if (services.isNotEmpty && !await _confirm(services)) return;
+      if (services.isNotEmpty) {
+        final commit = await widget.lastCommit?.call(folder, FileProjectRepository.configFileName).catchError((Object _) => null);
+        if (!mounted || !await _confirm(services, commit)) return;
+      }
       _started(await widget.projects.addProject(folder, name: _name.text));
       if (mounted) _goHome();
     } on ProjectAlreadyRegisteredException catch (e) {
@@ -142,12 +149,13 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
     }
   }
 
-  Future<bool> _confirm(List<ServiceConfig> services) => confirmCommandsDialog(
+  Future<bool> _confirm(List<ServiceConfig> services, FileCommit? commit) => confirmCommandsDialog(
         context,
         title: '이 폴더의 명령을 확인해 주세요',
         message: '[전체 실행]을 누르면 아래 명령이 실행돼요. 직접 만든 설정이 아니면 내용을 꼭 확인해 주세요.',
         services: services,
         confirmLabel: '확인하고 등록',
+        note: commit == null ? null : configCommitNote(commit),
       );
 
   @override

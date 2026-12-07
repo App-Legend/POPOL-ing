@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:popoling_ai/ai.dart' as ai;
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
+import 'package:popoling_runner/runner.dart' show ComposeRebuild;
 
 /// 프로젝트 화면 안의 AI 자리(AI-02 실패 원인 분석, AI-03 헬스체크 요약, AI-05 CI 실패 원인 분석).
 ///
@@ -29,7 +30,16 @@ ProjectPanels projectPanels(AppRegistry app, {Future<void> Function(Uri url)? op
       danger: true,
       // 실행기가 준 원인으로 만든 실패 안내 카드(#89)를 먼저 보인다. AI 분석은 키가 없으면 "API 키 필요"만 나오기 때문.
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
-        ai.FailureGuideCard(item: item, runner: app.read<Orchestrator>(), ports: tryRead<PortProbe>()),
+        ai.FailureGuideCard(
+          item: item,
+          runner: app.read<Orchestrator>(),
+          ports: tryRead<PortProbe>(),
+          // 진짜 실행기만 [다시 빌드하고 시작]을 한다(#180). 데모 모드의 가짜 실행기면 버튼이 없다.
+          rebuild: switch (app.read<Orchestrator>()) {
+            final ComposeRebuild control => control.rebuildAndStart,
+            _ => null,
+          },
+        ),
         ai.FailureAnalysisPanel(
           item: item,
           run: run,

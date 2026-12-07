@@ -88,6 +88,14 @@ void main() {
     expect(edited, isTrue);
   });
 
+  testWidgets('못 찾은 폴더에 index.html 이 있으면 브라우저로 열 수 있다고 알린다 (#217)', (t) async {
+    analyzer.byFolder.clear();
+    File('${folder.path}/index.html').writeAsStringSync('<p>hi</p>');
+    await pump(t);
+    await t.pumpAndSettle();
+    expect(find.textContaining('브라우저로 바로 열기'), findsOneWidget);
+  });
+
   testWidgets('못 찾은 뒤 코드를 넣으면 [다시 분석]으로 실행 방법을 찾는다 (#217)', (t) async {
     analyzer.byFolder.clear(); // 빈 폴더로 등록해 '실행 방법 못 찾음' 이 저장된다
     await pump(t);

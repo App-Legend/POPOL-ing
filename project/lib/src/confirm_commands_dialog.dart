@@ -4,6 +4,14 @@ import 'package:popoling_core/ui.dart';
 
 import 'command_summary.dart';
 
+/// 명령을 확인받을 때 함께 보여 주는 popoling.yaml 의 마지막 커밋(기획서 §8).
+String configCommitNote(FileCommit c) {
+  // `%cI` 처럼 시간대가 붙은 값은 DateTime.parse 가 UTC 로 바꾸므로 이 컴퓨터 시간대로 되돌린다.
+  final t = c.committedAt.toLocal();
+  final at = '${t.month}/${t.day} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  return 'popoling.yaml 을 마지막으로 바꾼 커밋: ${c.shortHash} · ${c.subject} · ${c.author} · $at\n커밋하지 않은 변경은 반영되지 않아요. 위 명령은 지금 폴더에 있는 내용이에요.';
+}
+
 /// 실행될 명령을 보여 주고 확인받는 창(남이 만든 설정·앱이 찾은 명령, FR-13·FR-23). 기본(Enter)은 [취소].
 /// 확인 버튼을 누르면 true.
 Future<bool> confirmCommandsDialog(

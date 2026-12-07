@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:popoling_core/contracts.dart';
 
+import 'src/process/flutter_devices.dart';
 import 'src/git/git_adapter.dart';
 import 'src/git/runner_file_history.dart';
 import 'src/github/github_ci.dart';
@@ -30,6 +31,9 @@ import 'src/screens/usage_button.dart';
 import 'src/usage/compose_usage.dart';
 import 'src/usage/usage_tracker.dart';
 
+// app/ 이 실패 안내 카드(ai/)에 [다시 빌드하고 시작]을 넘길 때 쓴다(#180).
+export 'src/orchestrator/compose_rebuild.dart' show ComposeRebuild;
+
 /// 실행 제어의 화면(프로젝트 화면 `/dashboard`)과 구현([Orchestrator]·[RuntimeQuery]·[LogExcerpt]·[FileHistory])을 앱에 등록한다.
 ///
 /// 다른 기능의 구현([ProjectRepository]·[ItemLauncher]·[PortProbe]·[HttpProbe]·[RuntimeQuery])은 처음 쓸 때 꺼낸다.
@@ -50,6 +54,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
     store: RuntimeStore(() async => File('${await data()}${Platform.pathSeparator}runtime.json')),
     git: git,
     env: () => app.read<EnvChecker>(),
+    mobile: FlutterDevices(environment: toolEnvironment),
   );
   app.provide<Orchestrator>(orchestrator);
   // 사용량 패널(FR-21). 항목이 켜져 있는 동안 2초마다 잰다.
@@ -99,6 +104,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
       tabs: app.tabs,
       panels: _tryRead<ProjectPanels>(app) ?? const ProjectPanels(),
       setupPanels: _tryRead<ProjectSetupPanels>(app) ?? const ProjectSetupPanels(),
+      rail: _tryRead<ProjectRail>(app),
       qa: _tryRead<QaRunner>(app),
       fileHistory: history,
       runFlow: runFlow,
@@ -111,6 +117,9 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
       endOutside: real ? orchestrator.endOutside : null,
       containsSelf: real ? orchestrator.containsSelf : null,
       dockerDown: real ? orchestrator.dockerDown : null,
+      hasMobile: real ? orchestrator.hasMobile : null,
+      deviceList: real ? orchestrator.deviceList : null,
+      selectDevice: real ? orchestrator.selectDevice : null,
     );
   });
   app.tab(ProjectTab(
@@ -133,6 +142,11 @@ Future<void> openUrl(Uri url) => openInBrowser(url);
 /// 설정 파일을 OS 기본 프로그램으로 연다. `app/` 이 `project.register(openFile:)` 로 넘긴다(프로젝트 [설정] 탭의 [파일 열기]).
 Future<void> openFile(String path) => openFileWithDefaultApp(path);
 
+/// 등록 전 폴더의 파일을 마지막으로 바꾼 커밋. `app/` 이 `project.register(lastCommit:)` 로 넘긴다(등록 확인 창).
+/// 저장소가 아니거나 커밋된 적 없으면 null, 폴더 밖 경로는 [ArgumentError].
+Future<FileCommit?> lastCommitInFolder(String folderPath, String path) =>
+    RunnerFileHistory.inFolder(GitAdapter(environment: toolEnvironment), folderPath, path);
+
 /// 앱 설정의 'GitHub 연동' 칸(FR-20). `app/` 이 `AppSettingsPanels.github` 로 끼운다.
 Widget gitHubSettings(AppRegistry app) => GitHubSettings(ci: app.read<GitHubCi>());
 
@@ -153,7 +167,7 @@ Widget githubIntro(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widg
 /// 제목 줄의 [사용량](FR-21). 어느 화면에서든 포폴링 전체 사용량 카드를 연다.
 /// 데모 모드처럼 실행기가 가짜면 잴 프로세스가 없으니 붙이지 않는다.
 Widget usageTitle(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widget child) => switch (app.read<Orchestrator>()) {
-      RunnerOrchestrator() => UsageTitle(usage: app.read<UsageTracker>(), projects: app.read<ProjectRepository>(), navigatorKey: navigatorKey, child: child),
+      RunnerOrchestrator() => UsageTitle(usage: app.read<UsageTracker>(), projects: app.read<ProjectRepository>(), child: child),
       _ => child,
     };
 

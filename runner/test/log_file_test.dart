@@ -37,6 +37,11 @@ void main() {
     expect(text, 'x=**** y=****');
   });
 
+  test('색상 코드 같은 터미널 제어 문자는 지우고 대괄호 글자는 남긴다', () {
+    expect(stripAnsi('\x1B[32m\x1B[1mVITE\x1B[22m v5\x1B[39m ready'), 'VITE v5 ready');
+    expect(stripAnsi('\x1B]0;title\x07\x1B(B\x1B[2K[vite] 한글 [32m]'), '[vite] 한글 [32m]');
+  });
+
   test('줄마다 끝에 줄바꿈을 붙여 이어 쓴다', () async {
     await writeAll(['a', 'b']);
     await writeAll(['c']);

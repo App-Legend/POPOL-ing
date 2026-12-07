@@ -156,7 +156,7 @@ class DockerItemLauncher implements ItemLauncher {
         : {for (final o in outside) outside.length == 1 ? '' : '${o.service}  | ': ['logs', '--follow', '--tail', '$tail', o.name]};
     final processes = <Process>[];
     final lines = StreamController<String>();
-    final secrets = c.secrets;
+    final secrets = await c.secrets();
     try {
       var open = commands.length;
       for (final MapEntry(key: prefix, value: args) in commands.entries) {
@@ -318,7 +318,7 @@ class DockerItemLauncher implements ItemLauncher {
 
 /// 항목 하나에 대한 `docker compose -p popoling-<id> -f <file>` 명령.
 class _Compose {
-  _Compose(this._docker, this.project, this.service, String file)
+  _Compose(this._docker, this.project, this.service, this.file)
       : base = ['compose', '-p', '${DockerItemLauncher.projectPrefix}${project.id}', '-f', file];
 
   final DockerCli _docker;
@@ -326,14 +326,43 @@ class _Compose {
   final ComposeService service;
   final List<String> base;
 
-  /// 출력에서 가릴 `.env` 값. compose 는 프로젝트 폴더의 `.env` 를 읽는다.
-  late final List<String> secrets = readEnvValues('${project.folderPath}${Platform.pathSeparator}.env');
+  /// compose 파일의 절대 경로.
+  final String file;
+
+  Future<List<String>>? _secrets;
+
+  /// 출력에서 가릴 `.env` 값. 로그를 보거나 실패 안내를 만들 때만 읽고 한 번 저장해 둔다(시작·상태 확인마다 읽지 않는다).
+  ///
+  /// compose 는 **compose 파일이 있는 폴더**의 `.env` 를 읽고(프로젝트 맨 위가 아닐 수 있다), 서비스의 `env_file:` 도 읽는다.
+  /// 그래서 맨 위 `.env`, compose 파일 폴더의 `.env`, `env_file:` 이 가리키는 파일의 값을 모두 가린다.
+  Future<List<String>> secrets() => _secrets ??= _readSecrets();
+
+  Future<List<String>> _readSecrets() async {
+    final sep = Platform.pathSeparator;
+    final files = <String>{'${project.folderPath}$sep.env', '${File(file).parent.path}$sep.env'};
+    try {
+      // `env_file:` 경로는 compose 가 절대 경로로 알려 준다. 못 읽으면(옛 Compose·설정 오류) 위 두 파일만 쓴다.
+      final r = await _docker.run([...base, 'config', '--no-env-resolution', '--format', 'json'], workingDirectory: project.folderPath);
+      if (r.exitCode == 0) files.addAll(envFilePaths('${r.stdout}').where(_insideProject));
+    } on Exception {
+      // 확인하지 못해도 가리기는 계속한다.
+    }
+    return {for (final f in files) ...readEnvValues(f)}.toList();
+  }
+
+  /// 프로젝트 폴더 안의 파일인가. 밖의 파일은 읽지 않는다(CLAUDE.md "작업 폴더는 프로젝트 하위").
+  bool _insideProject(String path) {
+    String norm(Uri u) => Platform.isWindows ? u.path.toLowerCase() : u.path;
+    final root = norm(Directory(project.folderPath).absolute.uri.normalizePath());
+    return norm(File(path).absolute.uri.normalizePath()).startsWith(root);
+  }
 
   Future<ProcessResult> run(List<String> args, {required String action}) async {
     final r = await _docker.run([...base, ...args], workingDirectory: project.folderPath);
     if (r.exitCode != 0) {
       final lines = '${r.stderr}'.trim().split('\n');
       final tail = lines.length > DockerItemLauncher._outputLines ? lines.length - DockerItemLauncher._outputLines : 0;
+      final secrets = await this.secrets();
       final output = maskSecrets(lines.skip(tail).join('\n'), secrets);
       // 시작(up)할 때만 이미지 빌드·받기 실패를 나눈다(기획서 v1.8 §8). 멈출 때 등은 그대로 둔다.
       if (args.first == 'up') {
@@ -362,7 +391,7 @@ class _Compose {
     final general = 'Compose 를 $action 못했어요 (종료 코드 $exitCode).';
     // 가린 뒤에 자른다. 먼저 자르면 잘린 `.env` 값이 가려지지 않고 남는다.
     if (stderr.trim().isEmpty) return general;
-    final line = dockerErrorLine(maskSecrets(stderr, secrets));
+    final line = dockerErrorLine(maskSecrets(stderr, await secrets()));
     return line == null ? '$general\ncompose 파일 설정을 확인해 주세요.' : '$general\nDocker: $line';
   }
 
