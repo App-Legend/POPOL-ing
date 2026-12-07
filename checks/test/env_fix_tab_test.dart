@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_checks/src/env/env_file.dart';
 import 'package:popoling_checks/src/fix/fix_recipe.dart';
 import 'package:popoling_checks/src/fix/fix_runner.dart';
+import 'package:popoling_checks/src/fix/running_fixes.dart';
 import 'package:popoling_checks/src/screens/env_tab.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
@@ -43,7 +44,8 @@ void main() {
     ran = [];
   });
 
-  EnvTab tab(EnvChecker env, {FixRunner? runner, bool Function(String)? has}) => EnvTab(
+  EnvTab tab(EnvChecker env, {FixRunner? runner, bool Function(String)? has, RunningFixes? fixes}) => EnvTab(
+        fixes: fixes,
         projectId: _id,
         projects: projects,
         env: env,
@@ -98,6 +100,72 @@ void main() {
     ]);
     expect(find.text('20.18.0'), findsOneWidget);
     expect(find.text('버전 바꾸기'), findsNothing);
+  });
+
+  /// java [설치하기]를 눌러 확인까지 한 뒤, 설치가 도는 상태로 둔다.
+  Future<void> startInstall(WidgetTester tester) async {
+    await tester.tap(find.text('설치하기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '설치하기'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+  }
+
+  /// 환경 점검 탭을 닫고 다른 화면으로 간다(같은 앱이라 알림 창구는 그대로).
+  Future<void> leave(WidgetTester tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('다른 화면'))));
+    await tester.pump();
+  }
+
+  testWidgets('설치 중에 화면을 옮겨도 오류 없이, 끝나면 알림이 뜬다(#258)', (tester) async {
+    final gate = Completer<FixRunResult>();
+    await pump(tester, tab(_ScriptedChecker({'java': (EnvStatus.notInstalled, null)}), runner: (_) => gate.future));
+    await startInstall(tester);
+    await leave(tester);
+    gate.complete(const FixRunResult.ok());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.takeException(), isNull);
+    expect(find.text('java을(를) 설치했어요'), findsOneWidget);
+  });
+
+  testWidgets('화면을 옮긴 뒤 설치가 실패해도 알려 준다(#258)', (tester) async {
+    final gate = Completer<FixRunResult>();
+    await pump(tester, tab(_ScriptedChecker({'java': (EnvStatus.notInstalled, null)}), runner: (_) => gate.future));
+    await startInstall(tester);
+    await leave(tester);
+    gate.complete(const FixRunResult.failed(['winget', 'install', 'x'], 'No package found'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.takeException(), isNull);
+    expect(find.text('java 설치에 실패했어요. 환경 점검 탭에서 확인해 주세요'), findsOneWidget);
+  });
+
+  testWidgets('설치 중에 탭에 돌아오면 설치 중 표시가 그대로고, 끝나면 새로 점검한다(#258)', (tester) async {
+    final gate = Completer<FixRunResult>();
+    final fixes = RunningFixes();
+    final checker = _ScriptedChecker({'java': (EnvStatus.notInstalled, null)});
+    var runs = 0;
+    Future<FixRunResult> runner(List<List<String>> _) {
+      runs++;
+      return gate.future;
+    }
+
+    await pump(tester, tab(checker, runner: runner, fixes: fixes));
+    await startInstall(tester);
+    await leave(tester);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(child: tab(checker, runner: runner, fixes: fixes)))));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(find.text('설치하는 중…'), findsOneWidget);
+    expect(find.widgetWithText(Btn, '설치하기'), findsNothing, reason: '다시 눌러 같은 설치가 두 개 돌면 안 된다');
+    expect(runs, 1);
+
+    checker.tools['java'] = (EnvStatus.passed, '21.0.1');
+    gate.complete(const FixRunResult.ok());
+    await tester.pumpAndSettle();
+    expect(find.text('21.0.1'), findsOneWidget);
+    expect(find.text('설치하는 중…'), findsNothing);
   });
 
   testWidgets('실행하는 동안 그 줄은 진행 표시로 바뀌어 다시 누를 수 없다', (tester) async {
