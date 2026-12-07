@@ -85,7 +85,16 @@ void main() {
     expect(find.byKey(const ValueKey('arch-box-part:app')), findsOneWidget);
   });
 
-  testWidgets('AT-16: 앱을 열면 카테고리 선택 화면이 나온다', (tester) async {
+  testWidgets('AT-16: 앱은 개발 홈부터 연다', (tester) async {
+    final (:app, repo: _, runner: _) = setUpApp();
+    // app/ 의 main 은 '/home' 이 등록돼 있으면 거기서 시작한다(기획서 v1.4, 앱은 개발 홈부터).
+    expect(app.routes.containsKey('/home'), isTrue);
+    await openApp(tester, app, initialRoute: '/home');
+    expect(find.text('내 프로젝트  5'), findsOneWidget);
+    expect(find.text('어떤 포트폴리오를 관리할까요?'), findsNothing);
+  });
+
+  testWidgets('AT-16: 카테고리 선택 화면에 개발 카드와 프로젝트 수가 보인다', (tester) async {
     final (:app, repo: _, runner: _) = setUpApp();
     await openApp(tester, app);
     expect(find.text('어떤 포트폴리오를 관리할까요?'), findsOneWidget);

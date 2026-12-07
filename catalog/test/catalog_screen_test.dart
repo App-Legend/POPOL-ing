@@ -159,9 +159,10 @@ void main() {
   });
 
   group('#99 묶음·고정(FR-14)', () {
-    testWidgets('AT-35: 핀으로 고정하고 회사 묶음으로 옮기면 고정과 회사에 보인다', (tester) async {
+    testWidgets('AT-35: 핀으로 고정하고 회사 묶음으로 옮기면 고정과 회사에 보이고, popoling.yaml 은 그대로', (tester) async {
       final layout = HomeLayoutStore.memory();
-      await open(tester, layout: layout);
+      final repo = _SaveCountingRepository();
+      await open(tester, layout: layout, projects: repo);
       expect(find.text('고정'), findsNothing); // 고정한 게 없으면 고정 섹션은 숨긴다
       expect(find.text('묶음 없음'), findsOneWidget, reason: '묶음을 정하지 않은 프로젝트도 섹션으로 나눠 보인다');
 
@@ -182,6 +183,7 @@ void main() {
       expect(find.text('회사'), findsOneWidget);
       expect(find.text('묶음 없음'), findsOneWidget);
       expect((await layout.load())['weather-bot']!.group, HomeGroup.company);
+      expect(repo.saves, 0, reason: '묶음·고정은 앱 데이터에만 저장하고 팀과 나누는 popoling.yaml 은 건드리지 않는다');
     });
 
     testWidgets('저장해 둔 정리로 처음부터 나눠 보인다', (tester) async {
@@ -500,6 +502,19 @@ class _ThrowingOrchestrator extends FakeOrchestrator {
 
   @override
   Future<RunSummary> runAll(String projectId) async => throw StateError('실행기가 멈췄습니다');
+}
+
+/// 설정(popoling.yaml)을 몇 번 저장했는지 센다.
+class _SaveCountingRepository extends FakeProjectRepository {
+  _SaveCountingRepository() : super(projects: SampleProjects.all);
+
+  var saves = 0;
+
+  @override
+  Future<Project> updateProject(Project project) {
+    saves++;
+    return super.updateProject(project);
+  }
 }
 
 class _CountingCheck extends FakeOrchestrator implements OutsideRunCheck {
