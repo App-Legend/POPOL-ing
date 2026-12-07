@@ -96,7 +96,7 @@ enum ArrowWhy {
   /// 사용자가 화면을 연다
   entry,
 
-  /// `popoling.yaml` 의 `dependsOn`
+  /// `popoling.yaml` 의 `dependsOn`. 부분 → 부분만(시작 순서라 DB·외부 연결로는 긋지 않는다).
   dependsOn,
 
   /// DB·외부 연결의 근거 파일이 그 부분 폴더 안에 있다
@@ -121,8 +121,9 @@ class ArchDiagram {
   bool get isEmpty => boxes.every((b) => b.kind == ArchKind.user);
 }
 
-/// Compose 파일 이름. DB 를 정의할 뿐 쓰는 곳은 아니라 화살표 근거로 쓰지 않는다.
-const _composeFiles = {'compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'};
+/// Compose 파일 이름: 표준 이름과 이름 변형(`docker-compose.dev.yml`). 등록 분석(FR-23)이 읽는 파일과 같다.
+/// DB 를 정의할 뿐 쓰는 곳은 아니라 화살표 근거로 쓰지 않는다.
+final _composeFile = RegExp(r'^(?:docker-)?compose(?:\.[^/]+)?\.ya?ml$');
 
 /// 웹 요청(HTTP)을 받는 서버 프레임워크. 화면 → 이 백엔드는 `HTTP`.
 const _webServers = {'Spring Boot', 'Express', 'NestJS', 'FastAPI', 'Django', 'Flask', 'Next.js'};
@@ -237,12 +238,14 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
     add('user', c.id, ArrowWhy.entry);
   }
 
-  // 1. dependsOn
+  // 1. dependsOn: 부분 → 부분만. dependsOn 은 쓰는 관계가 아니라 시작 순서다.
+  //    규칙 분석(FR-23)은 내 컴퓨터에서 띄우는 항목을 모두 Compose 항목 뒤에 세워서, DB 로 그으면 화면 → DB 같은 틀린 선이 생긴다.
+  //    부분 → DB·외부 연결은 아래 근거 파일로만 긋는다.
   for (final s in services) {
     final from = serviceBox[s.id];
-    if (from == null) continue;
+    if (from == null || !from.startsWith('part:')) continue;
     for (final d in s.dependsOn) {
-      if (serviceBox[d] case final to?) add(from, to, ArrowWhy.dependsOn);
+      if (serviceBox[d] case final to? when to.startsWith('part:')) add(from, to, ArrowWhy.dependsOn);
     }
   }
 
@@ -302,20 +305,26 @@ String? _boxOfService(ServiceConfig s, List<({String path, ProjectPart part})> p
       final dir = _norm(cwd);
       return parts.any((p) => p.path == dir) ? 'part:$dir' : null;
     case ComposeService(:final id, :final services):
-      final names = {id, ...services}.map((n) => n.toLowerCase());
+      final names = {id, ...services}.map((n) => n.toLowerCase()).toSet();
+      // 같은 Compose 파일의 DB 근거
+      final composeDbs = [
+        for (final db in databases)
+          for (final e in db.evidence)
+            if (e.detail != null && _isCompose(e.path) && _norm(e.path) == _norm(s.file)) (db: db.name, detail: composeDbDetail(e.detail!)),
+      ];
+      // 근거에 적힌 서비스 이름과 같으면 그 DB(예: db: mysql:8 → db). 이름이 DB 종류와 상관없어도 잇는다.
+      for (final c in composeDbs) {
+        if (c.detail.service case final svc? when names.contains(svc.toLowerCase())) return 'db:${c.db}';
+      }
       // 부분 폴더 이름과 같은 Compose 서비스(예: backend)
       for (final p in parts) {
         if (p.path != '.' && names.contains(p.path.split('/').last.toLowerCase())) return 'part:${p.path}';
       }
-      // 서비스 이름에 DB 이미지 이름이 들어 있는 경우(예: mysql, my-postgres)
-      for (final db in databases) {
-        for (final e in db.evidence) {
-          final image = e.detail;
-          if (image == null || !_isCompose(e.path)) continue;
-          if (_norm(e.path) != _norm(s.file)) continue;
-          final base = image.split(':').first.split('/').last.toLowerCase();
-          if (base.isNotEmpty && names.any((n) => n.contains(base))) return 'db:${db.name}';
-        }
+      // 예전에 저장한 분석은 근거에 이미지뿐이다: 서비스 이름에 DB 이미지 이름이 들어 있으면(예: mysql, my-postgres)
+      for (final c in composeDbs) {
+        if (c.detail.service != null) continue;
+        final base = c.detail.image.split(':').first.split('/').last.toLowerCase();
+        if (base.isNotEmpty && names.any((n) => n.contains(base))) return 'db:${c.db}';
       }
       return null;
     case RemoteService():
@@ -323,7 +332,14 @@ String? _boxOfService(ServiceConfig s, List<({String path, ProjectPart part})> p
   }
 }
 
-bool _isCompose(String path) => _composeFiles.contains(_norm(path).split('/').last);
+/// Compose 로 찾은 DB 근거의 단서(`db: mysql:8`)를 서비스 이름과 이미지로 나눈다.
+/// 예전에 저장한 분석은 이미지뿐(`mysql:8`)이라 [service] 가 null 이다. 이미지 이름에는 `: `(쌍점 뒤 빈칸)가 없다.
+({String? service, String image}) composeDbDetail(String detail) {
+  final i = detail.indexOf(': ');
+  return i < 0 ? (service: null, image: detail) : (service: detail.substring(0, i), image: detail.substring(i + 2));
+}
+
+bool _isCompose(String path) => _composeFile.hasMatch(_norm(path).split('/').last.toLowerCase());
 
 bool _inPart(String file, String part) => part == '.' || file == part || file.startsWith('$part/');
 

@@ -101,6 +101,17 @@ void main() {
     expect(fe.dependsOn, ['db', 'backend']);
   });
 
+  test('하위 폴더(docker/)의 Compose 는 그 파일 폴더 기준으로 build 를 풀어, 그 폴더는 로컬로 또 띄우지 않는다', () async {
+    await writeFiles(dir, {
+      ...({...at38Files}..remove('docker-compose.yml')),
+      'docker/docker-compose.yml': 'services:\n  db:\n    image: mysql:8\n  api:\n    build: ../backend\n    depends_on: [db]\n',
+    });
+    final a = await analyze();
+    expect(a.services.map((s) => s.id), ['db', 'api', 'frontend']);
+    expect(compose(a, 'api').file, './docker/docker-compose.yml');
+    expect(a.databases.single.evidence.first.path, 'docker/docker-compose.yml');
+  });
+
   test('부분 폴더의 Compose 는 그 폴더 기준으로 build 를 보고, 쓸 수 없는 이름·확실하지 않은 포트는 고친다·뺀다', () async {
     await writeFiles(dir, {
       ...at38Files,

@@ -23,14 +23,19 @@ final _analysis = ProjectAnalysis(
     ProjectPart(path: 'backend', role: PartRole.backend, stack: ['Spring Boot'], evidence: Evidence(path: 'backend/build.gradle')),
   ],
   databases: const [
-    FoundThing(name: 'MySQL', evidence: [Evidence(path: 'docker-compose.yml', detail: 'mysql:8')]),
+    FoundThing(name: 'MySQL', evidence: [
+      Evidence(path: 'docker-compose.yml', detail: 'mysql: mysql:8'), // 분석기는 `서비스 이름: 이미지`로 남긴다
+      Evidence(path: 'backend/build.gradle', detail: 'mysql-connector-j'),
+    ]),
   ],
   analyzedAt: DateTime(2026, 12, 2, 9, 30),
 );
 
 class _Env {
-  _Env({ProjectAnalysis? analysis}) {
-    projects = FakeProjectRepository(projects: [_project]);
+  _Env({ProjectAnalysis? analysis, ProjectConfig config = _config}) {
+    projects = FakeProjectRepository(projects: [
+      Project(id: _project.id, name: _project.name, folderPath: _project.folderPath, registeredAt: _project.registeredAt, config: config),
+    ]);
     runner = FakeOrchestrator(projects);
     if (analysis != null) store.saved['shop'] = analysis;
   }
@@ -83,7 +88,7 @@ void main() {
     final db = t.getTopLeft(_box('db:MySQL')).dx;
     expect(front < back && back < db, isTrue);
     expect(find.descendant(of: _box('part:frontend'), matching: find.text('React')), findsOneWidget);
-    // 사용자 → web, web → api, api → mysql
+    // 사용자 → web, web → api(dependsOn), api → mysql(근거: backend/build.gradle 의 드라이버)
     expect(find.textContaining('화살표 3개'), findsOneWidget);
   });
 
@@ -176,7 +181,27 @@ void main() {
     await t.pumpAndSettle();
 
     expect(find.text('docker-compose.yml'), findsOneWidget);
-    expect(find.text('mysql:8'), findsOneWidget);
+    expect(find.text('mysql: mysql:8'), findsOneWidget, reason: 'Compose 근거는 서비스 이름: 이미지');
+  });
+
+  testWidgets('Compose 서비스 이름이 db 여도(근거: db: mysql:8) DB 상자에 상태·포트가 붙고, 부제목은 이미지만', (t) async {
+    const config = ProjectConfig(services: [
+      ComposeService(id: 'db', file: 'docker-compose.yml', services: ['db'], ports: [3306]),
+      ProcessService(id: 'api', command: ['gradlew', 'bootRun'], cwd: 'backend', ports: [8080], dependsOn: ['db']),
+    ]);
+    final analysis = ProjectAnalysis(
+      parts: _analysis.parts,
+      databases: const [
+        FoundThing(name: 'MySQL', evidence: [Evidence(path: 'docker-compose.yml', detail: 'db: mysql:8')]),
+      ],
+      analyzedAt: DateTime(2026, 12, 2),
+    );
+    final env = _Env(analysis: analysis, config: config);
+    await _pump(t, env.app());
+
+    expect(find.descendant(of: _box('db:MySQL'), matching: find.text('중지')), findsOneWidget);
+    expect(find.descendant(of: _box('db:MySQL'), matching: find.text(':3306')), findsOneWidget);
+    expect(find.descendant(of: _box('db:MySQL'), matching: find.text('DB · mysql:8')), findsOneWidget);
   });
 
   testWidgets('AT-43: 분석하지 않았으면 안내와 [다시 분석] → 설정 탭', (t) async {

@@ -67,15 +67,21 @@ class FolderReader {
     return f != null && (await f.exists() || await Directory(f.path).exists());
   }
 
-  /// 바로 아래 폴더 이름들(건너뛸 폴더 제외, 링크는 따라가지 않음). 이름순.
-  Future<List<String>> childDirs() async {
+  /// [rel] 폴더 바로 아래 폴더 이름들(건너뛸 폴더 제외, 링크는 따라가지 않음). 이름순.
+  Future<List<String>> childDirs([String rel = '.']) => _list(rel, dirs: true);
+
+  /// [rel] 폴더 바로 아래 파일 이름들(링크는 따라가지 않음). 이름순. 내용은 읽지 않는다.
+  Future<List<String>> childFiles([String rel = '.']) => _list(rel, dirs: false);
+
+  Future<List<String>> _list(String rel, {required bool dirs}) async {
+    final parts = rel.split('/');
+    if (rel.startsWith('/') || parts.contains('..')) return const [];
+    final path = rel == '.' ? root : '$root${Platform.pathSeparator}${parts.join(Platform.pathSeparator)}';
     final names = <String>[];
     try {
-      await for (final e in Directory(root).list(followLinks: false)) {
-        if (e is Directory) {
-          final name = e.path.split(Platform.pathSeparator).last;
-          if (!isSkippedDir(name)) names.add(name);
-        }
+      await for (final e in Directory(path).list(followLinks: false)) {
+        final name = e.path.split(Platform.pathSeparator).last;
+        if (dirs ? e is Directory && !isSkippedDir(name) : e is File) names.add(name);
       }
     } on FileSystemException {
       return const [];
