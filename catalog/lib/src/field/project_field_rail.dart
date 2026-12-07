@@ -56,8 +56,12 @@ class _ProjectFieldRailState extends State<ProjectFieldRail> {
         narrow: !widget.open,
         extraActions: widget.extraActions,
         onOpen: (id) {
-          if (ModalRoute.of(context)?.settings.arguments == id) return; // 지금 보는 프로젝트면 같은 화면을 또 쌓지 않는다
-          Navigator.pushNamed(context, '/dashboard', arguments: id);
+          // 지금 보는 프로젝트면 쌓지 않고 새로 연다. 그러면 실패한 항목의 로그·원인이 먼저 보인다(`실패 · 원인 보기`)
+          if (ModalRoute.of(context)?.settings.arguments == id) {
+            Navigator.pushReplacementNamed(context, '/dashboard', arguments: id);
+          } else {
+            Navigator.pushNamed(context, '/dashboard', arguments: id);
+          }
         },
         width: _width ?? FieldPanel.defaultWidth,
         onWidthChanged: (w) {
