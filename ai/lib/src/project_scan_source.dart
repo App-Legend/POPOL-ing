@@ -38,7 +38,6 @@ class ProjectScanSource implements CodeCheckSource {
         count(r.largeFiles.length, '10MB 넘는 파일', '개'),
         if (r.truncated) '파일이 많아 2만 개까지만 봤어요',
       ],
-      CheckCriterion.performance: ['규칙으로 세는 항목 없음 · AI가 봐요'],
       CheckCriterion.release: [has(r.readmeHasRunSteps, 'README 실행 방법'), '테스트 파일 ${r.testFileCount}개', has(r.hasCi, 'CI 설정')],
     };
   }
