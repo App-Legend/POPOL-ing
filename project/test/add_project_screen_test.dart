@@ -30,7 +30,8 @@ void main() {
       ProjectConfig? config,
       List<ConfigIssue> issues = const [],
       List<DiscoveredProject> found = const [],
-      double width = 1280}) async {
+      double width = 1280,
+      FileCommit? commit}) async {
     tester.view.physicalSize = Size(width, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -44,6 +45,7 @@ void main() {
               roots: const ['/h'],
               home: '/h',
               setup: setup,
+              lastCommit: (_, _) async => commit,
             ),
         '/home': (_) {
           home++;
@@ -103,6 +105,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(await repo.listProjects(), isEmpty);
     expect(opened, isEmpty);
+  });
+
+  testWidgets('확인 창에 popoling.yaml 의 마지막 커밋을 보여 준다 (#241)', (tester) async {
+    await pump(tester,
+        config: const ProjectConfig(services: [_web]),
+        commit: FileCommit(shortHash: '4d6153a', author: '팀원', committedAt: DateTime(2026, 12, 7, 9, 5), subject: '실행 설정 추가'));
+    await pickAndRegister(tester);
+    expect(find.textContaining('4d6153a · 실행 설정 추가 · 팀원 · 12/7 09:05'), findsOneWidget);
   });
 
   testWidgets('확인하고 등록하면 등록하고 개발 홈으로 간다', (tester) async {

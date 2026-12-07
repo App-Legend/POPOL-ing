@@ -8,6 +8,7 @@ import 'package:popoling_core/ui.dart';
 import '../git/git_adapter.dart';
 import '../github/open_url.dart';
 import '../log/log_store.dart';
+import '../log/runner_log_excerpt.dart';
 import '../orchestrator/compose_rebuild.dart';
 import '../orchestrator/runner_orchestrator.dart';
 import '../usage/usage_tracker.dart';
@@ -804,7 +805,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
       };
       final lines = [
         '${s.id} · ${stateChip(state).label} · ${code != null ? '종료 코드 $code' : reason ?? '이유를 알 수 없어요.'}',
-        if (cause?.evidence.lastOrNull case final last?) '마지막 로그: $last', // 실행기가 비밀값을 가린 줄이다
+        // 근거는 실행기가 비밀값을 가린 줄이다. 오류 줄이 있으면 근거 끝이 로그 마지막 줄이 아니라서 오류 줄을 보여 준다.
+        if (cause?.evidence.where(errorLine.hasMatch).firstOrNull case final error?)
+          '오류 로그: $error'
+        else if (cause?.evidence.lastOrNull case final last?)
+          '마지막 로그: $last',
         if (_logFiles[item] case final path?) '로그 파일: $path',
       ];
       return _notice(C.bad, lines.join('\n'), [
@@ -1013,9 +1018,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ]);
     }
     final item = _ref(s);
-    final result = _summary?.items.where((r) => r.item == item && r.outcome == ItemOutcome.failed).firstOrNull;
+    // 잘 뜬 뒤 멈춘 항목은 전체 실행 결과에 실패로 남지 않아 지금 원인으로 만든다. 지난 실패보다 지금 멈춤이 먼저다.
+    final result = switch (widget.runner.causeOf(item)) {
+      final Crashed c => ItemResult(item: item, outcome: ItemOutcome.failed, reason: _reasons[item], exitCode: c.exitCode, cause: c),
+      _ => _summary?.items.where((r) => r.item == item && r.outcome == ItemOutcome.failed).firstOrNull,
+    };
     final failure = widget.panels.failure;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
+      // shortcut: 전체 실행 기록이 없으면 카드도 없다(AI 분석이 기록을 함께 보낸다). 계약에서 run 이 선택이 되면 풀기.
       if (failure != null && result != null && _summary != null && !isUp(widget.runner.stateOf(item))) failure(context, result, _summary!),
       // 빌드 실패면 실패 안내 카드(위)에 같은 [다시 빌드하고 시작]이 있다(#180).
       if ((s, widget.runner) case (ComposeService(), final ComposeRebuild control) when !(failure != null && result?.cause is ImageBuildFailed))

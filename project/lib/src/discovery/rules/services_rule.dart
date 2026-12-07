@@ -73,7 +73,12 @@ Future<List<ServiceConfig>> findServices(FolderReader r, List<ProjectPart> parts
       cwd: part.path,
       ports: [?port],
       dependsOn: waitFor,
-      ready: port == null ? const NoneReady() : PortReady(port: port),
+      ready: port != null
+          ? PortReady(port: port)
+          // flutter run 은 켜진 뒤에도 빌드가 남아 있다. 이 문구는 앱이 뜬 뒤에 나온다. 첫 빌드는 오래 걸려 10분을 기다린다.
+          : command.first == 'flutter'
+              ? const LogReady(pattern: 'Flutter run key commands', timeout: Duration(minutes: 10))
+              : const NoneReady(),
     ));
   }
   return [...composes, ...processes];

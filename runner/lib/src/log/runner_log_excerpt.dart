@@ -21,5 +21,8 @@ class RunnerLogExcerpt implements LogExcerpt {
 
 final _prefix = RegExp(r'^\S+ (?:out|err) \| ');
 
+/// 실패 원인을 말하는 것으로 보는 로그 줄.
+final errorLine = RegExp(r'Error|error:|Exception|ERR!');
+
 /// 로그 파일 한 줄에서 앞의 `<시각> out | ` 표시를 뗀다.
 String stripLogPrefix(String line) => line.replaceFirst(_prefix, '');

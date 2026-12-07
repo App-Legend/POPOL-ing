@@ -630,6 +630,19 @@ void main() {
       expect(find.text('원인 자리 web'), findsOneWidget);
     });
 
+    testWidgets('전체 실행 뒤에 멈춘 항목에도 실패 안내 자리를 보이고, 알림 줄은 오류 줄을 보여 준다 (#252)', (tester) async {
+      final runner = _CrashOrchestrator(projects);
+      await pumpScreen(tester, dashboard(runner, panels: ProjectPanels(failure: (_, item, _) => Text('원인 자리 ${item.item.serviceId}'))));
+      await tester.tap(tip('전체 실행'));
+      await tester.pumpAndSettle();
+      expect(find.text('원인 자리 web'), findsNothing);
+
+      runner.crash(_web, const Crashed(exitCode: 1, evidence: ['Error: boom', '    at main']));
+      await tester.pumpAndSettle();
+      expect(find.text('원인 자리 web'), findsOneWidget);
+      expect(find.textContaining('오류 로그: Error: boom'), findsOneWidget);
+    });
+
     testWidgets('failure panel hidden without slot', (tester) async {
       final runner = FakeOrchestrator(projects, failing: {_web});
       await pumpScreen(tester, dashboard(runner));

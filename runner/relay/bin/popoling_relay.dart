@@ -30,7 +30,8 @@ Future<void> main() async {
   unawaited(stdout.done.catchError((_) => forward = false));
   unawaited(stderr.done.catchError((_) => forward = false));
   Future<void> emit(String text, {required bool isError}) async {
-    final masked = maskSecrets(text, request.secrets);
+    // 색 코드를 먼저 지워야 중간에 색이 낀 비밀값도 가려진다.
+    final masked = maskSecrets(stripAnsi(text), request.secrets);
     await log.write(outputLine(DateTime.now(), masked, isError: isError));
     if (!forward) return;
     try {
@@ -51,7 +52,10 @@ Future<void> main() async {
 
   final Process service;
   try {
-    service = await Process.start(request.command.first, request.command.sublist(1));
+    service = await Process.start(request.command.first, request.command.sublist(1), environment: {
+      // Windows 의 Python 은 파이프에 CP949 로 써서 한글이 깨진다. PYTHONUTF8 은 파일 읽기 기본값까지 바꿔서 쓰지 않는다.
+      if (!Platform.environment.containsKey('PYTHONIOENCODING')) 'PYTHONIOENCODING': 'utf-8',
+    });
   } on ProcessException {
     await emit('명령을 찾을 수 없어요: ${request.command.first}', isError: true);
     await finish(127);

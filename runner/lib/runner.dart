@@ -136,6 +136,11 @@ Future<void> openUrl(Uri url) => openInBrowser(url);
 /// 설정 파일을 OS 기본 프로그램으로 연다. `app/` 이 `project.register(openFile:)` 로 넘긴다(프로젝트 [설정] 탭의 [파일 열기]).
 Future<void> openFile(String path) => openFileWithDefaultApp(path);
 
+/// 등록 전 폴더의 파일을 마지막으로 바꾼 커밋. `app/` 이 `project.register(lastCommit:)` 로 넘긴다(등록 확인 창).
+/// 저장소가 아니거나 커밋된 적 없으면 null, 폴더 밖 경로는 [ArgumentError].
+Future<FileCommit?> lastCommitInFolder(String folderPath, String path) =>
+    RunnerFileHistory.inFolder(GitAdapter(environment: toolEnvironment), folderPath, path);
+
 /// 앱 설정의 'GitHub 연동' 칸(FR-20). `app/` 이 `AppSettingsPanels.github` 로 끼운다.
 Widget gitHubSettings(AppRegistry app) => GitHubSettings(ci: app.read<GitHubCi>());
 

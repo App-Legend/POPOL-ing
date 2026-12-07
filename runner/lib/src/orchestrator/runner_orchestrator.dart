@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show max, min;
 
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_runner_relay/log_file.dart';
@@ -1191,13 +1192,21 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     _events.add(ItemStateChanged(item, state, reason: reason, exitCode: exitCode, cause: cause));
   }
 
-  /// 실패 원인의 근거: 비밀값을 가린 로그 파일의 마지막 몇 줄(중계가 남긴 종료 코드 줄은 뺀다). 읽지 못하면 빈 목록.
+  /// 실패 원인의 근거: 비밀값을 가린 이번 실행 로그에서 첫 오류 줄부터 6줄, 오류 줄이 없으면 마지막 6줄.
+  /// 빈 줄과 중계가 남긴 시작·종료 코드 줄은 뺀다. 읽지 못하면 빈 목록.
   Future<List<String>> _evidence(ItemRef item) async {
     try {
-      return [
-        for (final line in await logs.tail(item, lines: 6))
-          if (exitCodeOf(line) == null) stripLogPrefix(line),
+      // Node 처럼 오류 문장 뒤에 스택을 길게 찍는 도구가 있어 넉넉히 읽는다.
+      final tail = await logs.tail(item, lines: 40);
+      // 로그 파일은 실행마다 이어 쓰므로, 지난 실행의 오류가 근거가 되지 않게 마지막 시작 줄 뒤만 본다.
+      final lines = [
+        for (final line in tail.skip(tail.lastIndexWhere((l) => l.startsWith('--- 시작 ')) + 1))
+          if (exitCodeOf(line) == null && stripLogPrefix(line).trim().isNotEmpty) stripLogPrefix(line),
       ];
+      final error = lines.indexWhere(errorLine.hasMatch);
+      // 오류 줄이 끝에 가까우면(Python 등) 앞 줄까지 6줄을 채운다.
+      final start = max(0, error < 0 ? lines.length - 6 : min(error, lines.length - 6));
+      return lines.skip(start).take(6).toList();
     } on Object {
       return const [];
     }
