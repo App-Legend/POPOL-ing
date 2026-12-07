@@ -513,11 +513,39 @@ void main() {
 
       expect(summary.items.firstWhere((r) => r.item == b).outcome, ItemOutcome.skipped);
       expect(summary.items.firstWhere((r) => r.item == b).reason, contains('시작 취소'));
+      expect(summary.items.map((r) => r.stoppedByUser), [true, true], reason: '내가 멈춘 것은 건너뜀이 아니라 중지(#274)');
       expect(o.stateOf(b), ItemState.stopped, reason: '대기 중으로 남지 않는다');
       expect(o.stateOf(a), ItemState.stopped, reason: '시작하던 항목도 멈춘다. 실패로 남지 않는다');
       expect(o.stateOf(a).isFailure, isFalse);
       expect(await count('sleep 41'), 0);
       expect(await count('sleep 42'), 0);
+    });
+
+    test('앞 항목을 직접 멈추면 뒤 항목은 실패가 아니라 중지 때문이라고 알린다(#274)', () async {
+      final o = twoItems(const ProcessService(id: 'a', command: ['sleep', '41'], ready: LogReady(pattern: 'never', timeout: _s5)));
+      final running = o.runAll('demo');
+      await Future<void>.delayed(_ms300);
+      await o.stop(a);
+      final summary = await running.timeout(const Duration(seconds: 1));
+
+      final first = summary.items.firstWhere((r) => r.item == a);
+      expect(first.stoppedByUser, isTrue);
+      expect(first.reason, '켜는 중에 중지를 눌러서 멈췄어요.');
+      final next = summary.items.firstWhere((r) => r.item == b);
+      expect(next.reason, 'a 항목을 중지해서 시작하지 않았어요.');
+      expect(next.stoppedByUser, isFalse, reason: '직접 멈춘 항목이 아니라 건너뜀');
+      expect((await o.lastRun('demo'))!.items.first.stoppedByUser, isTrue, reason: '앱을 다시 켜도 중지로 보인다');
+    });
+
+    test('켜는 중에 전체 종료를 누르면 누른 버튼 이름으로 알린다(#274)', () async {
+      final o = twoItems(const ProcessService(id: 'a', command: ['sleep', '41'], ready: LogReady(pattern: 'never', timeout: _s5)));
+      final running = o.runAll('demo');
+      await Future<void>.delayed(_ms300);
+      await o.stopAll('demo');
+      final summary = await running.timeout(const Duration(seconds: 1));
+
+      expect(summary.items.firstWhere((r) => r.item == a).reason, '켜는 중에 전체 종료를 눌러서 멈췄어요.');
+      expect(summary.items.map((r) => r.stoppedByUser), [true, true]);
     });
 
     test('시작 취소해도 전체 실행 전에 이미 떠 있던 항목은 그대로 둔다', () async {

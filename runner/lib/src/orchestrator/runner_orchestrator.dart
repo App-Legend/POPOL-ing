@@ -152,6 +152,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   /// 프로젝트별 전체 종료 횟수. 전체 실행은 시작 때 값과 달라지면 남은 항목을 띄우지 않는다.
   final _stopAlls = <String, int>{};
 
+  /// 항목을 마지막으로 멈춘 버튼 이름. 켜는 중에 멈춘 이유 문장에 쓴다(#274).
+  final _stoppedBy = <ItemRef, String>{};
+
   Readiness get _readiness => Readiness(ports: ports(), http: http());
 
   @override
@@ -584,16 +587,22 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
       if ((_stopAlls[projectId] ?? 0) != stopAlls || cancel.isCompleted) {
         if (stateOf(item) == ItemState.waiting) _set(item, ItemState.stopped);
         final why = cancel.isCompleted ? '시작 취소' : '전체 종료';
-        results[s.id] = ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '$why를 눌러서 시작하지 않았어요.');
+        results[s.id] = ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '$why를 눌러서 시작하지 않았어요.', stoppedByUser: true);
       } else if (failedDep.isNotEmpty) {
-        final reason = '${failedDep.first} 항목이 실패해서 시작하지 않았어요.';
+        final dep = results[failedDep.first]!;
+        final what = dep.stoppedByUser
+            ? '항목을 중지해서'
+            : dep.outcome == ItemOutcome.failed
+                ? '항목이 실패해서'
+                : '항목을 건너뛰어서';
+        final reason = '${failedDep.first} $what 시작하지 않았어요.';
         if (stateOf(item) == ItemState.waiting) _set(item, ItemState.skipped, reason: reason);
         results[s.id] = ItemResult(item: item, outcome: ItemOutcome.skipped, reason: reason);
       } else {
         // 시작 취소는 기다림을 끊고, 이번 실행이 새로 시작한 항목도 멈춘다(cancelRun).
         if (s is! RemoteService && !_isUp(stateOf(item))) started.add(s);
         results[s.id] = await Future.any<ItemResult?>([_up(project, s), cancel.future.then((_) => null)]) ??
-            ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '시작 취소를 눌러서 준비를 끝까지 기다리지 않았어요.');
+            ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '시작 취소를 눌러서 준비를 끝까지 기다리지 않았어요.', stoppedByUser: true);
       }
     }
     final summary = RunSummary(
@@ -674,7 +683,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
       for (final MapEntry(:key, :value) in _launched.entries)
         if (key.projectId == projectId && !ids.contains(key.serviceId)) value,
     ];
-    final items = [for (final s in [...removed.reversed, ...current]) await _down(projectId, s)];
+    final items = [for (final s in [...removed.reversed, ...current]) await _down(projectId, s, by: '전체 종료')];
     return RunSummary(projectId: projectId, startedAt: startedAt, finishedAt: DateTime.now(), items: items);
   }
 
@@ -687,7 +696,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     cancel.complete();
     // 이번 실행이 시작한 항목은 거꾸로 멈춘다. 일부만 뜬 채 남으면 어디까지 떴는지 알기 어렵다.
     for (final s in started.reversed) {
-      await _down(projectId, s);
+      await _down(projectId, s, by: '시작 취소');
     }
   }
 
@@ -1157,8 +1166,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   // ---- 멈추기 ----
 
   /// 사용자가 멈췄다. 진행 중인 시작이 있으면 끊고 멈춘다.
-  Future<ItemResult> _down(String projectId, ServiceConfig service) async {
+  Future<ItemResult> _down(String projectId, ServiceConfig service, {String by = '중지'}) async {
     final item = ItemRef(projectId: projectId, serviceId: service.id);
+    _stoppedBy[item] = by;
     _ups.remove(item); // 끊긴 시작을 다음 시작이 같이 기다리지 않게
     _starting.remove(item)?.complete();
     if (_stopping.contains(item)) {
@@ -1266,8 +1276,8 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
 
   /// 시작하는 중에 멈췄다. 상태는 멈추기가 정했으니 건드리지 않는다.
   /// 시작하다가 사용자가 멈춘 것은 실패가 아니다.
-  static ItemResult _cancelled(ItemRef item) =>
-      ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '시작하는 중에 멈췄어요.');
+  ItemResult _cancelled(ItemRef item) =>
+      ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '켜는 중에 ${_stoppedBy[item] ?? '중지'}를 눌러서 멈췄어요.', stoppedByUser: true);
 
   /// 실패로 바꾼다. 상태는 [cause] 를 따르고, 원인이 없으면 명령 오류(시작 실패)로 본다.
   /// 시작이 아닌 실패(멈추지 못함)는 [state] 로 옛 `failed` 를 주고 원인은 두지 않는다.
