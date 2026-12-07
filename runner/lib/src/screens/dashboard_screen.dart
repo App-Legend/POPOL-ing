@@ -950,7 +950,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               _dotLabel(skipped ? const StatusChip('건너뜀', C.idle) : stateChip(state)),
             if (blocked != null) Text(blocked, style: TextStyle(fontSize: 12.5, color: C.warn.$2)),
             // "이미지 만드는 중"·"api 와 함께 켜졌어요"(#178)
-            if (s is ComposeService && isUp(state) && _reasons[item] != null)
+            if (s is! RemoteService && !external && isUp(state) && _reasons[item] != null)
               Text(_reasons[item]!, style: const TextStyle(fontSize: 12.5, color: C.muted)),
           ]),
         ),

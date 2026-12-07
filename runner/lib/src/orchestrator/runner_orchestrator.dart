@@ -8,6 +8,7 @@ import 'package:popoling_runner_relay/log_file.dart';
 import '../git/git_adapter.dart';
 import '../log/log_store.dart';
 import '../log/runner_log_excerpt.dart';
+import '../process/flutter_devices.dart';
 import '../process/process_launcher.dart';
 import '../ready/readiness.dart';
 import '../runtime/runtime_store.dart';
@@ -40,6 +41,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     required this.store,
     this.git,
     this.env,
+    this.mobile,
     this.outsideEndWait = const Duration(seconds: 5),
   });
 
@@ -48,6 +50,19 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
 
   /// 전체 실행 전에 Docker 가 켜져 있는지 본다(AT-08). 없으면 보지 않는다.
   final EnvChecker Function()? env;
+
+  /// 모바일 `flutter run` 이 띄울 기기를 찾는다. 없으면 명령을 그대로 띄운다.
+  final FlutterDevices? mobile;
+
+  /// 설정과 다르게 쓴 준비 조건. [더 기다리기]가 같은 조건으로 기다려야 앱이 뜨기 전에 `준비 완료`가 되지 않는다.
+  final _conditions = <ItemRef, ReadyCondition>{};
+
+  /// 모바일 앱을 띄울 기기를 사용자에게 묻는다. [취소]면 null. 화면이 없으면(테스트) 첫 번째를 쓴다.
+  /// 시작 버튼마다 묻지 않고 여기서 물어야 어느 버튼으로 시작해도 선택창이 뜬다.
+  Future<MobileTarget?> Function(List<MobileTarget> targets)? chooseDevice;
+
+  /// 항목마다 지난번에 띄운 기기. 앱을 켜 둔 동안 다시 실행하면 묻지 않고 거기에 띄운다.
+  final _used = <ItemRef, MobileTarget>{};
 
   final ProjectRepository Function() projects;
   final ItemLauncher Function() launcher;
@@ -303,6 +318,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     _externalPids.removeWhere((i, _) => mine(i));
     _unknownPids.removeWhere((i, _) => mine(i));
     _lateReady.removeWhere(mine);
+    _used.removeWhere((i, _) => mine(i));
     _recovered.removeWhere(mine);
     _dockerDown.remove(projectId);
     _dockerChecked.remove(projectId);
@@ -654,7 +670,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
       final exited = _exits[item];
       final r = switch (service) {
         ProcessService(:final ready) => _running.containsKey(item) && exited != null
-            ? await _readiness.wait(ready, lines: _lines[item], exited: exited, cancelled: cancel.future)
+            ? await _readiness.wait(_conditions[item] ?? ready, lines: _lines[item], exited: exited, cancelled: cancel.future)
             : const ReadyResult.failed('이미 종료돼서 더 기다릴 수 없어요.'),
         ComposeService(:final ready) => await _readiness.wait(
             ready,
@@ -934,7 +950,37 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     final readiness = _readiness; // 띄우기 전에 꺼내야 구현이 없을 때 프로세스를 남기지 않는다
     _set(item, ItemState.starting);
     final log = LogTarget(await logs.fileOf(item), secrets: secrets, maxBytes: logs.maxBytes, keep: logs.keep);
-    final process = await processes.start(service.command, workingDirectory: cwd, environment: env, log: log);
+    var command = service.command;
+    var condition = service.ready;
+    _conditions.remove(item);
+    String? note;
+    if (mobile case final devices? when FlutterDevices.applies(command, cwd)) {
+      _set(item, ItemState.starting, reason: '기기 확인 중');
+      final targets = await devices.targets();
+      if (cancel.isCompleted) return _cancelled(item);
+      if (targets.isEmpty) return _fail(item, '연결된 휴대폰·에뮬레이터 없음 · Android Studio 에서 에뮬레이터 생성 필요');
+      var target = FlutterDevices.again(_used[item], targets);
+      if (target == null) {
+        _set(item, ItemState.starting, reason: '기기 선택 중');
+        final asked = chooseDevice?.call(targets) ?? Future.value(targets.first);
+        target = await Future.any<MobileTarget?>([asked, cancel.future.then((_) => null)]);
+        if (cancel.isCompleted) return _cancelled(item);
+        if (target == null) {
+          _set(item, ItemState.stopped);
+          return ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '기기 선택 취소');
+        }
+      }
+      _used[item] = target;
+      if (target.off) _set(item, ItemState.starting, reason: '에뮬레이터 켜는 중');
+      final id = await devices.ready(target, cancelled: () => cancel.isCompleted);
+      if (id == null || cancel.isCompleted) return _cancelled(item);
+      command = [...command, '-d', id];
+      note = '앱 빌드 중 · 처음엔 몇 분 소요';
+      // 바로 `준비 완료`로 두면 아직 앱이 안 떴는데 켜진 것처럼 보인다
+      if (condition is NoneReady) condition = const LogReady(pattern: 'Flutter run key commands', timeout: Duration(minutes: 10));
+      _conditions[item] = condition;
+    }
+    final process = await processes.start(command, workingDirectory: cwd, environment: env, log: log);
     if (cancel.isCompleted) {
       await process.stop(service.stopTimeout); // 띄우는 사이에 멈추라고 했다
       return _cancelled(item);
@@ -944,7 +990,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
         item: item,
         pid: process.pid,
         pgid: process.pgid,
-        command: service.command,
+        command: command,
         startedAt: process.startedAt,
         appRunId: store.appRunId,
         jobName: process.jobName)));
@@ -960,7 +1006,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     _lateReady.remove(item);
     final Future<ReadyResult> ready;
     try {
-      ready = readiness.wait(service.ready, lines: lines.stream, exited: exited, cancelled: cancel.future);
+      ready = readiness.wait(condition, lines: lines.stream, exited: exited, cancelled: cancel.future);
     } catch (_) {
       // 준비 조건이 잘못됐으면(정규식 오류 등) 띄운 프로세스를 남기지 않는다.
       _running.remove(item);
@@ -968,17 +1014,17 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
       unawaited(store.removeProcess(item));
       rethrow;
     }
-    _set(item, ItemState.running);
+    _set(item, ItemState.running, reason: note);
 
     final r = await ready;
     if (cancel.isCompleted) return _cancelled(item);
     if (!r.ok) {
-      if (r.timedOut) _watchLateReady(item, service.ready, lines.stream, exited); // 근거를 읽는 사이 나온 줄도 잡게 먼저 건다
+      if (r.timedOut) _watchLateReady(item, condition, lines.stream, exited); // 근거를 읽는 사이 나온 줄도 잡게 먼저 건다
       final code = _exitCodes[item];
       final evidence = await _evidence(item);
       if (cancel.isCompleted) return _cancelled(item);
       final FailureCause cause = r.timedOut
-          ? ReadyTimeout(service.ready.timeout, evidence: evidence)
+          ? ReadyTimeout(condition.timeout, evidence: evidence)
           : code == 127 // 명령을 찾지 못하면 중계·Windows 실행기가 127 로 끝낸다
               ? ToolMissing(service.command.first, evidence: evidence)
               : CommandFailed(exitCode: code, evidence: evidence);

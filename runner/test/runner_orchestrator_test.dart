@@ -12,6 +12,7 @@ import 'package:popoling_runner_relay/log_file.dart';
 import 'package:popoling_runner/src/git/git_adapter.dart';
 import 'package:popoling_runner/src/log/log_store.dart';
 import 'package:popoling_runner/src/orchestrator/runner_orchestrator.dart';
+import 'package:popoling_runner/src/process/flutter_devices.dart';
 import 'package:popoling_runner/src/process/posix_process_launcher.dart';
 import 'package:popoling_runner/src/process/process_launcher.dart';
 import 'package:popoling_runner/src/runtime/runtime_store.dart';
@@ -148,6 +149,7 @@ RunnerOrchestrator orchestrator(Project project,
     GitAdapter? git,
     FakeProjectRepository? repo,
     EnvChecker? env,
+    FlutterDevices? mobile,
     Duration outsideEndWait = const Duration(seconds: 5)}) {
   final repo0 = repo ?? FakeProjectRepository(projects: [project]);
   final launcher0 = launcher?.call(repo0) ?? FakeItemLauncher(repo0, reachable: {'storage'});
@@ -166,6 +168,7 @@ RunnerOrchestrator orchestrator(Project project,
     git: git,
     env: env == null ? null : () => env,
     outsideEndWait: outsideEndWait,
+    mobile: mobile,
   );
 }
 
@@ -1127,6 +1130,42 @@ void main() {
       await after.recover();
       expect(after.stateOf(db), ItemState.running);
       expect(after.stateOf(const ItemRef(projectId: 'demo', serviceId: 'api')), ItemState.stopped);
+    });
+  });
+
+  group('모바일 flutter run', () {
+    const app = ItemRef(projectId: 'demo', serviceId: 'app');
+
+    /// `android/` 가 있는 폴더와, 받은 인자를 찍는 가짜 `flutter`.
+    Project mobileProject() {
+      final folder = tempProject();
+      Directory('$folder/android').createSync();
+      final flutter = File('$folder/flutter')..writeAsStringSync('#!/bin/sh\necho "\$@"\necho "Flutter run key commands."\nexec sleep 30\n');
+      Process.runSync('chmod', ['+x', flutter.path]);
+      return Project(
+        id: 'demo',
+        name: 'demo',
+        folderPath: folder,
+        registeredAt: DateTime(2026, 12, 7),
+        config: ProjectConfig(services: [ProcessService(id: 'app', command: [flutter.path, 'run'])]),
+      );
+    }
+
+    FlutterDevices devices(String json) => FlutterDevices(run: (c) async => ProcessResult(0, 0, c.contains('devices') ? json : '', ''));
+
+    test('켜진 기기를 -d 로 넘겨 실행한다', () async {
+      final logs = tempLogs();
+      final o = orchestrator(mobileProject(),
+          logs: logs, mobile: devices('[{"name":"e","id":"emulator-5554","targetPlatform":"android-arm64","emulator":true}]'));
+      addTearDown(() => o.stop(app));
+      expect((await o.start(app)).outcome, ItemOutcome.ok);
+      expect((await logs.tail(app, lines: 5)).join('\n'), contains('run -d emulator-5554'));
+    });
+
+    test('기기도 에뮬레이터도 없으면 띄우지 않는다', () async {
+      final o = orchestrator(mobileProject(), mobile: devices('[]'));
+      expect((await o.start(app)).outcome, ItemOutcome.failed);
+      expect(o.stateOf(app), ItemState.startFailed);
     });
   });
 

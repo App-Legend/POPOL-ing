@@ -9,6 +9,8 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:popoling_core/contracts.dart';
 
+import 'src/process/flutter_devices.dart';
+import 'src/screens/device_dialog.dart';
 import 'src/git/git_adapter.dart';
 import 'src/git/runner_file_history.dart';
 import 'src/github/github_ci.dart';
@@ -53,6 +55,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
     store: RuntimeStore(() async => File('${await data()}${Platform.pathSeparator}runtime.json')),
     git: git,
     env: () => app.read<EnvChecker>(),
+    mobile: FlutterDevices(environment: toolEnvironment),
   );
   app.provide<Orchestrator>(orchestrator);
   // 사용량 패널(FR-21). 항목이 켜져 있는 동안 2초마다 잰다.
@@ -166,12 +169,16 @@ Widget usageTitle(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widge
     };
 
 /// [child] 를 감싸, 앱을 닫을 때 실행 중인 항목이 있으면 묻는다(FR-12). 가짜 구현이면 그대로 둔다.
-Widget exitGuard(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widget child) =>
-    switch (app.read<Orchestrator>()) {
-      final RunnerOrchestrator o =>
-        ExitGuard(navigatorKey: navigatorKey, stillUp: o.stillUp, stopEverything: o.stopEverything, child: child),
-      _ => child,
-    };
+Widget exitGuard(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widget child) {
+  final o = app.read<Orchestrator>();
+  if (o is! RunnerOrchestrator) return child;
+  // 모바일 앱 선택창은 어느 화면에서 시작해도 떠야 해서 앱 맨 위 내비게이터를 쓴다
+  o.chooseDevice = (targets) async {
+    final context = navigatorKey.currentContext;
+    return context == null ? null : pickDevice(context, targets);
+  };
+  return ExitGuard(navigatorKey: navigatorKey, stillUp: o.stillUp, stopEverything: o.stopEverything, child: child);
+}
 
 /// 앱에 함께 넣은 중계 실행 파일. 앱 실행 파일과 같은 폴더에 있다(macOS 는 `앱.app/Contents/MacOS/`).
 String relayPath() =>
