@@ -32,7 +32,11 @@ class ProjectScanSource implements CodeCheckSource {
     String count(int n, String what, String unit) => n == 0 ? '$what 없음' : '$what $n$unit';
     String has(bool yes, String what) => '$what ${yes ? '있음' : '없음'}';
     return {
-      CheckCriterion.config: [count(r.secretLines.length, '비밀값처럼 보이는 줄', '곳'), has(r.gitignoreHasEnv, '.gitignore에 .env')],
+      CheckCriterion.config: [
+        count(r.secretLines.length, '비밀값처럼 보이는 줄', '곳'),
+        has(r.gitignoreHasEnv, '.gitignore에 .env'),
+        if (r.trackedEnvFiles.isNotEmpty) 'git에 올라가고 있는 .env 파일 ${r.trackedEnvFiles.length}개',
+      ],
       CheckCriterion.quality: [
         count(r.longFiles.length, '600줄 넘는 파일', '개'),
         count(r.largeFiles.length, '10MB 넘는 파일', '개'),
