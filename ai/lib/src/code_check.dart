@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'redact.dart';
+import 'reply_json.dart';
 
 /// AI-04 코드 점검의 기준 4개(기획서 §2 '코드 점검').
 enum CheckCriterion {
@@ -189,11 +190,9 @@ const codeCheckSystem = '너는 개인 프로젝트를 살펴보는 코드 점�
 
 /// AI 답을 읽는다. 기준 4개가 다 있어야 하고, 못 읽으면 null.
 CodeCheckResult? parseCodeCheck(String reply, {required String projectId, required DateTime at, required String model, required PreparedCheck sent}) {
+  final json = replyJson(reply);
+  if (json == null) return null;
   try {
-    final start = reply.indexOf('{');
-    final end = reply.lastIndexOf('}');
-    if (start < 0 || end <= start) return null;
-    final json = _map(jsonDecode(reply.substring(start, end + 1)));
     final items = [
       for (final c in (json['criteria'] as List?) ?? const [])
         CriterionResult.fromJson({..._map(c), 'criterion': _map(c)['id']}),

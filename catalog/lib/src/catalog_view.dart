@@ -121,16 +121,6 @@ enum CatalogSort {
   final String label;
 }
 
-/// 모든 프로젝트의 기술 스택 태그. 대소문자만 다르면 하나로 치고 처음 나온 표기를 쓴다. 가나다(abc)순.
-List<String> stackTags(Iterable<Project> projects) {
-  final seen = <String, String>{};
-  for (final p in projects) {
-    for (final s in p.about.stack) {
-      seen.putIfAbsent(s.toLowerCase(), () => s);
-    }
-  }
-  return seen.values.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-}
 
 /// 검색어·필터에 맞는 카드를 고른 정렬 순서로. 검색은 이름·설명·스택에서, 앞뒤 공백과 대소문자를 무시한다.
 /// 실행 기록이 없는 카드는 실행일 정렬에서 늘 맨 뒤. 같으면 이름순.
