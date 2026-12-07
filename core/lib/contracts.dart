@@ -22,6 +22,7 @@ export 'contracts/project_analysis_store.dart';
 export 'contracts/project_analyzer.dart';
 export 'contracts/project_discovery.dart';
 export 'contracts/project_panels.dart';
+export 'contracts/project_rail.dart';
 export 'contracts/project_repository.dart';
 export 'contracts/project_scan.dart';
 export 'contracts/project_setup_panels.dart';

@@ -99,6 +99,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
       tabs: app.tabs,
       panels: _tryRead<ProjectPanels>(app) ?? const ProjectPanels(),
       setupPanels: _tryRead<ProjectSetupPanels>(app) ?? const ProjectSetupPanels(),
+      rail: _tryRead<ProjectRail>(app),
       qa: _tryRead<QaRunner>(app),
       fileHistory: history,
       runFlow: runFlow,
