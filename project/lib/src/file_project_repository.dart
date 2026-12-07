@@ -6,6 +6,7 @@ import 'package:popoling_core/contracts.dart';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
+import 'folder_path.dart';
 import 'schema_config_validator.dart';
 
 // ConfigFileSync 계약은 A 의 pull 뒤 바뀐 명령 확인(#103)도 쓰게 core 로 옮겼다(core/contracts/config_file_sync.dart).
@@ -76,7 +77,7 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
       throw FolderNotFoundException(folderPath);
     }
     for (final p in projects) {
-      if (p.folderPath == folderPath) {
+      if (folderKey(p.folderPath) == folderKey(folderPath)) {
         throw ProjectAlreadyRegisteredException(folderPath, projectId: p.id);
       }
     }
@@ -247,17 +248,21 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
     await file.parent.create(recursive: true);
 
     final exists = await file.exists();
-    final doc = YamlEditor(exists ? await file.readAsString() : '');
+    // Dart 의 readAsString 은 BOM 을 자동으로 벗겨내므로 바이트로 읽어 직접 확인한다(#251)
+    final bytes = exists ? await file.readAsBytes() : const <int>[];
+    final hasBom = bytes.length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+    final source = hasBom ? utf8.decode(bytes.sublist(3)) : utf8.decode(bytes);
+    final doc = YamlEditor(source);
     if (exists && before != null) {
       _applyChanges(doc, const [], before.toMap(), config.toMap());
     } else {
       doc.update(const [], config.toMap()); // 새 파일은 빈 문서에서 시작해 여러 줄 YAML 이 된다
     }
-    final content = doc.toString();
+    final content = hasBom ? [..._bomBytes, ...utf8.encode(doc.toString())] : utf8.encode(doc.toString());
 
     final temp = File('${file.path}.tmp');
     try {
-      await temp.writeAsString(content, flush: true);
+      await temp.writeAsBytes(content, flush: true);
       await temp.rename(file.path);
     } on FileSystemException {
       if (await temp.exists()) await temp.delete(); // 지우다 실패해 원래 오류를 가리지 않게
@@ -265,7 +270,10 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
     }
   }
 
-  /// [before] 와 [after] 가 다른 곳만 [doc] 에 고친다. 맵은 키마다 내려가고, 목록·값은 통째로 바꾼다.
+  /// [before] 와 [after] 가 다른 곳만 [doc] 에 고친다.
+  ///
+  /// 맵은 키마다 내려가고, 목록은 칸마다 내려가 바뀐 칸만 고친다(#251).
+  /// 목록을 통째로 다시 쓰면 안 고친 항목의 주석과 한 줄 목록 모양이 사라진다.
   static void _applyChanges(YamlEditor doc, List<Object> path, Object? before, Object? after) {
     if (before is Map && after is Map) {
       for (final key in {...before.keys, ...after.keys}) {
@@ -279,9 +287,88 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
           _applyChanges(doc, at, before[key], after[key]);
         }
       }
+    } else if (before is List && after is List) {
+      _applyListChanges(doc, path, before, after);
     } else if (!_same(before, after)) {
       doc.update(path, after);
     }
+  }
+
+  /// 목록에서 바뀐 칸만 고친다(#251).
+  ///
+  /// 항목마다 이름(`id`)이 있으면 이름으로 짝을 맞춰, 순서가 바뀌거나 항목이 늘어도
+  /// 남은 항목의 주석을 건드리지 않는다. 이름이 없거나 짝이 안 맞으면 칸마다 비교한다.
+  static void _applyListChanges(YamlEditor doc, List<Object> path, List<Object?> before, List<Object?> after) {
+    final beforeIds = _idsOf(before);
+    final afterIds = _idsOf(after);
+    if (beforeIds.isEmpty || afterIds.isEmpty) {
+      // 이름으로 짝을 맞출 수 없다. 길이가 같으면 칸마다 비교한다.
+      if (before.length == after.length) {
+        for (var i = 0; i < before.length; i++) {
+          _applyChanges(doc, [...path, i], before[i], after[i]);
+        }
+        return;
+      }
+      doc.update(path, after);
+      return;
+    }
+    // 이름이 같은 항목끼리 짝을 맞춰, 그 항목 안의 바뀐 칸만 고친다.
+    for (final MapEntry(:key, :value) in beforeIds.entries) {
+      final next = afterIds[key];
+      if (next != null) _applyChanges(doc, [...path, value], before[value], after[next]);
+    }
+    // 없어진 항목은 뒤에서부터 지운다. 앞을 먼저 지우면 뒤 인덱스가 밀린다.
+    final removed = [for (final MapEntry(:key, :value) in beforeIds.entries) if (!afterIds.containsKey(key)) value]..sort((a, b) => b.compareTo(a));
+    for (final index in removed) {
+      doc.remove([...path, index]);
+    }
+    // 새로 늘어난 항목은 뒤에 붙인다. 목록 전체를 다시 쓰지 않아 기존 항목 주석이 남는다.
+    // (목록이 아직 없을 때처럼 목록 자리에 값이 없으면 통째로 쓴다)
+    if (doc.parseAt(path, orElse: () => wrapAsYamlNode(null)) is! YamlList) {
+      doc.update(path, after);
+      return;
+    }
+    for (final item in after) {
+      final id = _idOf(item);
+      if (id != null && !beforeIds.containsKey(id)) doc.appendToList(path, item);
+    }
+    _reorderList(doc, path, beforeIds, afterIds, after);
+  }
+
+  /// 순서가 바뀌었으면 목록 순서를 [after] 에 맞춘다(#251).
+  ///
+  /// 옮기는 항목 자체의 주석은 사라질 수 있지만, 그대로인 항목의 주석은 남는다.
+  static void _reorderList(YamlEditor doc, List<Object> path, Map<String, int> beforeIds, Map<String, int> afterIds, List<Object?> after) {
+    // 지금 파일 순서: before 순서에서 없어진 것을 빼고, 새 항목은 뒤에 붙인 상태
+    final current = [...beforeIds.keys.where(afterIds.containsKey), ...afterIds.keys.where((id) => !beforeIds.containsKey(id))];
+    final desired = afterIds.keys.toList();
+    for (var i = 0; i < desired.length; i++) {
+      if (current[i] == desired[i]) continue;
+      final j = current.indexOf(desired[i], i + 1);
+      if (j == -1) continue; // 없는 항목이면 건드리지 않는다
+      // j 에 있던 항목을 빼서 i 로 옮긴다
+      doc.spliceList(path, j, 1, const []);
+      doc.spliceList(path, i, 0, [after[afterIds[desired[i]]!]]);
+      current
+        ..removeAt(j)
+        ..insert(i, desired[i]);
+    }
+  }
+
+  /// 목록의 각 항목에서 이름(`id`)을 뽑는다. 이름이 하나라도 없으면 빈 목록.
+  static Map<String, int> _idsOf(List<Object?> list) {
+    final ids = <String, int>{};
+    for (var i = 0; i < list.length; i++) {
+      final id = _idOf(list[i]);
+      if (id == null) return const {};
+      ids[id] = i;
+    }
+    return ids;
+  }
+
+  static String? _idOf(Object? item) {
+    if (item is Map && item['id'] is String && (item['id']! as String).isNotEmpty) return item['id'] as String;
+    return null;
   }
 
   static bool _hasKey(YamlEditor doc, List<Object> path, Object key) {
@@ -294,6 +381,8 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
     if (a is List && b is List) return a.length == b.length && [for (var i = 0; i < a.length; i++) i].every((i) => _same(a[i], b[i]));
     return a == b;
   }
+
+  static const _bomBytes = [0xEF, 0xBB, 0xBF]; // UTF-8 BOM
 
   @override
   Future<void> removeProject(String id) async {
