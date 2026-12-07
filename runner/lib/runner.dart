@@ -30,6 +30,9 @@ import 'src/screens/usage_button.dart';
 import 'src/usage/compose_usage.dart';
 import 'src/usage/usage_tracker.dart';
 
+// app/ 이 실패 안내 카드(ai/)에 [다시 빌드하고 시작]을 넘길 때 쓴다(#180).
+export 'src/orchestrator/compose_rebuild.dart' show ComposeRebuild;
+
 /// 실행 제어의 화면(프로젝트 화면 `/dashboard`)과 구현([Orchestrator]·[RuntimeQuery]·[LogExcerpt]·[FileHistory])을 앱에 등록한다.
 ///
 /// 다른 기능의 구현([ProjectRepository]·[ItemLauncher]·[PortProbe]·[HttpProbe]·[RuntimeQuery])은 처음 쓸 때 꺼낸다.

@@ -1017,7 +1017,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final failure = widget.panels.failure;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
       if (failure != null && result != null && _summary != null && !isUp(widget.runner.stateOf(item))) failure(context, result, _summary!),
-      if ((s, widget.runner) case (ComposeService(), final ComposeRebuild control))
+      // 빌드 실패면 실패 안내 카드(위)에 같은 [다시 빌드하고 시작]이 있다(#180).
+      if ((s, widget.runner) case (ComposeService(), final ComposeRebuild control) when !(failure != null && result?.cause is ImageBuildFailed))
         _notice(C.idle, '${s.id} 코드를 고쳤으면 이미지를 다시 만들어야 새 코드가 돌아요.', [
           Btn('다시 빌드하고 시작', small: true, onPressed: _busy.contains(s.id) || widget.runner.stateOf(item) == ItemState.stopping ? null : () => _rebuild(control, s)),
         ]),

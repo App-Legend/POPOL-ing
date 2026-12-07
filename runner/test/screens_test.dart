@@ -508,6 +508,18 @@ void main() {
       expect(runner.rebuilt, [const ItemRef(projectId: 'my-team-project', serviceId: 'db')]);
     });
 
+    testWidgets('빌드 실패면 실패 안내 칸에 [다시 빌드하고 시작]이 있으니 아래 안내는 숨긴다 (#180)', (tester) async {
+      const db = ItemRef(projectId: 'my-team-project', serviceId: 'db');
+      final runner = _RebuildOrchestrator(projects)
+        ..failing.add(db)
+        ..causes[db] = const ImageBuildFailed(evidence: ['ERROR: failed to solve']);
+      await pumpScreen(tester, dashboard(runner, panels: ProjectPanels(failure: (_, item, _) => Text('원인 자리 ${item.item.serviceId}'))));
+      await tester.tap(tip('전체 실행'));
+      await tester.pumpAndSettle();
+      expect(find.text('원인 자리 db'), findsOneWidget);
+      expect(find.textContaining('코드를 고쳤으면'), findsNothing);
+    });
+
     testWidgets('머리에 프로젝트 요약 상태를 보여 주고, 전체 실행하면 실행 흐름 카드 상태가 바뀐다', (tester) async {
       await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
       for (final id in ['db', 'api', 'web', 'storage']) {
