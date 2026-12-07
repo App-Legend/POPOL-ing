@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:popoling_core/contracts.dart';
@@ -46,6 +47,8 @@ class DockerItemLauncher implements ItemLauncher {
         return _checkRemote(project, service);
       case ComposeService():
         final c = await _compose(project, service);
+        final outside = await _beforeUp(c);
+        if (outside.isNotEmpty) return ComposeStatus(const [], outside: outside);
         await c.run(['up', '-d', ...service.services], action: '시작하지');
         await _requirePortsOpen(c);
         return _status(c);
@@ -78,6 +81,7 @@ class DockerItemLauncher implements ItemLauncher {
   Future<bool> needsBuild(String projectId, ComposeService service) async {
     final project = await _projects().getProject(projectId);
     final c = await _compose(project, service);
+    if ((await _status(c)).outside.isNotEmpty) return false; // 밖에서 켜 둔 항목은 만들 것이 없다
     final config = await c.run(['config', '--format', 'json'], action: '읽지');
     final Map<String, String> images;
     try {
@@ -96,6 +100,12 @@ class DockerItemLauncher implements ItemLauncher {
   Future<LaunchStatus> rebuildAndStart(String projectId, ComposeService service) async {
     final project = await _projects().getProject(projectId);
     final c = await _compose(project, service);
+    final outside = await _beforeUp(c);
+    if (outside.isNotEmpty) {
+      final names = outside.map((o) => o.name).join(', ');
+      throw ComposeCommandException(
+          action: '시작하지', exitCode: 0, message: '포폴링 밖에서 켜 둔 $names 은(는) 다시 빌드하지 않아요. 터미널에서 끈 뒤 다시 시작해 주세요.');
+    }
     await c.run(['up', '-d', '--build', ...service.services], action: '시작하지');
     await _requirePortsOpen(c);
     return _status(c);
@@ -139,17 +149,30 @@ class DockerItemLauncher implements ItemLauncher {
   Stream<String> logs(String projectId, ComposeService service, {int tail = 200}) async* {
     final project = await _projects().getProject(projectId);
     final c = await _compose(project, service);
-    final process = await _docker.start(
-      [...c.base, 'logs', '--follow', '--no-color', '--tail', '$tail', ...service.services],
-      workingDirectory: project.folderPath,
-    );
+    final outside = (await _status(c)).outside;
+    // 밖에서 켠 것은 그쪽 compose 프로젝트 이름으로 부르지 않고 컨테이너 로그만 읽는다.
+    final commands = outside.isEmpty
+        ? {'': [...c.base, 'logs', '--follow', '--no-color', '--tail', '$tail', ...service.services]}
+        : {for (final o in outside) outside.length == 1 ? '' : '${o.service}  | ': ['logs', '--follow', '--tail', '$tail', o.name]};
+    final processes = <Process>[];
+    final lines = StreamController<String>();
     final secrets = c.secrets;
     try {
-      await for (final line in processLines(process)) {
+      var open = commands.length;
+      for (final MapEntry(key: prefix, value: args) in commands.entries) {
+        final process = await _docker.start(args, workingDirectory: project.folderPath);
+        processes.add(process);
+        processLines(process).listen((line) => lines.add('$prefix$line'), onError: lines.addError, onDone: () {
+          if (--open == 0) lines.close();
+        });
+      }
+      await for (final line in lines.stream) {
         yield maskSecrets(line, secrets);
       }
     } finally {
-      process.kill(); // 이 함수가 띄운 `docker compose logs` 프로세스만 끝낸다.
+      for (final process in processes) {
+        process.kill(); // 이 함수가 띄운 `docker logs` 프로세스만 끝낸다.
+      }
     }
   }
 
@@ -235,7 +258,32 @@ class DockerItemLauncher implements ItemLauncher {
   /// ("멈추면 컨테이너가 비어 있다")과 A 의 `containers.isNotEmpty`(남아 있나?) 판단이 그대로 맞는다.
   Future<ComposeStatus> _status(_Compose c) async {
     final r = await c.run(['ps', '--all', '--format', 'json', ...c.service.services], action: '확인하지');
-    return ComposeStatus([for (final s in parseComposePs(r.stdout as String)) if (_alive.contains(s.state)) s]);
+    final mine = [for (final s in parseComposePs(r.stdout as String)) if (_alive.contains(s.state)) s];
+    if (mine.isNotEmpty) return ComposeStatus(mine);
+    final found = await c.outside();
+    return ComposeStatus(const [], outside: found.whole);
+  }
+
+  /// `up` 전에 밖에서 켠 컨테이너를 본다(#265). 이 항목이 모두 밖에서 켜져 있으면 그 목록(띄우지 않는다),
+  /// 아니면 빈 목록. 필요한 일부만 밖에서 포트를 잡고 있으면 `up` 해도 부딪히고 서로 연결되지 않으므로 실패로 알린다.
+  Future<List<ContainerStatus>> _beforeUp(_Compose c) async {
+    try {
+      final mine = await c.run(['ps', '--all', '--format', 'json', ...c.service.services], action: '확인하지');
+      if (parseComposePs('${mine.stdout}').any((s) => _alive.contains(s.state))) return const [];
+    } on Exception {
+      return const []; // 확인하지 못해도 시작은 막지 않는다. 문제가 있으면 `up` 이 알려 준다.
+    }
+    final found = await c.outside();
+    if (found.whole.isNotEmpty) return found.whole;
+    if (found.blocking.isNotEmpty) {
+      final blocking = found.blocking.join(', ');
+      throw ComposeCommandException(
+          action: '시작하지',
+          exitCode: 0,
+          message: '터미널 등에서 켜 둔 $blocking 이(가) 포트를 쓰고 있어 ${c.service.id} 을(를) 시작하지 않았어요. '
+              '따로 띄우면 서로 연결되지 않아요. $blocking 을(를) 끈 뒤 다시 시작하거나, ${c.service.id} 도 터미널에서 켜 주세요.');
+    }
+    return const [];
   }
 
   static const _alive = {ContainerState.running, ContainerState.restarting, ContainerState.paused};
@@ -383,6 +431,40 @@ class _Compose {
       return closed;
     } on Exception {
       return const {};
+    }
+  }
+
+  /// 밖에서(`popoling-` 이 아닌 compose 프로젝트로) 같은 compose 파일을 켠 컨테이너 중 포트가 다 열린 것(#265).
+  /// [whole] 은 이 항목의 서비스가 모두 있을 때만 채운다. [blocking] 은 이 항목과 그것이 기다리는 서비스 중 밖에서
+  /// 포트를 잡고 있는 것의 이름. 확인하지 못하면 둘 다 비워, 지금처럼 `up` 이 알려 주게 한다.
+  Future<({List<ContainerStatus> whole, List<String> blocking})> outside() async {
+    const none = (whole: <ContainerStatus>[], blocking: <String>[]);
+    try {
+      final r = await _docker.run([
+        'ps',
+        '--filter', 'label=com.docker.compose.project.config_files',
+        '--format',
+        '{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}\t'
+            '{{.Label "com.docker.compose.project.config_files"}}\t{{.Ports}}\t{{.Names}}\t{{.State}}\t{{.Status}}',
+      ]);
+      if (r.exitCode != 0) return none;
+      final rows = parseOutsidePs('${r.stdout}', base[4], DockerItemLauncher.projectPrefix);
+      if (rows.isEmpty) return none;
+      final config = '${(await run(['config', '--format', 'json'], action: '읽지')).stdout}';
+      final wanted = wantedHostPorts(config);
+      final up = {
+        for (final row in rows)
+          if ((wanted[row.service] ?? const <int>{}).every(row.ports.contains)) row.service: row,
+      };
+      final names = service.services.isNotEmpty ? service.services : await fileServices();
+      if (names.isNotEmpty && names.every(up.containsKey)) return (whole: [for (final n in names) up[n]!], blocking: <String>[]);
+      final blocking = [
+        for (final n in withDependencies(config, service.services))
+          if (up.containsKey(n) && (wanted[n]?.isNotEmpty ?? false)) n,
+      ];
+      return (whole: <ContainerStatus>[], blocking: blocking);
+    } on Exception {
+      return none;
     }
   }
 

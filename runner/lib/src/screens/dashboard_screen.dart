@@ -44,6 +44,7 @@ class DashboardScreen extends StatefulWidget {
     this.forget,
     this.unknownPid,
     this.externalPid,
+    this.outsideCompose,
     this.checkExternal,
     this.endOutside,
     this.containsSelf,
@@ -95,6 +96,9 @@ class DashboardScreen extends StatefulWidget {
 
   /// 터미널 등 포폴링 밖에서 이미 켜 둔 항목의 PID. 아니면 null.
   final int? Function(ItemRef item)? externalPid;
+
+  /// 터미널 등에서 켜 둔 Docker 항목인지(#265). 켜고 끄는 버튼을 두지 않는다.
+  final bool Function(ItemRef item)? outsideCompose;
 
   /// 포트 없는 항목이 포폴링 밖에서 켜져 있는지 다시 본다. 화면을 열 때와 새로고침(F5) 때 부른다.
   final Future<void> Function(String projectId)? checkExternal;
@@ -223,7 +227,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   /// 터미널 등 포폴링 밖에서 이미 켜져 있는 항목.
-  bool _external(ServiceConfig s) => widget.externalPid?.call(_ref(s)) != null;
+  bool _external(ServiceConfig s) => widget.externalPid?.call(_ref(s)) != null || _outsideDocker(s);
+
+  bool _outsideDocker(ServiceConfig s) => widget.outsideCompose?.call(_ref(s)) ?? false;
 
   List<ServiceConfig> get _services => _project?.config?.services ?? const [];
 
@@ -759,6 +765,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Btn('${portOwnerName(usage)} 종료하고 ${s.id} 시작', small: true, onPressed: busy ? null : () => _endOutsider(s, usage)),
       ]);
     }
+    if (_outsideDocker(s)) {
+      return _notice(C.ok, '${s.id} · 터미널 등에서 켜 둔 Docker를 그대로 쓰고 있어요. 포폴링이 끄지 않아요. 터미널에서 끈 뒤 새로고침(F5)하면 포폴링에서 켤 수 있어요.', const []);
+    }
     if (widget.externalPid?.call(item) case final pid?) {
       // 카드에 `이미 켜져 있음 · 터미널` 이 있고 끌 때 확인 창이 따로 뜨니, 끌 수 있으면 안내를 더하지 않는다
       if (widget.endOutside != null) return null;
@@ -929,7 +938,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ]),
             const SizedBox(height: 2),
             if (external)
-              _dotLabel(const StatusChip('이미 켜져 있음 · 터미널', C.ok))
+              _dotLabel(StatusChip(_outsideDocker(s) ? '밖에서 켜짐' : '이미 켜져 있음 · 터미널', C.ok))
             else if (state == ItemState.unknown)
               Tooltip(message: '포폴링이 띄운 프로그램인지 확인할 수 없어 끄지 않았어요. 위 안내를 봐 주세요.', child: _dotLabel(stateChip(state)))
             else

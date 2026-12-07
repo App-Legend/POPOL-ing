@@ -9,10 +9,20 @@ sealed class LaunchStatus {
 
 /// Compose 항목의 컨테이너 상태(FR-08). 포폴링이 `popoling-<프로젝트ID>` 로 띄운 컨테이너만 담는다.
 final class ComposeStatus extends LaunchStatus {
-  const ComposeStatus(this.containers);
+  const ComposeStatus(this.containers, {this.outside = const []});
 
   /// 이 항목의 컨테이너. 띄운 적이 없거나 멈췄으면 빈 목록.
   final List<ContainerStatus> containers;
+
+  /// 포폴링 밖(터미널 등)에서 켜 둔 같은 compose 파일의 컨테이너(#265). 이 항목의 서비스가 **모두** 켜져 있고
+  /// PC 포트가 열려 있을 때만 채우고, 그때 [containers] 는 비어 있다. 포폴링이 띄운 게 아니라서 멈추지 않는다.
+  final List<ContainerStatus> outside;
+
+  /// [outside] 가 모두 실행 중이고, healthcheck 가 있으면 healthy 다.
+  bool get outsideHealthy =>
+      outside.isNotEmpty &&
+      outside.every((c) =>
+          c.state == ContainerState.running && (c.health == ContainerHealth.none || c.health == ContainerHealth.healthy));
 
   /// 컨테이너가 하나 이상 있고 모두 실행 중이다.
   bool get running => containers.isNotEmpty && containers.every((c) => c.state == ContainerState.running);

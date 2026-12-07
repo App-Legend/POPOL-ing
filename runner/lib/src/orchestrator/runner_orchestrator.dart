@@ -104,6 +104,12 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   /// 터미널 등 포폴링 밖에서 이미 켜 둔 포트 없는 항목 → 그 PID. 상태는 `준비 완료`로 알리고(홈 카드가 실행 중으로 센다), 끄지 않는다.
   final _externalPids = <ItemRef, int>{};
 
+  /// 터미널 등 포폴링 밖에서 켜 둔 Docker 항목(#265). `준비 완료`로 알리고 끄지 않는다.
+  final _outsideCompose = <ItemRef>{};
+
+  /// [item] 이 포폴링 밖에서 켜 둔 Docker 항목인지.
+  bool outsideCompose(ItemRef item) => stateOf(item) == ItemState.ready && _outsideCompose.contains(item);
+
   /// 아직 정리가 끝나지 않은 시작. 멈춰서 [_ups] 에서 빠진 것도 들어 있다.
   final _inFlight = <Future<void>>{};
 
@@ -163,6 +169,10 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     try {
       final project = await _project(projectId, checkConfig: false);
       for (final s in project.config?.services ?? const <ServiceConfig>[]) {
+        if (s is ComposeService) {
+          await _checkOutsideCompose(project, s);
+          continue;
+        }
         if (s is! ProcessService || s.ports.isNotEmpty) continue;
         final item = _ref(project, s);
         final external = externalPid(item) != null;
@@ -177,6 +187,32 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     } on Object {
       return;
     }
+  }
+
+  /// 꺼져 있거나 밖에서 켠 것으로 알던 Docker 항목을 다시 본다. 확인하지 못해도 다른 항목은 계속 본다.
+  Future<void> _checkOutsideCompose(Project project, ComposeService s) async {
+    final item = _ref(project, s);
+    bool idle() => outsideCompose(item) || (stateOf(item) == ItemState.stopped && !_starting.containsKey(item));
+    if (!idle()) return;
+    var found = const <ContainerStatus>[];
+    try {
+      if (await launcher().status(project.id, s) case ComposeStatus(:final outside)) found = outside;
+    } on Exception {
+      // Docker 가 꺼졌으면 밖에서 켠 것도 없다
+    }
+    if (!idle()) return; // 확인하는 사이 시작했으면 건드리지 않는다
+    if (found.isNotEmpty) {
+      if (!outsideCompose(item)) _markOutsideCompose(item, found);
+    } else if (outsideCompose(item)) {
+      _set(item, ItemState.stopped);
+    }
+  }
+
+  void _markOutsideCompose(ItemRef item, List<ContainerStatus> containers) {
+    _outsideCompose.add(item);
+    _launched.remove(item); // 포폴링이 띄운 게 아니니 멈출 목록에 넣지 않는다
+    _dockerDown.remove(item.projectId);
+    _set(item, ItemState.ready, reason: '터미널 등에서 이미 켜져 있어요 (${containers.map((c) => c.name).join(', ')}).');
   }
 
   Future<int?> _findOutside(Project project, ProcessService s) async {
@@ -622,10 +658,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
         ComposeService(:final ready) => await _readiness.wait(
             ready,
             lines: ready is LogReady ? launcher().logs(item.projectId, service) : null,
-            composeHealthy: () async {
-              final status = await launcher().status(item.projectId, service);
-              return status is ComposeStatus && status.healthy;
-            },
+            composeHealthy: () => _composeHealthy(item.projectId, service),
             cancelled: cancel.future,
           ),
         RemoteService() => const ReadyResult.failed('원격 항목은 연결만 확인해요.'),
@@ -715,7 +748,8 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   Future<ItemResult> _upOnce(Project project, ServiceConfig service, ItemRef item, {bool rebuild = false}) async {
     final state = stateOf(item);
     // 원격 항목(connected)은 그사이 끊겼을 수 있으니 매번 다시 확인한다.
-    if (state == ItemState.ready && !rebuild) return ItemResult(item: item, outcome: ItemOutcome.ok);
+    // 밖에서 켠 Docker 는 그사이 꺼졌을 수 있으니 다시 확인한다.
+    if (state == ItemState.ready && !rebuild && !_outsideCompose.contains(item)) return ItemResult(item: item, outcome: ItemOutcome.ok);
     if (_stopping.contains(item)) {
       return ItemResult(item: item, outcome: ItemOutcome.failed, reason: '멈추는 중이에요. 다 멈춘 뒤 다시 시작해 주세요.');
     }
@@ -768,13 +802,20 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
 
   Future<ItemResult> _upCompose(Project project, ComposeService service, ItemRef item, Completer<void> cancel, {bool rebuild = false}) async {
     final readiness = _readiness; // 띄우기 전에 꺼내야 구현이 없을 때 컨테이너를 남기지 않는다
+    // 밖에서 켠 것이 아직 정상이면 카드를 '시작 중'으로 돌리지 않는다. 꺼졌거나 아직 준비 전이면 아래 절차를 탄다.
+    if (!rebuild && outsideCompose(item) && await _outsideStillHealthy(project.id, service)) {
+      _launched.remove(item);
+      return ItemResult(item: item, outcome: ItemOutcome.ok);
+    }
     _set(item, ItemState.starting, reason: rebuild ? _building : null);
+    final LaunchStatus launched;
     if (rebuild) {
-      await launcher().rebuildAndStart(project.id, service);
+      launched = await launcher().rebuildAndStart(project.id, service);
     } else {
       if (await _needsBuild(project, service) && !cancel.isCompleted) _set(item, ItemState.starting, reason: _building);
-      await launcher().start(project.id, service);
+      launched = await launcher().start(project.id, service);
     }
+    final outside = launched is ComposeStatus ? launched.outside : const <ContainerStatus>[];
     if (cancel.isCompleted) {
       // up 이 멈추기보다 늦게 끝났으면 컨테이너가 떠 있다. 그사이 새로 시작했으면 그 시작의 컨테이너라 두고 간다.
       final halted = stateOf(item) == ItemState.stopped || stateOf(item) == ItemState.stopping;
@@ -783,20 +824,34 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     }
 
     _set(item, ItemState.running);
-    await _markCoStarted(project, service);
-    final r = await readiness.wait(
-      service.ready,
-      lines: service.ready is LogReady ? launcher().logs(project.id, service) : null,
-      composeHealthy: () async {
-        final status = await launcher().status(project.id, service);
-        return status is ComposeStatus && status.healthy;
-      },
-      cancelled: cancel.future,
-    );
+    if (outside.isEmpty) await _markCoStarted(project, service);
+    // 밖에서 켠 것의 준비 로그는 이미 지나갔을 수 있어, 로그 조건은 떠 있으면 준비됐다고 본다.
+    final r = outside.isNotEmpty && service.ready is LogReady
+        ? const ReadyResult.ready()
+        : await readiness.wait(
+            service.ready,
+            lines: service.ready is LogReady ? launcher().logs(project.id, service) : null,
+            composeHealthy: () => _composeHealthy(project.id, service),
+            cancelled: cancel.future,
+          );
     if (cancel.isCompleted) return _cancelled(item);
     if (!r.ok) return _fail(item, r.reason!, cause: r.timedOut ? ReadyTimeout(service.ready.timeout) : const CommandFailed());
-    _set(item, ItemState.ready);
+    if (outside.isNotEmpty) {
+      _markOutsideCompose(item, outside);
+    } else {
+      _set(item, ItemState.ready);
+    }
     return ItemResult(item: item, outcome: ItemOutcome.ok);
+  }
+
+  Future<bool> _composeHealthy(String projectId, ComposeService service) async {
+    final status = await launcher().status(projectId, service);
+    return status is ComposeStatus && (status.healthy || status.outsideHealthy);
+  }
+
+  Future<bool> _outsideStillHealthy(String projectId, ComposeService service) async {
+    final status = await launcher().status(projectId, service);
+    return status is ComposeStatus && status.outsideHealthy;
   }
 
   static const _building = '이미지 만드는 중 · 처음엔 몇 분 걸릴 수 있어요';
@@ -1012,6 +1067,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     if (externalPid(item) != null) {
       return ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '터미널 등에서 켠 거라 포폴링이 끄지 않았어요. 그 창에서 꺼 주세요.');
     }
+    if (outsideCompose(item)) {
+      return ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '터미널 등에서 켠 Docker라 포폴링이 끄지 않았어요. 그 터미널에서 꺼 주세요.');
+    }
     if (stateOf(item) == ItemState.unknown) {
       return ItemResult(item: item, outcome: ItemOutcome.failed, reason: '포폴링이 띄운 것인지 확인할 수 없어 멈추지 않았어요.');
     }
@@ -1116,6 +1174,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   void _set(ItemRef item, ItemState state, {String? reason, int? exitCode, FailureCause? cause}) {
     _states[item] = state;
     if (state != ItemState.ready) _externalPids.remove(item);
+    if (state != ItemState.ready) _outsideCompose.remove(item);
     if (state == ItemState.ready && _launched[item] is ComposeService) _dockerDown.remove(item.projectId);
     if (cause == null) {
       _causes.remove(item);
