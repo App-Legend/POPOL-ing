@@ -88,7 +88,7 @@ void main() {
     expect(a.services.map((s) => s.id), ['db']);
   });
 
-  test('Compose 에 없는 폴더만 로컬 명령, 로컬 항목은 Compose 항목들을 기다린다', () async {
+  test('Compose 에 없는 폴더만 로컬 명령, 로컬 항목은 Compose 의 DB·도구만 기다린다(폴더를 빌드하는 Compose 항목은 부르는 근거가 있을 때만)', () async {
     await writeFiles(dir, {
       ...at38Files,
       'docker-compose.yml': 'services:\n  db:\n    image: mysql:8\n  backend:\n    build: backend\n    depends_on: [db]\n',
@@ -98,7 +98,7 @@ void main() {
     expect(compose(a, 'backend').ready, isA<ComposeHealthyReady>());
     final fe = proc(a, 'frontend');
     expect(fe.command, ['npm', 'run', 'dev']);
-    expect(fe.dependsOn, ['db', 'backend']);
+    expect(fe.dependsOn, ['db'], reason: 'frontend 가 backend 를 부른다는 근거(proxy·API 주소)가 없다');
   });
 
   test('하위 폴더(docker/)의 Compose 는 그 파일 폴더 기준으로 build 를 풀어, 그 폴더는 로컬로 또 띄우지 않는다', () async {
@@ -107,8 +107,9 @@ void main() {
       'docker/docker-compose.yml': 'services:\n  db:\n    image: mysql:8\n  api:\n    build: ../backend\n    depends_on: [db]\n',
     });
     final a = await analyze();
-    expect(a.services.map((s) => s.id), ['db', 'api', 'frontend']);
-    expect(compose(a, 'api').file, './docker/docker-compose.yml');
+    expect(a.services.map((s) => s.id), ['db', 'backend', 'frontend'], reason: 'api 가 backend 폴더를 빌드한다');
+    expect(compose(a, 'backend').file, './docker/docker-compose.yml');
+    expect(compose(a, 'backend').services, ['api']);
     expect(a.databases.single.evidence.first.path, 'docker/docker-compose.yml');
   });
 
@@ -116,14 +117,97 @@ void main() {
     await writeFiles(dir, {
       ...at38Files,
       'docker-compose.yml': 'services:\n  db:\n    image: mysql:8\n',
-      'backend/docker-compose.yml': 'services:\n  my.api:\n    build: .\n    ports: ["3000", 9000, "\${PORT}:80", "8000-8001:8000-8001", {published: 8443, target: 443}]\n',
+      'backend/docker-compose.yml': 'services:\n  my.api:\n    build: .\n    ports: ["3000", 9000, "\${PORT}:80", "8000-8001:8000-8001", {published: 8443, target: 443}]\n'
+          '  my.worker:\n    image: my/worker\n',
     });
     final a = await analyze();
-    expect(a.services.map((s) => s.id), ['db', 'my-api', 'frontend']);
-    final api = compose(a, 'my-api');
+    expect(a.services.map((s) => s.id), ['db', 'backend', 'my-worker', 'frontend'], reason: 'my.api 는 backend 폴더를 빌드해서 폴더 이름, my.worker 는 쓸 수 없는 글자만 고친다');
+    final api = compose(a, 'backend');
     expect(api.file, './backend/docker-compose.yml');
     expect(api.services, ['my.api']);
     expect(api.ports, [8443]);
+  });
+
+  test('Compose 서비스가 부분 폴더를 빌드하면 항목 이름은 그 폴더 이름(구조 탭이 그 폴더 상자에 잇는다), Compose 서비스 이름은 그대로', () async {
+    await writeFiles(dir, {
+      ...({...at38Files}..remove('docker-compose.yml')),
+      'docker-compose.yml': 'services:\n  db:\n    image: mysql:8\n  api:\n    build: ./backend\n    ports: ["8080:8080"]\n    depends_on: [db]\n'
+          '  nginx:\n    image: nginx\n    depends_on: [api]\n',
+    });
+    final a = await analyze();
+    expect(a.services.map((s) => s.id), ['db', 'backend', 'nginx', 'frontend']);
+    expect(compose(a, 'backend').services, ['api']);
+    expect(compose(a, 'nginx').dependsOn, ['backend'], reason: 'Compose 의 depends_on 도 새 이름으로');
+  });
+
+  test('한 폴더를 두 서비스가 빌드하면 이름을 바꾸지 않는다(어느 쪽이 그 폴더인지 모른다)', () async {
+    await writeFiles(dir, {
+      ...({...at38Files}..remove('docker-compose.yml')),
+      'docker-compose.yml': 'services:\n  api:\n    build: ./backend\n  worker:\n    build: ./backend\n',
+    });
+    final a = await analyze();
+    expect(a.services.whereType<ComposeService>().map((s) => s.id), ['api', 'worker']);
+  });
+
+  group('화면이 부르는 서버(화면 → 서버 선)', () {
+    Future<ProcessService> frontendWith(Map<String, String> extra) async {
+      await writeFiles(dir, {...at38Files, ...extra});
+      return proc(await analyze(), 'frontend');
+    }
+
+    test('Vite proxy 가 backend 포트를 가리키면 frontend 가 backend 를 기다린다', () async {
+      final fe = await frontendWith({
+        'frontend/vite.config.ts': "export default defineConfig({ server: { port: 5173, proxy: { '/api': 'http://localhost:8080' } } })\n",
+      });
+      expect(fe.dependsOn, ['db', 'backend']);
+    });
+
+    test('.env.example 의 API 주소(VITE_API_URL)도 본다', () async {
+      final fe = await frontendWith({'frontend/.env.example': 'VITE_APP_TITLE=shop\nVITE_API_URL=http://localhost:8080/api\n'});
+      expect(fe.dependsOn, ['db', 'backend']);
+    });
+
+    test('package.json 의 "proxy"(Create React App)도 본다', () async {
+      final fe = await frontendWith({
+        'frontend/package.json': '{"name":"web","proxy":"http://127.0.0.1:8080","scripts":{"dev":"vite"},"dependencies":{"react":"18"},"devDependencies":{"vite":"5"}}',
+      });
+      expect(fe.dependsOn, ['db', 'backend']);
+    });
+
+    test('Compose 로 띄우는 backend 를 가리켜도 기다린다', () async {
+      await writeFiles(dir, {
+        ...({...at38Files}..remove('docker-compose.yml')),
+        'docker-compose.yml': 'services:\n  db:\n    image: mysql:8\n  api:\n    build: ./backend\n    ports: ["8080:8080"]\n',
+        'frontend/vite.config.js': "export default { server: { proxy: { '/api': { target: 'http://localhost:8080', changeOrigin: true } } } }\n",
+      });
+      expect(proc(await analyze(), 'frontend').dependsOn, ['db', 'backend']);
+    });
+
+    test('맞는 포트가 없거나 proxy 가 아닌 주소면 더하지 않는다', () async {
+      final fe = await frontendWith({
+        'frontend/vite.config.ts': "export default { server: { proxy: { '/api': 'http://localhost:9999' } } }\n",
+        'frontend/.env.example': 'VITE_SITE_URL=http://localhost:8080\n',
+      });
+      expect(fe.dependsOn, ['db']);
+    });
+  });
+
+  test('YAML 병합 키(<<: *기본값)로 쓴 Compose 서비스도 이미지·포트를 읽는다', () async {
+    await writeFiles(dir, {
+      'docker-compose.yml': 'x-db: &db\n  image: postgres:16\n  ports: ["5432:5432"]\n'
+          'services:\n  db:\n    <<: *db\n    restart: always\n  db2:\n    <<: [*db]\n    ports: ["5433:5432"]\n',
+    });
+    final a = await analyze();
+    expect(a.databases.single.name, 'PostgreSQL');
+    expect(compose(a, 'db').ports, [5432]);
+    expect(compose(a, 'db2').ports, [5433], reason: '자기 키가 병합한 값보다 앞선다');
+  });
+
+  test('변수 포트는 기본값을 읽고(\${DB_PORT:-3307}), 기본값이 없으면 뺀다', () async {
+    await writeFiles(dir, {
+      'docker-compose.yml': 'services:\n  db:\n    image: mysql:8\n    ports: ["\${DB_PORT:-3307}:3306", "\${ADMIN_PORT}:8080", {published: "\${WEB-8443}", target: 443}]\n',
+    });
+    expect(compose(await analyze(), 'db').ports, [3307, 8443]);
   });
 
   test('pnpm-lock.yaml 이 있으면 pnpm, scripts 에 dev 가 없고 start 만 있으면 [pm, start]', () async {

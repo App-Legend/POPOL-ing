@@ -56,10 +56,32 @@ class FolderReader {
     final t = await text(rel);
     if (t == null) return null;
     try {
-      return loadYaml(t);
+      return _resolveMerges(loadYaml(t));
     } on YamlException {
       return null;
     }
+  }
+
+  /// YAML 병합 키(`<<: *기본값`, `<<: [*a, *b]`)를 풀어 평범한 Map·List 로 바꾼다. package:yaml 은 풀어 주지 않는다.
+  /// 자기 키가 병합한 값보다 앞서고, 여러 개를 병합하면 앞의 것이 앞선다(YAML 규칙).
+  static Object? _resolveMerges(Object? node, [int depth = 0]) {
+    if (depth > 64) return node; // 이상하게 깊은 파일에서 멈추지 않게
+    if (node is Map) {
+      final merged = <Object?, Object?>{};
+      final own = <Object?, Object?>{};
+      for (final MapEntry(:key, :value) in node.entries) {
+        if (key == '<<') {
+          for (final source in (value is List ? value : [value]).reversed) {
+            if (_resolveMerges(source, depth + 1) case final Map m) merged.addAll(m);
+          }
+        } else {
+          own[key] = _resolveMerges(value, depth + 1);
+        }
+      }
+      return {...merged, ...own};
+    }
+    if (node is List) return [for (final x in node) _resolveMerges(x, depth + 1)];
+    return node;
   }
 
   Future<bool> exists(String rel) async {
