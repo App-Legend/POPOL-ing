@@ -45,11 +45,14 @@ class FieldRunner {
 ///
 /// 그림만으로 구분하지 않게 이름표에 상태 글자를 함께 쓴다. 이름표·전광판은 그림이 아니라 글자 위젯이다.
 class FieldPanel extends StatefulWidget {
-  const FieldPanel({super.key, required this.lineup, this.narrow = false, this.onOpen, this.width = defaultWidth, this.onWidthChanged});
+  const FieldPanel({super.key, required this.lineup, this.narrow = false, this.onOpen, this.width = defaultWidth, this.onWidthChanged, this.extraActions = const []});
 
   static const defaultWidth = 300.0;
   static const minWidth = 240.0;
   static const maxWidth = 420.0;
+
+  /// 접으면 운동장 아이콘 아래에, 펼치면 머리 오른쪽(숨기기 앞)에 놓을 버튼들(예: 프로젝트 화면의 폴더 아이콘).
+  final List<Widget> extraActions;
 
   /// 레인·벤치의 선수나 이름표를 누르면 그 프로젝트 ID 로 부른다. null 이면 누를 수 없다.
   final void Function(String projectId)? onOpen;
@@ -85,7 +88,17 @@ const _plateHeight = 44.0;
 class _FieldPanelState extends State<FieldPanel> {
   /// 사용자가 직접 고른 접힘. null 이면 [FieldPanel.narrow] 를 따른다.
   bool? _userHidden;
-  bool get _hidden => _userHidden ?? widget.narrow;
+  bool get _hidden => _other?.value != null || (_userHidden ?? widget.narrow);
+
+  /// 같은 자리를 쓰는 다른 패널(사용량). 열리면 운동장을 접는다.
+  ValueNotifier<Widget?>? _other;
+
+  void _onOther() {
+    if (!mounted) return;
+    if (_other?.value != null) _userHidden = true;
+    setState(() {});
+    _syncTimer();
+  }
 
   /// 끄는 동안의 폭. 부모가 새 폭을 주면 그걸 따른다.
   late double _width = widget.width.clamp(FieldPanel.minWidth, FieldPanel.maxWidth);
@@ -130,6 +143,11 @@ class _FieldPanelState extends State<FieldPanel> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _loadArt();
+    final other = TitleBarScope.of(context)?.panel;
+    if (other != _other) {
+      _other?.removeListener(_onOther);
+      _other = other?..addListener(_onOther);
+    }
     _syncTimer();
   }
 
@@ -144,12 +162,14 @@ class _FieldPanelState extends State<FieldPanel> {
   }
 
   void _setHidden(bool hidden) {
+    if (!hidden) _other?.value = null;
     setState(() => _userHidden = hidden);
     _syncTimer();
   }
 
   @override
   void dispose() {
+    _other?.removeListener(_onOther);
     _timer?.cancel();
     _tick.dispose();
     _art?.dispose();
@@ -158,24 +178,21 @@ class _FieldPanelState extends State<FieldPanel> {
 
   @override
   Widget build(BuildContext context) {
-    if (_hidden) {
-      return Container(
-        width: 40,
-        color: _panelColor,
-        alignment: Alignment.topCenter,
-        padding: const EdgeInsets.only(top: 6),
-        child: IconButton(
-          tooltip: '운동장 보기',
-          onPressed: () => _setHidden(false),
-          icon: const Icon(Icons.chevron_left, size: 18, color: C.navMuted),
-        ),
-      );
-    }
+    final strip = SideStrip(children: [
+      IconButton(
+        tooltip: _hidden ? '운동장 보기' : '운동장 접기',
+        isSelected: !_hidden,
+        onPressed: () => _setHidden(!_hidden),
+        icon: Icon(Icons.stadium_outlined, size: 20, color: _hidden ? C.navMuted : Colors.white),
+      ),
+      ...widget.extraActions,
+    ]);
+    if (_hidden) return strip;
     final lineup = widget.lineup;
     final lanes = lineup.lanes.take(fieldLaneCount).toList();
     final bench = lineup.bench;
     final waiting = lineup.waiting;
-    return Container(
+    final panel = Container(
       width: _width,
       color: _panelColor,
       child: Stack(children: [
@@ -245,6 +262,7 @@ class _FieldPanelState extends State<FieldPanel> {
         ),
       ]),
     );
+    return Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [panel, strip]);
   }
 
   /// 전광판 글자와 이름표. 그림 좌표([s] 배)에 얹는다. 글자 크기는 그림을 따라 줄지 않는다(읽히게).

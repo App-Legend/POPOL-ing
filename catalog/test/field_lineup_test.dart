@@ -214,7 +214,7 @@ void main() {
     final handle = find.byKey(const ValueKey('field-resize'));
     await tester.drag(handle, const Offset(-60, 0));
     await tester.pump();
-    expect(tester.getSize(find.byType(FieldPanel)).width, 360);
+    expect(tester.getSize(find.byType(FieldPanel)).width, 400, reason: '운동장 360 + 오른쪽 띠 40');
     expect(saved, 360);
     await tester.drag(handle, const Offset(-200, 0));
     await tester.pump();

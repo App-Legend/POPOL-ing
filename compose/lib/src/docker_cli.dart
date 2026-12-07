@@ -107,6 +107,37 @@ ContainerHealth _health(String s) => switch (s) {
 Set<int> parsePublishedPorts(String ports) =>
     {for (final m in RegExp(r':(\d+)->').allMatches(ports)) int.parse(m[1]!)};
 
+/// 밖에서 켠 컨테이너 목록(`docker ps` 를 탭으로 나눈 7칸)에서 [composeFile] 로 켠 실행 중인 것만 고른다.
+/// 라벨의 `config_files` 는 쉼표로 나눈 여러 파일일 수 있다. [ownPrefix] 로 시작하는 프로젝트는 포폴링이 띄운 것이라 뺀다.
+List<ContainerStatus> parseOutsidePs(String output, String composeFile, String ownPrefix) {
+  bool same(String path) {
+    try {
+      return FileSystemEntity.identicalSync(path, composeFile);
+    } on FileSystemException {
+      return false; // WSL 경로 등 여기서 열 수 없는 파일은 같다고 하지 않는다.
+    }
+  }
+
+  return [
+    for (final line in const LineSplitter().convert(output))
+      if (line.split('\t') case [final project, final service, final files, final ports, final name, 'running', final status]
+          when !project.startsWith(ownPrefix) && files.split(',').any(same))
+        ContainerStatus(
+          service: service,
+          name: name,
+          state: ContainerState.running,
+          health: status.contains('(healthy)')
+              ? ContainerHealth.healthy
+              : status.contains('(unhealthy)')
+                  ? ContainerHealth.unhealthy
+                  : status.contains('(health: starting)')
+                      ? ContainerHealth.starting
+                      : ContainerHealth.none,
+          ports: parsePublishedPorts(ports).toList(),
+        ),
+  ];
+}
+
 /// [text] 에서 `.env` 값을 `****` 로 가린다. 4글자보다 짧은 값은 흔한 단어와 겹쳐 가리지 않는다.
 String maskSecrets(String text, Iterable<String> secrets) {
   var out = text;
@@ -243,4 +274,22 @@ Map<String, Object?> _configServices(String configJson) {
   } on FormatException {
     return const {};
   }
+}
+
+/// `docker compose config --no-env-resolution --format json` 에서 서비스들의 `env_file:` 이 가리키는 파일 경로.
+/// 옛 Compose 는 글자만, 새 Compose 는 `{path: ...}` 로 적는다. 읽지 못하면 빈 목록.
+List<String> envFilePaths(String configJson) {
+  final out = <String>[];
+  for (final svc in _configServices(configJson).values) {
+    final files = svc is Map<String, Object?> ? svc['env_file'] : null;
+    if (files is String) out.add(files);
+    for (final f in files is List ? files : const []) {
+      if (f is String) {
+        out.add(f);
+      } else if (f is Map<String, Object?> && f['path'] is String) {
+        out.add(f['path'] as String);
+      }
+    }
+  }
+  return out;
 }

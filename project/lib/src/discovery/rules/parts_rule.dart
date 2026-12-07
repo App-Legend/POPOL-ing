@@ -56,7 +56,12 @@ Future<Dependencies> partDependencies(FolderReader r, String part) async {
 /// 프로젝트 루트와 바로 아래 폴더 중 표지 파일이 있는 곳을 부분으로 본다. 경로순(루트 `.` 가 먼저).
 Future<List<ProjectPart>> findParts(FolderReader r) async {
   final parts = <ProjectPart>[];
-  for (final dir in ['.', ...await r.childDirs()]) {
+  final root = await _part(r, '.');
+  if (root != null) parts.add(root);
+  // Flutter 앱의 OS 폴더는 앱의 일부다. `android/build.gradle` 을 Java 서버로 보면 `./gradlew bootRun` 항목이 생긴다
+  final own = root != null && root.stack.contains('Flutter') ? await flutterPlatformDirs(r, '.') : const <String>{};
+  for (final dir in await r.childDirs()) {
+    if (own.contains(dir)) continue;
     final part = await _part(r, dir);
     if (part != null) parts.add(part);
   }

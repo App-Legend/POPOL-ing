@@ -191,6 +191,21 @@ class _UnknownOrchestrator extends FakeOrchestrator {
   }
 }
 
+/// 지난 실행에서 web 을 건너뛰었고, 지금은 다시 실행해 web 이 차례를 기다린다.
+class _WaitingAfterSkip extends FakeOrchestrator {
+  _WaitingAfterSkip(super.projects);
+
+  @override
+  ItemState stateOf(ItemRef item) => item == _web ? ItemState.waiting : super.stateOf(item);
+
+  @override
+  Future<RunSummary?> lastRun(String projectId) async => RunSummary(
+      projectId: projectId,
+      startedAt: DateTime(2026),
+      finishedAt: DateTime(2026),
+      items: const [ItemResult(item: _web, outcome: ItemOutcome.skipped)]);
+}
+
 /// 설정 다시 읽기·명령 확인을 흉내 내는 저장소. [changed] 가 있으면 그 프로젝트(명령 확인 필요)를 돌려준다.
 class _SyncProjects extends FakeProjectRepository implements ConfigFileSync {
   _SyncProjects() : super(projects: SampleProjects.all);
@@ -291,7 +306,7 @@ void main() {
     setUp(() => projects = FakeProjectRepository.withSamples());
 
     DashboardScreen dashboard(Orchestrator runner,
-            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, int? Function(ItemRef)? externalPid, Future<void> Function(String)? checkExternal, Future<OutsideEnd> Function(ItemRef, {bool force})? endOutside, Future<bool> Function(ItemRef)? containsSelf, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa, Future<void> Function(String)? openFolder}) =>
+            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, int? Function(ItemRef)? externalPid, bool Function(ItemRef)? outsideCompose, Future<void> Function(String)? checkExternal, Future<OutsideEnd> Function(ItemRef, {bool force})? endOutside, Future<bool> Function(ItemRef)? containsSelf, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa, ProjectRail? rail}) =>
         DashboardScreen(
           projectId: id,
           projects: projects,
@@ -308,11 +323,12 @@ void main() {
           forget: forget,
           unknownPid: unknownPid,
           externalPid: externalPid,
+          outsideCompose: outsideCompose,
           checkExternal: checkExternal,
           endOutside: endOutside,
           containsSelf: containsSelf,
           dockerDown: dockerDown,
-          openFolder: openFolder ?? (_) async {},
+          rail: rail,
         );
 
     testWidgets('단축키: Cmd R 은 새로고침(전체 실행 아님), Cmd . 전체 종료, 확인 창이 떠 있으면 동작하지 않는다 (AT-36)', (tester) async {
@@ -383,6 +399,62 @@ void main() {
       expect(fold.dx, closeTo(tester.getCenter(find.byType(MaterialApp)).dx, 400));
     });
 
+    testWidgets('넓은 창에서도 실행 버튼의 오른쪽 끝이 아래 본문 끝과 같다', (tester) async {
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
+      tester.view.physicalSize = const Size(1800, 1600);
+      await tester.pumpAndSettle();
+      final body = tester.getTopRight(find.text('누르면 그 항목의 로그를 보여줘요')).dx;
+      expect(tester.getTopRight(tip('전체 실행')).dx, closeTo(body, 1));
+      await tester.tap(find.byKey(const ValueKey('fold-head')));
+      await tester.pumpAndSettle();
+      expect(tester.getTopRight(tip('전체 실행')).dx, closeTo(body, 1), reason: '접힘');
+    });
+
+    testWidgets('작은 창에서 운동장을 가장 넓게 펼쳐도 머리가 넘치지 않는다(접힘·펼침)', (tester) async {
+      tester.view.physicalSize = const Size(960, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final rail = ProjectRail(field: (context, extra, {open = false}) => SizedBox(width: 420, child: Column(children: extra)));
+      await tester.pumpWidget(MaterialApp(home: dashboard(FakeOrchestrator(projects), rail: rail)));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '펼침');
+      await tester.tap(find.byKey(const ValueKey('fold-head')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '접힘');
+    });
+
+    // 창 최소 폭에서 운동장을 가장 넓게 펼치고 모바일 기기 칸까지 있어도 넘치지 않아야 한다
+    for (final width in [960.0, 1280.0, 1920.0]) {
+      testWidgets('기기 칸이 있는 머리: 창 폭 ${width.toInt()} 에서 넘치지 않고 실행 버튼과 같은 높이', (tester) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        const pixel = (id: 'Pixel_9', name: 'sdk gphone64 arm64 아주 긴 기기 이름', platform: 'android', emulator: true, off: true);
+        final rail = ProjectRail(field: (context, extra, {open = false}) => const SizedBox(width: 460));
+        final p = await projects.getProject('my-team-project');
+        await tester.pumpWidget(MaterialApp(
+          home: DashboardScreen(
+            projectId: p.id,
+            projects: projects,
+            runner: FakeOrchestrator(projects),
+            ports: FakePortProbe(),
+            runtime: FakeRuntimeQuery(),
+            rail: rail,
+            hasMobile: (_) async => true,
+            deviceList: (_) async => (targets: [pixel], selected: pixel),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '펼침');
+        final menu = find.ancestor(of: find.byIcon(Icons.smartphone), matching: find.byType(OutlinedButton));
+        final run = find.ancestor(of: find.byIcon(Icons.play_arrow), matching: find.byWidgetPredicate((w) => w is FilledButton));
+        expect(tester.getSize(menu).height, tester.getSize(run).height);
+        await tester.tap(find.byKey(const ValueKey('fold-head')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '접힘');
+      });
+    }
+
     testWidgets('실행 중이면 사각형 정지 아이콘, 아니면 재생 아이콘', (tester) async {
       final runner = FakeOrchestrator(projects);
       await pumpScreen(tester, dashboard(runner));
@@ -394,14 +466,62 @@ void main() {
       expect(tip('전체 실행'), findsNothing);
     });
 
-    testWidgets('폴더 아이콘은 넓은 창에서 오른쪽 끝 띠에 있고 누르면 프로젝트 폴더를 연다', (tester) async {
-      final opened = <String>[];
-      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), openFolder: (f) async => opened.add(f)));
+    testWidgets('폴더 아이콘은 넓은 창에서 오른쪽 끝 띠에 있고 누르면 앱 안에서 파일 트리가 펼쳐진다', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('popoling-tree');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      Directory('${dir.path}/src').createSync();
+      File('${dir.path}/.env').writeAsStringSync('SECRET=1');
+      File('${dir.path}/README.md').writeAsStringSync('hi');
+      final p = await projects.getProject('my-team-project');
+      projects = FakeProjectRepository(projects: [Project(id: p.id, name: p.name, folderPath: dir.path, registeredAt: p.registeredAt, category: p.category, config: p.config)]);
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
       expect(find.byKey(const ValueKey('folder-rail')), findsOneWidget);
       expect(tester.getCenter(find.byKey(const ValueKey('open-folder'))).dx, greaterThan(1280 - 80));
+      // 폴더 읽기는 진짜 입출력이라 시계를 흉내 내는 곳 밖에서 기다린다
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const ValueKey('open-folder')));
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('file-tree')), findsOneWidget);
+      for (final name in ['src', '.env', 'README.md']) {
+        expect(find.text(name), findsOneWidget, reason: name);
+      }
+      expect(find.text('SECRET=1'), findsNothing, reason: '파일 내용은 읽지 않는다');
+      expect(find.descendant(of: find.byKey(const ValueKey('file-tree')), matching: find.byIcon(Icons.stadium_outlined)), findsNothing, reason: '패널 머리에는 닫기만');
+      await tester.tap(find.byKey(const ValueKey('file-tree-collapse')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('file-tree')), findsNothing);
+      expect(find.byKey(const ValueKey('open-folder')), findsOneWidget, reason: '접으면 아이콘 띠로');
+    });
+
+    testWidgets('파일 트리를 펼쳐도 띠가 남고, 띠의 운동장 아이콘을 누르면 운동장이 펼친 채로 돌아온다', (tester) async {
+      final opens = <bool>[];
+      final rail = ProjectRail(
+        field: (context, extra, {open = false}) {
+          opens.add(open);
+          return Column(children: extra);
+        },
+      );
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), rail: rail));
       await tester.tap(find.byKey(const ValueKey('open-folder')));
       await tester.pump();
-      expect(opened, [(await projects.getProject('my-team-project')).folderPath]);
+      expect(find.byKey(const ValueKey('open-folder')), findsOneWidget, reason: '띠의 폴더 아이콘이 남는다');
+      await tester.tap(find.byKey(const ValueKey('show-field')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('file-tree')), findsNothing);
+      expect(opens.first, isFalse, reason: '처음엔 접힘');
+      expect(opens.last, isTrue);
+    });
+
+    testWidgets('운동장이 있으면 접힌 운동장 아이콘 아래에 폴더 아이콘이 놓인다', (tester) async {
+      final rail = ProjectRail(
+        field: (context, extra, {open = false}) => Container(width: 40, color: const Color(0xFF1C1E24), child: Column(children: [const Icon(Icons.stadium_outlined), ...extra])),
+      );
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), rail: rail));
+      expect(find.byKey(const ValueKey('folder-rail')), findsNothing, reason: '운동장이 띠를 채운다');
+      expect(tester.getTopLeft(find.byKey(const ValueKey('open-folder'))).dy, greaterThan(tester.getBottomLeft(find.byIcon(Icons.stadium_outlined)).dy - 1));
     });
 
     // 창 최소 폭은 960(macOS minSize·Windows 최소 크기)이다. 그보다 좁은 창은 만들 수 없다.
@@ -489,8 +609,8 @@ void main() {
       final group = find.byKey(const ValueKey('docker-group-db'));
       expect(find.descendant(of: group, matching: find.byKey(const ValueKey('flow-api'))), findsOneWidget);
       expect(find.descendant(of: group, matching: find.byKey(const ValueKey('flow-web'))), findsNothing);
-      expect(find.text('Docker · 8000'), findsOneWidget);
-      expect(find.text('프로세스 · 5173'), findsOneWidget);
+      expect(find.text('Docker · 포트 8000'), findsOneWidget);
+      expect(find.text('프로세스 · 포트 5173'), findsOneWidget);
     });
 
     testWidgets('Docker 항목을 고르면 [다시 빌드하고 시작]이 보이고, 누르면 그 항목을 다시 빌드한다 (#178)', (tester) async {
@@ -505,6 +625,18 @@ void main() {
       await tester.tap(find.text('다시 빌드하고 시작'));
       await tester.pumpAndSettle();
       expect(runner.rebuilt, [const ItemRef(projectId: 'my-team-project', serviceId: 'db')]);
+    });
+
+    testWidgets('빌드 실패면 실패 안내 칸에 [다시 빌드하고 시작]이 있으니 아래 안내는 숨긴다 (#180)', (tester) async {
+      const db = ItemRef(projectId: 'my-team-project', serviceId: 'db');
+      final runner = _RebuildOrchestrator(projects)
+        ..failing.add(db)
+        ..causes[db] = const ImageBuildFailed(evidence: ['ERROR: failed to solve']);
+      await pumpScreen(tester, dashboard(runner, panels: ProjectPanels(failure: (_, item, _) => Text('원인 자리 ${item.item.serviceId}'))));
+      await tester.tap(tip('전체 실행'));
+      await tester.pumpAndSettle();
+      expect(find.text('원인 자리 db'), findsOneWidget);
+      expect(find.textContaining('코드를 고쳤으면'), findsNothing);
     });
 
     testWidgets('머리에 프로젝트 요약 상태를 보여 주고, 전체 실행하면 실행 흐름 카드 상태가 바뀐다', (tester) async {
@@ -601,6 +733,18 @@ void main() {
       expect(find.textContaining('web 로그', findRichText: true), findsOneWidget);
     });
 
+    testWidgets('다시 실행 중 차례를 기다리는 항목은 지난 건너뜀이 아니라 대기 중', (tester) async {
+      tester.view.physicalSize = const Size(1280, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      // 기다리는 항목은 로딩이 계속 돌아 pumpAndSettle 이 끝나지 않는다
+      await tester.pumpWidget(MaterialApp(home: dashboard(_WaitingAfterSkip(projects))));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
+      expect(find.text('대기 중'), findsOneWidget);
+      expect(find.text('건너뜀'), findsNothing);
+    });
+
     testWidgets('새로 실패한 항목의 로그를 먼저 보여 준다', (tester) async {
       final runner = FakeOrchestrator(projects, failing: {_web});
       await pumpScreen(tester, dashboard(runner));
@@ -615,6 +759,19 @@ void main() {
       await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       expect(find.text('원인 자리 web'), findsOneWidget);
+    });
+
+    testWidgets('전체 실행 뒤에 멈춘 항목에도 실패 안내 자리를 보이고, 알림 줄은 오류 줄을 보여 준다 (#252)', (tester) async {
+      final runner = _CrashOrchestrator(projects);
+      await pumpScreen(tester, dashboard(runner, panels: ProjectPanels(failure: (_, item, _) => Text('원인 자리 ${item.item.serviceId}'))));
+      await tester.tap(tip('전체 실행'));
+      await tester.pumpAndSettle();
+      expect(find.text('원인 자리 web'), findsNothing);
+
+      runner.crash(_web, const Crashed(exitCode: 1, evidence: ['Error: boom', '    at main']));
+      await tester.pumpAndSettle();
+      expect(find.text('원인 자리 web'), findsOneWidget);
+      expect(find.textContaining('오류 로그: Error: boom'), findsOneWidget);
     });
 
     testWidgets('failure panel hidden without slot', (tester) async {
@@ -875,13 +1032,22 @@ void main() {
       expect(tester.widget<ButtonStyleButton>(find.descendant(of: tip('전체 실행'), matching: find.bySubtype<ButtonStyleButton>())).onPressed, isNull);
     });
 
+    testWidgets('밖에서 켠 Docker 카드는 `밖에서 켜짐`이고 켜고 끄는 스위치가 없다 (#265)', (tester) async {
+      await pumpScreen(tester, dashboard(_AllReady(projects), outsideCompose: (item) => item.serviceId == 'db'));
+      final card = find.byKey(const ValueKey('flow-db'));
+      expect(find.descendant(of: card, matching: find.text('밖에서 켜짐')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.byTooltip('시작')), findsNothing);
+      expect(find.descendant(of: card, matching: find.byTooltip('중지')), findsNothing);
+      expect(find.textContaining('터미널에서 끈 뒤 새로고침(F5)'), findsOneWidget);
+    });
+
     testWidgets('기록을 지울 수 없는 실행기면 [기록 지우고 다시 시작] 없이 안내만 보여 준다', (tester) async {
       await pumpScreen(tester, dashboard(_UnknownOrchestrator(projects, {_web})));
       expect(find.textContaining('web · 확인 불가'), findsOneWidget);
       expect(find.text('기록 지우고 다시 시작'), findsNothing);
     });
 
-    testWidgets('제목 줄 [사용량]은 화면을 막지 않는 전체 사용량 카드를 띄우고, 다시 누르거나 바깥을 누르면 닫힌다 (FR-21)', (tester) async {
+    testWidgets('오른쪽 띠 [사용량]은 화면을 막지 않는 전체 사용량 카드를 띄우고, 다시 누르거나 바깥을 누르면 닫힌다 (FR-21)', (tester) async {
       final usage = UsageTracker(
         events: const Stream.empty(),
         processes: () => const [],
@@ -901,7 +1067,7 @@ void main() {
           observer: ShellObserver(),
           showMenu: (_) => false,
           titleBar: const TitleBarStyle(),
-          child: UsageTitle(usage: usage, projects: projects, navigatorKey: nav, child: child!),
+          child: UsageTitle(usage: usage, projects: projects, child: child!),
         ),
         home: DashboardScreen(
           projectId: 'my-team-project',
@@ -913,9 +1079,8 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
-      final icon = find.descendant(of: find.byKey(const ValueKey('title-bar')), matching: find.byKey(const ValueKey('usage-icon')));
-      expect(icon, findsOneWidget, reason: '아이콘은 제목 줄에 있다');
-      expect(find.descendant(of: icon, matching: find.text('사용량')), findsOneWidget, reason: '아이콘 옆에 글자');
+      final icon = find.descendant(of: find.byKey(const ValueKey('folder-rail')), matching: find.byKey(const ValueKey('usage-icon')));
+      expect(icon, findsOneWidget, reason: '아이콘은 오른쪽 띠에 있다');
       expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
 
       await tester.tap(icon);
@@ -944,17 +1109,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
 
-      // 카드 바깥(화면)을 누르면 닫힌다
+      // 같은 자리를 쓰는 파일 트리를 열면 닫히고, 사용량을 열면 파일 트리가 닫힌다
       await tester.tap(icon);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('flow-api')));
+      await tester.tap(find.byKey(const ValueKey('open-folder')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
+      expect(find.byKey(const ValueKey('file-tree')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('usage-icon')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('usage-panel')), findsNothing, reason: '바깥을 누르면 닫힌다');
+      expect(find.byKey(const ValueKey('file-tree')), findsNothing);
+      expect(find.byKey(const ValueKey('usage-panel')), findsOneWidget);
+      await tester.tap(find.byTooltip('사용량 접기'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
 
       // 프로젝트 화면 위에 다른 화면이 떠 있으면 '지금 보는 프로젝트'가 아니다
-      nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('다른 화면'))));
+      nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Row(children: [Expanded(child: Text('다른 화면')), SideStrip(children: [])]))));
       await tester.pumpAndSettle();
-      await tester.tap(icon);
+      await tester.tap(find.byKey(const ValueKey('usage-icon')));
       await tester.pumpAndSettle();
       expect(find.text('지금 보는 프로젝트'), findsNothing);
     });

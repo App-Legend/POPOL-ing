@@ -11,6 +11,7 @@ import 'package:popoling_core/contracts.dart';
 import 'src/architecture/architecture_tab.dart';
 import 'src/catalog_screen.dart';
 import 'src/category_screen.dart';
+import 'src/field/project_field_rail.dart';
 import 'src/home_layout.dart';
 import 'src/orchestrator_run_info.dart';
 import 'src/run_info.dart';
@@ -32,11 +33,19 @@ void register(AppRegistry app) {
       env: _tryRead<EnvChecker>(app),
       qa: _tryRead<QaRunner>(app),
       setup: _tryRead<ProjectSetupPanels>(app),
-      layout: _layout[app] ??= HomeLayoutStore(
-        () async => File('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}home-layout.json'),
-      ),
+      layout: _layoutFor(app),
     ),
   );
+  // 프로젝트 화면 오른쪽 띠의 운동장. 저장소·실행 정보는 그릴 때 꺼낸다(등록이 다 끝난 뒤).
+  app.provide<ProjectRail>(ProjectRail(
+    field: (context, extra, {open = false}) => ProjectFieldRail(
+      projects: app.read<ProjectRepository>(),
+      runs: _runInfo(app),
+      layout: _layoutFor(app),
+      extraActions: extra,
+      open: open,
+    ),
+  ));
   // 시스템 아키텍처(FR-24). 환경 점검(10)과 Git(20) 사이. 분석 저장소는 그릴 때 꺼낸다(등록이 다 끝난 뒤).
   app.tab(ProjectTab(
     id: 'architecture',
@@ -58,6 +67,10 @@ T? _tryRead<T extends Object>(AppRegistry app) {
     return null; // 아직 붙지 않은 기능
   }
 }
+
+HomeLayoutStore _layoutFor(AppRegistry app) => _layout[app] ??= HomeLayoutStore(
+      () async => File('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}home-layout.json'),
+    );
 
 /// 앱 하나에 묶음·고정 저장소 하나. 홈을 다시 열어도 읽어 둔 정리를 그대로 쓴다.
 final _layout = Expando<HomeLayoutStore>();

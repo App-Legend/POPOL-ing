@@ -145,6 +145,7 @@ void main() {
     expect(s.command, ['flutter', 'run']);
     expect(s.ports, isEmpty);
     expect(s.id, 'app');
+    expect(s.ready, isA<LogReady>().having((r) => r.pattern, 'pattern', 'Flutter run key commands'));
   });
 
   test('.git 만 있는 폴더는 services 0개(실행 방법 못 찾음)', () async {

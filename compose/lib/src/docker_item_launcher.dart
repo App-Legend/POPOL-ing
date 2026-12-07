@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:popoling_core/contracts.dart';
@@ -46,21 +47,31 @@ class DockerItemLauncher implements ItemLauncher {
         return _checkRemote(project, service);
       case ComposeService():
         final c = await _compose(project, service);
+        final outside = await _beforeUp(c);
+        if (outside.isNotEmpty) return ComposeStatus(const [], outside: outside);
         await c.run(['up', '-d', ...service.services], action: '시작하지');
         await _requirePortsOpen(c);
         return _status(c);
     }
   }
 
-  /// 열려야 할 포트가 안 열린 채 켜졌으면 그 컨테이너를 지우고 실패로 알린다. 그대로 두면 다음에 [다시 켜기]를 눌러도
-  /// 이미 만든 컨테이너를 그냥 켜서 포트가 계속 안 열린다. 지우는 것은 이 `popoling-` 프로젝트의 컨테이너뿐이고 볼륨(`-v`)은 남긴다.
+  /// 열려야 할 포트가 안 열린 채 켜졌으면 그 컨테이너를 한 번 새로 만든다. 이미 만든 컨테이너는 포트를 비워도 그냥 켜면
+  /// 계속 안 열리기 때문이다. 그래도 안 열리면 멈추고 실패로 알린다. **지우지는 않는다**: 지우면 이름 없는 볼륨(DB 데이터)을
+  /// 다음 컨테이너가 이어받지 못한다(#257). `--force-recreate` 는 볼륨을 이어받는다(`-V` 를 붙이면 안 된다).
   Future<void> _requirePortsOpen(_Compose c) async {
-    final closed = await c.unopenedPorts();
+    var closed = await c.unopenedPorts();
     if (closed.isEmpty) return;
     try {
-      await c.run(['rm', '--stop', '--force', ...closed.keys], action: '지우지');
+      await c.run(['up', '-d', '--force-recreate', '--no-deps', ...closed.keys], action: '시작하지');
+      closed = await c.unopenedPorts();
+      if (closed.isEmpty) return;
     } on Exception {
-      // 못 지워도 실패 안내는 낸다.
+      // 새로 만들지 못했으면 처음에 본 안 열린 포트로 안내한다(다시 확인하면 안 켜진 컨테이너라 빠져 성공처럼 보인다).
+    }
+    try {
+      await c.run(['stop', ...closed.keys], action: '멈추지');
+    } on Exception {
+      // 못 멈춰도 실패 안내는 낸다.
     }
     final MapEntry(key: serviceName, value: ports) = closed.entries.first;
     throw ComposeCommandException(action: '시작하지', exitCode: 0, message: await c._portClosedMessage(serviceName, ports.first));
@@ -70,6 +81,7 @@ class DockerItemLauncher implements ItemLauncher {
   Future<bool> needsBuild(String projectId, ComposeService service) async {
     final project = await _projects().getProject(projectId);
     final c = await _compose(project, service);
+    if ((await _status(c)).outside.isNotEmpty) return false; // 밖에서 켜 둔 항목은 만들 것이 없다
     final config = await c.run(['config', '--format', 'json'], action: '읽지');
     final Map<String, String> images;
     try {
@@ -88,6 +100,12 @@ class DockerItemLauncher implements ItemLauncher {
   Future<LaunchStatus> rebuildAndStart(String projectId, ComposeService service) async {
     final project = await _projects().getProject(projectId);
     final c = await _compose(project, service);
+    final outside = await _beforeUp(c);
+    if (outside.isNotEmpty) {
+      final names = outside.map((o) => o.name).join(', ');
+      throw ComposeCommandException(
+          action: '시작하지', exitCode: 0, message: '포폴링 밖에서 켜 둔 $names 은(는) 다시 빌드하지 않아요. 터미널에서 끈 뒤 다시 시작해 주세요.');
+    }
     await c.run(['up', '-d', '--build', ...service.services], action: '시작하지');
     await _requirePortsOpen(c);
     return _status(c);
@@ -104,13 +122,12 @@ class DockerItemLauncher implements ItemLauncher {
         return; // 원격은 켜고 끄지 않는다(FR-18).
       case ComposeService():
         final c = await _compose(project, service);
-        // 이 항목의 서비스만 멈추고 지운다. `-v` 는 그 컨테이너의 **이름 없는** 볼륨만 지운다(이름 있는 볼륨은 남는다).
-        // 이름 없는 볼륨은 컨테이너를 지우면 다시 쓰이지 않고(다음 시작 때 새로 생김) 실행할 때마다 쌓이기만 해서다.
+        // 이 항목의 서비스만 멈춘다. 컨테이너는 지우지 않는다. 컨테이너를 지우면 이름 없는 볼륨(compose 파일에
+        // `volumes:` 로 이름을 안 붙인 DB 의 데이터)을 다음 컨테이너가 이어받지 못해 데이터가 사라진다(#257).
+        // 멈춘 컨테이너는 포트를 잡지 않고, 다시 시작하면 같은 컨테이너를 그대로 켠다. 상태에는 안 보인다([_status]).
         final names = service.services.isNotEmpty ? service.services : await c.fileServices();
         if (names.isEmpty) return;
-        await c.run(['rm', '--stop', '--force', '-v', ...names], action: '멈추지');
-        // 이 프로젝트에 컨테이너가 하나도 안 남았으면 compose 가 만든 네트워크를 정리한다. 이름 있는 볼륨은 남긴다(`down` 에 `-v` 없음).
-        if (await c.projectEmpty()) await c.run(['down'], action: '정리하지');
+        await c.run(['stop', ...names], action: '멈추지');
     }
   }
 
@@ -132,17 +149,30 @@ class DockerItemLauncher implements ItemLauncher {
   Stream<String> logs(String projectId, ComposeService service, {int tail = 200}) async* {
     final project = await _projects().getProject(projectId);
     final c = await _compose(project, service);
-    final process = await _docker.start(
-      [...c.base, 'logs', '--follow', '--no-color', '--tail', '$tail', ...service.services],
-      workingDirectory: project.folderPath,
-    );
-    final secrets = c.secrets;
+    final outside = (await _status(c)).outside;
+    // 밖에서 켠 것은 그쪽 compose 프로젝트 이름으로 부르지 않고 컨테이너 로그만 읽는다.
+    final commands = outside.isEmpty
+        ? {'': [...c.base, 'logs', '--follow', '--no-color', '--tail', '$tail', ...service.services]}
+        : {for (final o in outside) outside.length == 1 ? '' : '${o.service}  | ': ['logs', '--follow', '--tail', '$tail', o.name]};
+    final processes = <Process>[];
+    final lines = StreamController<String>();
+    final secrets = await c.secrets();
     try {
-      await for (final line in processLines(process)) {
+      var open = commands.length;
+      for (final MapEntry(key: prefix, value: args) in commands.entries) {
+        final process = await _docker.start(args, workingDirectory: project.folderPath);
+        processes.add(process);
+        processLines(process).listen((line) => lines.add('$prefix$line'), onError: lines.addError, onDone: () {
+          if (--open == 0) lines.close();
+        });
+      }
+      await for (final line in lines.stream) {
         yield maskSecrets(line, secrets);
       }
     } finally {
-      process.kill(); // 이 함수가 띄운 `docker compose logs` 프로세스만 끝낸다.
+      for (final process in processes) {
+        process.kill(); // 이 함수가 띄운 `docker logs` 프로세스만 끝낸다.
+      }
     }
   }
 
@@ -223,10 +253,40 @@ class DockerItemLauncher implements ItemLauncher {
     ));
   }
 
+  /// 컨테이너 상태. **떠 있는 컨테이너만** 담는다(실행 중·재시작 중·일시 정지).
+  /// 멈춘 컨테이너는 [stop] 이 데이터를 지키려고 일부러 남겨 둔 것이라 없는 것으로 본다. 그래야 `ItemLauncher` 약속
+  /// ("멈추면 컨테이너가 비어 있다")과 A 의 `containers.isNotEmpty`(남아 있나?) 판단이 그대로 맞는다.
   Future<ComposeStatus> _status(_Compose c) async {
     final r = await c.run(['ps', '--all', '--format', 'json', ...c.service.services], action: '확인하지');
-    return ComposeStatus(parseComposePs(r.stdout as String));
+    final mine = [for (final s in parseComposePs(r.stdout as String)) if (_alive.contains(s.state)) s];
+    if (mine.isNotEmpty) return ComposeStatus(mine);
+    final found = await c.outside();
+    return ComposeStatus(const [], outside: found.whole);
   }
+
+  /// `up` 전에 밖에서 켠 컨테이너를 본다(#265). 이 항목이 모두 밖에서 켜져 있으면 그 목록(띄우지 않는다),
+  /// 아니면 빈 목록. 필요한 일부만 밖에서 포트를 잡고 있으면 `up` 해도 부딪히고 서로 연결되지 않으므로 실패로 알린다.
+  Future<List<ContainerStatus>> _beforeUp(_Compose c) async {
+    try {
+      final mine = await c.run(['ps', '--all', '--format', 'json', ...c.service.services], action: '확인하지');
+      if (parseComposePs('${mine.stdout}').any((s) => _alive.contains(s.state))) return const [];
+    } on Exception {
+      return const []; // 확인하지 못해도 시작은 막지 않는다. 문제가 있으면 `up` 이 알려 준다.
+    }
+    final found = await c.outside();
+    if (found.whole.isNotEmpty) return found.whole;
+    if (found.blocking.isNotEmpty) {
+      final blocking = found.blocking.join(', ');
+      throw ComposeCommandException(
+          action: '시작하지',
+          exitCode: 0,
+          message: '터미널 등에서 켜 둔 $blocking 이(가) 포트를 쓰고 있어 ${c.service.id} 을(를) 시작하지 않았어요. '
+              '따로 띄우면 서로 연결되지 않아요. $blocking 을(를) 끈 뒤 다시 시작하거나, ${c.service.id} 도 터미널에서 켜 주세요.');
+    }
+    return const [];
+  }
+
+  static const _alive = {ContainerState.running, ContainerState.restarting, ContainerState.paused};
 
   /// Docker 가 켜져 있는지 확인하고, 이 항목의 compose 명령 앞부분을 만든다.
   Future<_Compose> _compose(Project project, ComposeService service) async {
@@ -253,7 +313,7 @@ class DockerItemLauncher implements ItemLauncher {
 
 /// 항목 하나에 대한 `docker compose -p popoling-<id> -f <file>` 명령.
 class _Compose {
-  _Compose(this._docker, this.project, this.service, String file)
+  _Compose(this._docker, this.project, this.service, this.file)
       : base = ['compose', '-p', '${DockerItemLauncher.projectPrefix}${project.id}', '-f', file];
 
   final DockerCli _docker;
@@ -261,14 +321,43 @@ class _Compose {
   final ComposeService service;
   final List<String> base;
 
-  /// 출력에서 가릴 `.env` 값. compose 는 프로젝트 폴더의 `.env` 를 읽는다.
-  late final List<String> secrets = readEnvValues('${project.folderPath}${Platform.pathSeparator}.env');
+  /// compose 파일의 절대 경로.
+  final String file;
+
+  Future<List<String>>? _secrets;
+
+  /// 출력에서 가릴 `.env` 값. 로그를 보거나 실패 안내를 만들 때만 읽고 한 번 저장해 둔다(시작·상태 확인마다 읽지 않는다).
+  ///
+  /// compose 는 **compose 파일이 있는 폴더**의 `.env` 를 읽고(프로젝트 맨 위가 아닐 수 있다), 서비스의 `env_file:` 도 읽는다.
+  /// 그래서 맨 위 `.env`, compose 파일 폴더의 `.env`, `env_file:` 이 가리키는 파일의 값을 모두 가린다.
+  Future<List<String>> secrets() => _secrets ??= _readSecrets();
+
+  Future<List<String>> _readSecrets() async {
+    final sep = Platform.pathSeparator;
+    final files = <String>{'${project.folderPath}$sep.env', '${File(file).parent.path}$sep.env'};
+    try {
+      // `env_file:` 경로는 compose 가 절대 경로로 알려 준다. 못 읽으면(옛 Compose·설정 오류) 위 두 파일만 쓴다.
+      final r = await _docker.run([...base, 'config', '--no-env-resolution', '--format', 'json'], workingDirectory: project.folderPath);
+      if (r.exitCode == 0) files.addAll(envFilePaths('${r.stdout}').where(_insideProject));
+    } on Exception {
+      // 확인하지 못해도 가리기는 계속한다.
+    }
+    return {for (final f in files) ...readEnvValues(f)}.toList();
+  }
+
+  /// 프로젝트 폴더 안의 파일인가. 밖의 파일은 읽지 않는다(CLAUDE.md "작업 폴더는 프로젝트 하위").
+  bool _insideProject(String path) {
+    String norm(Uri u) => Platform.isWindows ? u.path.toLowerCase() : u.path;
+    final root = norm(Directory(project.folderPath).absolute.uri.normalizePath());
+    return norm(File(path).absolute.uri.normalizePath()).startsWith(root);
+  }
 
   Future<ProcessResult> run(List<String> args, {required String action}) async {
     final r = await _docker.run([...base, ...args], workingDirectory: project.folderPath);
     if (r.exitCode != 0) {
       final lines = '${r.stderr}'.trim().split('\n');
       final tail = lines.length > DockerItemLauncher._outputLines ? lines.length - DockerItemLauncher._outputLines : 0;
+      final secrets = await this.secrets();
       final output = maskSecrets(lines.skip(tail).join('\n'), secrets);
       // 시작(up)할 때만 이미지 빌드·받기 실패를 나눈다(기획서 v1.8 §8). 멈출 때 등은 그대로 둔다.
       if (args.first == 'up') {
@@ -297,7 +386,7 @@ class _Compose {
     final general = 'Compose 를 $action 못했어요 (종료 코드 $exitCode).';
     // 가린 뒤에 자른다. 먼저 자르면 잘린 `.env` 값이 가려지지 않고 남는다.
     if (stderr.trim().isEmpty) return general;
-    final line = dockerErrorLine(maskSecrets(stderr, secrets));
+    final line = dockerErrorLine(maskSecrets(stderr, await secrets()));
     return line == null ? '$general\ncompose 파일 설정을 확인해 주세요.' : '$general\nDocker: $line';
   }
 
@@ -333,10 +422,10 @@ class _Compose {
     return "$port 포트를 Docker 컨테이너 '$name'에서 쓰고 있어 시작하지 못했어요. 그 컨테이너를 끄거나 compose 파일의 포트를 바꾼 뒤 다시 시작해 주세요.";
   }
 
-  /// 시작했는데 열려야 할 포트가 안 열린 [serviceName] 컨테이너를 지웠다고 알리는 안내.
+  /// 시작했는데 열려야 할 포트가 안 열린 [serviceName] 컨테이너를 멈췄다고 알리는 안내.
   Future<String> _portClosedMessage(String serviceName, int port) async {
     final head = '$serviceName 서비스가 $port 포트를 열지 못했어요.';
-    const tail = '(포트가 열리지 않은 컨테이너는 지웠어요.)';
+    const tail = '(컨테이너는 멈춰 뒀어요. 데이터는 남아 있어요.)';
     final holder = await _holderOf(port);
     if (holder == null) {
       return '$head 그 포트를 쓰는 프로그램을 끄거나 compose 파일의 포트를 바꿔 포트를 비운 뒤 다시 시작해 주세요. $tail';
@@ -374,10 +463,38 @@ class _Compose {
     }
   }
 
-  /// `popoling-<id>` 프로젝트에 남은 컨테이너가 없는지. 다른 compose 파일로 띄운 항목까지 본다.
-  Future<bool> projectEmpty() async {
-    final r = await _docker.run(['ps', '--all', '--quiet', '--filter', 'label=com.docker.compose.project=${base[2]}']);
-    return r.exitCode == 0 && '${r.stdout}'.trim().isEmpty;
+  /// 밖에서(`popoling-` 이 아닌 compose 프로젝트로) 같은 compose 파일을 켠 컨테이너 중 포트가 다 열린 것(#265).
+  /// [whole] 은 이 항목의 서비스가 모두 있을 때만 채운다. [blocking] 은 이 항목과 그것이 기다리는 서비스 중 밖에서
+  /// 포트를 잡고 있는 것의 이름. 확인하지 못하면 둘 다 비워, 지금처럼 `up` 이 알려 주게 한다.
+  Future<({List<ContainerStatus> whole, List<String> blocking})> outside() async {
+    const none = (whole: <ContainerStatus>[], blocking: <String>[]);
+    try {
+      final r = await _docker.run([
+        'ps',
+        '--filter', 'label=com.docker.compose.project.config_files',
+        '--format',
+        '{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}\t'
+            '{{.Label "com.docker.compose.project.config_files"}}\t{{.Ports}}\t{{.Names}}\t{{.State}}\t{{.Status}}',
+      ]);
+      if (r.exitCode != 0) return none;
+      final rows = parseOutsidePs('${r.stdout}', base[4], DockerItemLauncher.projectPrefix);
+      if (rows.isEmpty) return none;
+      final config = '${(await run(['config', '--format', 'json'], action: '읽지')).stdout}';
+      final wanted = wantedHostPorts(config);
+      final up = {
+        for (final row in rows)
+          if ((wanted[row.service] ?? const <int>{}).every(row.ports.contains)) row.service: row,
+      };
+      final names = service.services.isNotEmpty ? service.services : await fileServices();
+      if (names.isNotEmpty && names.every(up.containsKey)) return (whole: [for (final n in names) up[n]!], blocking: <String>[]);
+      final blocking = [
+        for (final n in withDependencies(config, service.services))
+          if (up.containsKey(n) && (wanted[n]?.isNotEmpty ?? false)) n,
+      ];
+      return (whole: <ContainerStatus>[], blocking: blocking);
+    } on Exception {
+      return none;
+    }
   }
 
   /// compose 파일에 정의된 서비스 이름. 항목이 `services` 를 비워 파일 전체를 쓸 때 멈출 대상을 알아낸다.
