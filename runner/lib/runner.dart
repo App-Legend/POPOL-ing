@@ -106,6 +106,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
       forget: real ? orchestrator.forget : null,
       unknownPid: real ? orchestrator.unknownPid : null,
       externalPid: real ? orchestrator.externalPid : null,
+      outsideCompose: real ? orchestrator.outsideCompose : null,
       checkExternal: real ? orchestrator.checkExternal : null,
       endOutside: real ? orchestrator.endOutside : null,
       containsSelf: real ? orchestrator.containsSelf : null,

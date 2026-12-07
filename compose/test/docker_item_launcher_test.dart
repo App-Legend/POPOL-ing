@@ -6,8 +6,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_compose/src/docker_cli.dart';
 import 'package:popoling_compose/src/docker_item_launcher.dart';
+import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
-import 'package:popoling_core/models.dart';
 import 'package:popoling_core/testing.dart';
 
 void main() {
@@ -126,6 +126,37 @@ services:
       expect(status.containers.single.ports, [port]);
       final read = await Process.run('docker', [...compose, 'exec', '-T', 'r', 'cat', '/data/mine.txt']);
       expect('${read.stdout}'.trim(), 'hello');
+    });
+  });
+
+  group('DockerItemLauncher 밖에서 켠 컨테이너(실제 Docker, #265)', () {
+    late bool dockerRunning;
+    setUpAll(() async => dockerRunning = await DockerCli().daemonRunning());
+
+    test('터미널처럼 켠 compose 를 알아보고, 시작·중지해도 그대로 둔다', () async {
+      if (!dockerRunning) return markTestSkipped('Docker 가 꺼져 있는 환경');
+      final folder = await Directory.systemTemp.createTemp('popoling-밖에서-outside');
+      final port = await _freePort();
+      final file = '${folder.path}${Platform.pathSeparator}docker-compose.yml';
+      File(file).writeAsStringSync('services:\n  r:\n    image: redis:alpine\n    ports: ["$port:6379"]\n');
+      const item = ComposeService(id: 'r', file: './docker-compose.yml', services: ['r']);
+      final repo = FakeProjectRepository(existingFolders: [folder.path])..addFolder(folder.path, config: const ProjectConfig(services: [item]));
+      final project = await repo.addProject(folder.path);
+      final launcher = DockerItemLauncher(projects: () => repo, http: () => FakeHttpProbe(), ports: () => FakePortProbe());
+      final outside = ['compose', '-p', 'outside-test-$port', '-f', file];
+      addTearDown(() async {
+        await Process.run('docker', [...outside, 'down', '-v']); // 이 테스트가 만든 컨테이너·볼륨만 지운다
+        await folder.delete(recursive: true);
+      });
+      final up = await Process.run('docker', [...outside, 'up', '-d'], workingDirectory: folder.path);
+      expect(up.exitCode, 0, reason: '${up.stderr}');
+
+      final started = (await launcher.start(project.id, item)) as ComposeStatus;
+      expect(started.containers, isEmpty);
+      expect(started.outside.single.ports, [port]);
+      expect(await launcher.logs(project.id, item, tail: 1).first, isNotEmpty);
+      await launcher.stop(project.id, item);
+      expect(((await launcher.status(project.id, item)) as ComposeStatus).outside, hasLength(1));
     });
   });
 
@@ -574,6 +605,89 @@ services:
       expect(maskSecrets('pw=hunter2 user=ab', ['hunter2', 'ab']), 'pw=**** user=ab');
     });
   });
+  group('DockerItemLauncher 밖에서 켠 컨테이너(#265)', () {
+    late _RecordingDocker docker;
+    late DockerItemLauncher launcher;
+    late String file;
+    const db = ComposeService(id: 'db', file: './docker-compose.yml', services: ['db']);
+    const backend = ComposeService(id: 'backend', file: './docker-compose.yml', services: ['backend']);
+    const config = '{"services":{"db":{"ports":[{"published":"5432"}]},'
+        '"backend":{"depends_on":{"db":{}},"ports":[{"published":"8080"}]}}}';
+
+    setUp(() async {
+      final folder = await Directory.systemTemp.createTemp('popoling-outside');
+      addTearDown(() => folder.delete(recursive: true));
+      file = '${folder.path}${Platform.pathSeparator}docker-compose.yml';
+      File(file).writeAsStringSync('services: {}');
+      docker = _RecordingDocker()..stdout['compose:config'] = config;
+      final repo = FakeProjectRepository(existingFolders: [folder.path])
+        ..addFolder(folder.path, config: const ProjectConfig(services: [db, backend]));
+      final project = await repo.addProject(folder.path);
+      expect(project.id, isNotEmpty);
+      launcher = DockerItemLauncher(
+          projects: () => _OneProject(repo, project.id), http: () => FakeHttpProbe(), ports: () => FakePortProbe(), docker: docker.cli);
+    });
+
+    String row(String service, {String project = 'shop', String? files, String ports = '', String status = 'Up 1 minute'}) =>
+        '$project\t$service\t${files ?? file}\t$ports\t$project-$service-1\trunning\t$status';
+    const dbPorts = '0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp';
+    bool upCalled() => docker.calls.any((c) => c.first == 'compose' && c[5] == 'up');
+
+    test('같은 파일의 같은 서비스가 포트를 열고 있으면 새로 띄우지 않고 outside 로 알린다', () async {
+      docker.stdout['ps'] = row('db', ports: dbPorts, status: 'Up 1 minute (healthy)');
+      docker.stdout['compose:ps'] = '';
+      final status = (await launcher.start('any', db)) as ComposeStatus;
+      expect(status.containers, isEmpty);
+      expect(status.outside.single.name, 'shop-db-1');
+      expect(status.outside.single.health, ContainerHealth.healthy);
+      expect(status.outsideHealthy, isTrue);
+      expect(upCalled(), isFalse);
+      expect(((await launcher.status('any', db)) as ComposeStatus).outside, hasLength(1));
+      expect(await launcher.needsBuild('any', db), isFalse);
+    });
+
+    test('다른 compose 파일·다른 포트·포폴링이 띄운 것은 밖에서 켠 것으로 보지 않는다', () async {
+      docker.stdout['compose:ps'] = '';
+      for (final other in [
+        row('db', files: '$file.other', ports: dbPorts),
+        row('db', ports: '0.0.0.0:15432->5432/tcp'),
+        row('db', project: 'popoling-other', ports: dbPorts),
+      ]) {
+        docker.stdout['ps'] = other;
+        expect(((await launcher.status('any', db)) as ComposeStatus).outside, isEmpty, reason: other);
+      }
+    });
+
+    test('config_files 에 여러 파일이 있어도 우리 파일이 들어 있으면 인정한다', () async {
+      docker.stdout['ps'] = row('db', files: '$file,$file.override', ports: dbPorts);
+      docker.stdout['compose:ps'] = '';
+      expect(((await launcher.status('any', db)) as ComposeStatus).outside, hasLength(1));
+    });
+
+    test('필요한 db 만 밖에서 켜져 있으면 띄우지 않고 할 일을 알려 준다', () async {
+      docker.stdout['ps'] = row('db', ports: dbPorts);
+      docker.stdout['compose:ps'] = '';
+      for (final start in [() => launcher.start('any', backend), () => launcher.rebuildAndStart('any', backend)]) {
+        await expectLater(start(),
+            throwsA(isA<ComposeCommandException>().having((e) => e.message, 'message', allOf(contains('db'), contains('backend')))));
+      }
+      expect(upCalled(), isFalse);
+    });
+
+    test('밖에서 켠 항목은 다시 빌드하지 않고 끄고 오라고 알려 준다', () async {
+      docker.stdout['ps'] = row('db', ports: dbPorts);
+      docker.stdout['compose:ps'] = '';
+      await expectLater(launcher.rebuildAndStart('any', db), throwsA(isA<ComposeCommandException>()));
+      expect(upCalled(), isFalse);
+    });
+
+    test('로그는 그 컨테이너의 docker logs 만 읽는다', () async {
+      docker.stdout['ps'] = row('db', ports: dbPorts);
+      docker.stdout['compose:ps'] = '';
+      await launcher.logs('any', db, tail: 5).toList();
+      expect(docker.started.single, ['logs', '--follow', '--tail', '5', 'shop-db-1']);
+    });
+  });
 }
 
 Future<int> _freePort() async {
@@ -591,7 +705,12 @@ class _RecordingDocker {
   var daemon = true;
   void Function(List<String> args)? onCall;
 
-  late final cli = DockerCli(run: (exe, args, {workingDirectory}) async {
+  final started = <List<String>>[];
+
+  late final cli = DockerCli(start: (exe, args, {workingDirectory}) async {
+    started.add(args);
+    return Process.start('git', ['--version']);
+  }, run: (exe, args, {workingDirectory}) async {
     if (args.first == 'version') return ProcessResult(0, daemon ? 0 : 1, '', '');
     calls.add(args);
     onCall?.call(args);
@@ -601,4 +720,13 @@ class _RecordingDocker {
     final fail = pick(failOn);
     return ProcessResult(0, fail == null ? 0 : 1, pick(stdout) ?? '', fail ?? '');
   });
+}
+
+/// 등록된 프로젝트 하나를 어떤 id 로 물어도 돌려준다(임시 폴더 이름이 id 라서).
+class _OneProject extends Fake implements ProjectRepository {
+  _OneProject(this._repo, this._id);
+  final FakeProjectRepository _repo;
+  final String _id;
+  @override
+  Future<Project> getProject(String id) => _repo.getProject(_id);
 }

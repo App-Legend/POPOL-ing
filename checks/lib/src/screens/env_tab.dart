@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:popoling_core/contracts.dart';
@@ -12,6 +13,7 @@ import '../fix/running_fixes.dart';
 import 'env_change_view.dart';
 import 'env_file_panel.dart';
 import 'fix_dialogs.dart';
+import '../port_owner/docker_holder.dart';
 import '../port_owner/port_owner_lookup.dart';
 
 /// 프로젝트 화면 환경 점검 탭(FR-06·07·16, 목업 v2 4번): 포트, 도구 버전, 마지막 성공 때와 달라진 것.
@@ -34,7 +36,11 @@ class EnvTab extends StatefulWidget {
     this.fixes,
     this.hasCli = _hasCli,
     this.fixOs,
+    this.docker = _noDocker,
   });
+
+  /// Docker 가 듣는 포트의 컨테이너를 알아낸다. 앱에서는 [dockerHolder] 를 넘긴다.
+  final DockerHolderLookup docker;
 
   static bool _hasCli(String cli) => locateCliForPlatform(cli) != null;
 
@@ -73,8 +79,11 @@ class EnvTab extends StatefulWidget {
   State<EnvTab> createState() => _EnvTabState();
 }
 
+Future<DockerHolder?> _noDocker(int port) async => null;
+
 /// 포트 한 줄: 포트, 그 포트를 쓰는 이 프로젝트 항목, 지금 쓰는 곳.
-typedef _PortRow = ({int port, String service, bool compose, PortUsage? usage, ItemRef? owner});
+/// [holder] 는 밖의 Docker 가 쓸 때의 컨테이너 이름. [mine] 이면 이 항목의 compose 파일로 켜 둔 것이다(#265).
+typedef _PortRow = ({int port, String service, bool compose, PortUsage? usage, ItemRef? owner, String? holder, bool mine});
 
 class _EnvTabState extends State<EnvTab> {
   List<EnvCheckResult>? _tools;
@@ -136,7 +145,7 @@ class _EnvTabState extends State<EnvTab> {
     try {
       do {
         _portsStale = false;
-        final ports = await _portRows(widget.ports, widget.runtime, _config);
+        final ports = await _portRows(widget.ports, widget.runtime, _config, _folder, widget.docker);
         if (!mounted) return;
         setState(() => _ports = ports);
         _reportProblems();
@@ -212,7 +221,7 @@ class _EnvTabState extends State<EnvTab> {
       toolsError = '도구를 확인하지 못했어요';
     }
     _portsStale = false; // 지금부터 읽으니 앞서 온 알림은 반영된다
-    final ports = await _portRows(widget.ports, widget.runtime, config);
+    final ports = await _portRows(widget.ports, widget.runtime, config, folder, widget.docker);
     final envFiles = await _envFileRows(widget.envFiles, folder, config);
     _diffStale = false;
     List<EnvChange>? changes;
@@ -362,7 +371,7 @@ class _EnvTabState extends State<EnvTab> {
         ]),
       );
 
-  bool _foreign(_PortRow r) => r.usage is PortInUse && r.owner?.projectId != widget.projectId;
+  bool _foreign(_PortRow r) => _isForeign(r, widget.projectId);
 
   /// 표가 카드 양 끝까지 차게(목업 v2). 표가 아닌 안내 글은 [_note] 로 안쪽 여백을 준다.
   static const _tablePadding = EdgeInsets.only(top: 12);
@@ -403,6 +412,7 @@ class _EnvTabState extends State<EnvTab> {
   /// 상태 칩. 마우스를 올리면 무슨 뜻인지 한 줄 설명(색만으로 구분하지 않게 글자도 함께).
   Widget _portChip(_PortRow r) {
     final (label, tone, why) = switch (r.usage) {
+      PortInUse() when r.mine => ('정상', C.ok, '포폴링 밖에서 켜 둔 같은 Docker예요. 그대로 쓰고, 포폴링이 끄지 않아요.'),
       null => ('확인하지 못함', C.idle, '이 포트를 누가 쓰는지 확인하지 못했어요. [환경 다시 점검]을 눌러 보세요.'),
       PortInUse() when r.owner != null && r.owner!.projectId != widget.projectId =>
         ('사용 중', C.warn, '내 다른 프로젝트가 쓰고 있어요. 그 항목을 중지하면 ${r.service}을(를) 시작할 수 있어요.'),
@@ -450,7 +460,9 @@ class _EnvTabState extends State<EnvTab> {
       // wslrelay 만 있으면 Docker 없이 WSL 안에서 켠 서버일 수 있다
       final wslOnly = names.where(isDockerProxy).every((n) => n.toLowerCase().startsWith('wslrelay'));
       return [
-        wslOnly ? ('WSL', '포폴링 밖에서 켬') : ('Docker', 'Docker Desktop'),
+        wslOnly
+            ? ('WSL', '포폴링 밖에서 켬')
+            : ('Docker', ['Docker Desktop', ?r.holder, if (r.mine) '포폴링 밖에서 켜 둠', if (r.mine) '포폴링으로 켜려면 먼저 꺼 주세요'].join(' · ')),
         for (final n in names.where((n) => !isDockerProxy(n))) (n, 'PC 프로그램'),
       ];
     }
@@ -584,7 +596,8 @@ class _EnvTabState extends State<EnvTab> {
 }
 
 /// 이 프로젝트 프로세스·Docker 항목에 적은 포트를 하나씩 확인한다. 확인하지 못한 포트는 사용 정보 없이 둔다.
-Future<List<_PortRow>> _portRows(PortProbe ports, RuntimeQuery runtime, ProjectConfig? config) async {
+Future<List<_PortRow>> _portRows(
+    PortProbe ports, RuntimeQuery runtime, ProjectConfig? config, String? folder, DockerHolderLookup docker) async {
   final rows = <_PortRow>[];
   for (final s in config?.services ?? const <ServiceConfig>[]) {
     final servicePorts = switch (s) { ProcessService(:final ports) || ComposeService(:final ports) => ports, _ => const <int>[] };
@@ -597,10 +610,42 @@ Future<List<_PortRow>> _portRows(PortProbe ports, RuntimeQuery runtime, ProjectC
       } catch (_) {
         // 확인하지 못하면 비어 있는 것으로 보이지 않게 usage 없이 둔다
       }
-      rows.add((port: port, service: s.id, compose: s is ComposeService, usage: usage, owner: owner));
+      DockerHolder? holder;
+      if (usage case final PortInUse u when owner == null && isDockerProxy(u.processName)) {
+        try {
+          holder = await docker(port);
+        } catch (_) {
+          // 이름을 못 읽으면 지금처럼 "사용 중"
+        }
+      }
+      rows.add((
+        port: port,
+        service: s.id,
+        compose: s is ComposeService,
+        usage: usage,
+        owner: owner,
+        holder: holder?.name,
+        mine: s is ComposeService && holder != null && folder != null && _sameCompose(folder, s, holder),
+      ));
     }
   }
   return rows;
+}
+
+bool _isForeign(_PortRow r, String projectId) => r.usage is PortInUse && r.owner?.projectId != projectId && !r.mine;
+
+/// [holder] 가 [service] 의 compose 파일·서비스로 밖에서 켠 컨테이너인지(`compose/` 가 시작할 때 보는 것과 같은 기준).
+bool _sameCompose(String folder, ComposeService service, DockerHolder holder) {
+  if (holder.composeProject.startsWith('popoling-')) return false;
+  if (service.services.isNotEmpty && !service.services.contains(holder.service)) return false;
+  final file = Directory(folder).absolute.uri.resolve(service.file.replaceAll(r'\', '/')).toFilePath();
+  return holder.composeFiles.any((f) {
+    try {
+      return FileSystemEntity.identicalSync(f, file);
+    } on FileSystemException {
+      return false;
+    }
+  });
 }
 
 /// 환경 점검 탭이 배지에 넘기는 문제 수. [setup] 은 맞지 않는 도구 + 없는 .env, [busy] 는 다른 곳이 쓰는 포트.
@@ -622,6 +667,7 @@ Stream<int> envProblemCount({
   Stream<EnvProblems> updates = const Stream.empty(),
   Stream<RunEvent> events = const Stream.empty(),
   Stream<String> recorded = const Stream.empty(),
+  DockerHolderLookup docker = _noDocker,
 }) {
   final subscriptions = <StreamSubscription<Object>>[];
   late final StreamController<int> out;
@@ -656,7 +702,7 @@ Stream<int> envProblemCount({
           if (seen == reports) setup = n;
         }
         final seen = reports;
-        final used = (await _portRows(ports, runtime, config)).where((r) => r.usage is PortInUse && r.owner?.projectId != projectId).length;
+        final used = (await _portRows(ports, runtime, config, project.folderPath, docker)).where((r) => _isForeign(r, projectId)).length;
         if (seen == reports) busy = used;
         if (diffStale) {
           diffStale = false;

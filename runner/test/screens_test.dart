@@ -291,7 +291,7 @@ void main() {
     setUp(() => projects = FakeProjectRepository.withSamples());
 
     DashboardScreen dashboard(Orchestrator runner,
-            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, int? Function(ItemRef)? externalPid, Future<void> Function(String)? checkExternal, Future<OutsideEnd> Function(ItemRef, {bool force})? endOutside, Future<bool> Function(ItemRef)? containsSelf, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa, Future<void> Function(String)? openFolder}) =>
+            {Future<void> Function(ItemRef)? forget, int? Function(ItemRef)? unknownPid, int? Function(ItemRef)? externalPid, bool Function(ItemRef)? outsideCompose, Future<void> Function(String)? checkExternal, Future<OutsideEnd> Function(ItemRef, {bool force})? endOutside, Future<bool> Function(ItemRef)? containsSelf, bool Function(String)? dockerDown, PortProbe? ports, RuntimeQuery? runtime, GitAdapter? git, LogStore? logs, List<ProjectTab> tabs = const [], ProjectPanels panels = const ProjectPanels(), ProjectSetupPanels setupPanels = const ProjectSetupPanels(), String id = 'my-team-project', QaRunner? qa, Future<void> Function(String)? openFolder}) =>
         DashboardScreen(
           projectId: id,
           projects: projects,
@@ -308,6 +308,7 @@ void main() {
           forget: forget,
           unknownPid: unknownPid,
           externalPid: externalPid,
+          outsideCompose: outsideCompose,
           checkExternal: checkExternal,
           endOutside: endOutside,
           containsSelf: containsSelf,
@@ -886,6 +887,15 @@ void main() {
       expect(find.textContaining('실행 중 ·'), findsWidgets);
       expect(find.text('중지'), findsNothing);
       expect(tester.widget<ButtonStyleButton>(find.descendant(of: tip('전체 실행'), matching: find.bySubtype<ButtonStyleButton>())).onPressed, isNull);
+    });
+
+    testWidgets('밖에서 켠 Docker 카드는 `밖에서 켜짐`이고 켜고 끄는 스위치가 없다 (#265)', (tester) async {
+      await pumpScreen(tester, dashboard(_AllReady(projects), outsideCompose: (item) => item.serviceId == 'db'));
+      final card = find.byKey(const ValueKey('flow-db'));
+      expect(find.descendant(of: card, matching: find.text('밖에서 켜짐')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.byTooltip('시작')), findsNothing);
+      expect(find.descendant(of: card, matching: find.byTooltip('중지')), findsNothing);
+      expect(find.textContaining('터미널에서 끈 뒤 새로고침(F5)'), findsOneWidget);
     });
 
     testWidgets('기록을 지울 수 없는 실행기면 [기록 지우고 다시 시작] 없이 안내만 보여 준다', (tester) async {

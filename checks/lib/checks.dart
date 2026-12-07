@@ -13,6 +13,7 @@ import 'src/env/system_env_checker.dart';
 import 'src/env/system_env_diff.dart';
 import 'src/fix/running_fixes.dart';
 import 'src/scan/system_project_scan.dart';
+import 'src/port_owner/docker_holder.dart';
 import 'src/screens/env_tab.dart';
 import 'src/system_http_probe.dart';
 import 'src/system_port_probe.dart';
@@ -61,6 +62,7 @@ void register(AppRegistry app) {
       diff: app.read<EnvDiff>(),
       recorded: envDiff.recorded,
       fixes: fixes,
+      docker: dockerHolder,
       onProblems: (n) => problems.add((projectId, n)),
     ),
     badge: (projectId) => envProblemCount(
@@ -73,6 +75,7 @@ void register(AppRegistry app) {
       updates: problems.stream.where((e) => e.$1 == projectId).map((e) => e.$2),
       events: app.read<Orchestrator>().events,
       recorded: envDiff.recorded,
+      docker: dockerHolder,
     ),
   ));
 }

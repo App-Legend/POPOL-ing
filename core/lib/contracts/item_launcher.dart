@@ -15,6 +15,7 @@ import '../models/service_config.dart';
 /// 3. 원격 항목은 켜고 끄지 않는다. 연결만 확인하고, [stop] 은 아무것도 하지 않는다.
 /// 4. [ProcessService] 를 받으면 [ArgumentError]. 그 밖의 실패는 [PopolingException] 계열로 알린다.
 /// 5. 준비 완료를 기다리지 않는다. 기다리는 일은 전체 실행(A)이 [status] 를 되풀이해 부르며 한다.
+/// 6. 밖에서 켠 같은 compose 컨테이너([ComposeStatus.outside])는 보여 주고 로그만 읽는다. 멈추거나 새로 만들지 않는다.
 abstract interface class ItemLauncher {
   /// 항목을 시작한다. Compose 는 `up -d`, 원격은 연결 확인만 한다. 시작 직후 상태를 돌려준다.
   ///
