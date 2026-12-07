@@ -128,6 +128,30 @@ void main() {
       expect((await scanOf(no)).gitignoreHasEnv, isFalse);
     });
 
+    test('하위 .gitignore 만 있어도 그 폴더의 .env 가 빠지면 true(#260)', () async {
+      final dir = await folder('s');
+      await write(dir, {'api/.gitignore': '.env\n', 'api/.env': 'A=1\n'});
+
+      expect((await scanOf(dir)).gitignoreHasEnv, isTrue);
+    });
+
+    test('빠지지 않는 .env 가 하나라도 있으면 false(#260)', () async {
+      final partly = await folder('q');
+      await write(partly, {'api/.gitignore': '.env\n', 'api/.env': 'A=1\n', 'web/.env': 'B=2\n'});
+      final revived = await folder('r');
+      await write(revived, {'.gitignore': '.env\n', 'api/.gitignore': '!.env\n', 'api/.env': 'A=1\n'});
+
+      expect((await scanOf(partly)).gitignoreHasEnv, isFalse);
+      expect((await scanOf(revived)).gitignoreHasEnv, isFalse);
+    });
+
+    test('.env 가 아직 없으면 어느 .gitignore 든 .env 를 빼면 true(#260)', () async {
+      final dir = await folder('f');
+      await write(dir, {'api/.gitignore': '.env\n', 'api/main.py': 'print(1)\n'});
+
+      expect((await scanOf(dir)).gitignoreHasEnv, isTrue);
+    });
+
     test('하위 폴더 .gitignore 와 ! 되살리기를 따른다', () async {
       final dir = await folder('p');
       await write(dir, {
