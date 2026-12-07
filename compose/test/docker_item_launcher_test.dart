@@ -34,6 +34,11 @@ services:
         ..addFolder(folder.path,
             config: const ProjectConfig(services: [compose, process, remoteUp, remoteDown]));
       final project = await repo.addProject(folder.path);
+      if (dockerRunning) {
+        // 중지는 컨테이너를 지우지 않으므로(#257) 이 테스트가 만든 컨테이너·볼륨은 여기서 치운다. 폴더를 지우기 전에 돈다.
+        addTearDown(() => Process.run(
+            'docker', ['compose', '-p', 'popoling-${project.id}', '-f', '${folder.path}/docker-compose.yml', 'down', '-v']));
+      }
 
       return ItemLauncherFixture(
         launcher: DockerItemLauncher(
@@ -49,6 +54,78 @@ services:
         remoteDown: remoteDown,
         dockerRunning: dockerRunning,
       );
+    });
+  });
+
+  group('DockerItemLauncher 중지 뒤 데이터(실제 Docker, #257)', () {
+    late bool dockerRunning;
+    setUpAll(() async => dockerRunning = await DockerCli().daemonRunning());
+
+    test('이름 없는 볼륨의 데이터는 멈췄다 다시 시작해도 남는다', () async {
+      if (!dockerRunning) return markTestSkipped('Docker 가 꺼져 있는 환경');
+      final folder = await Directory.systemTemp.createTemp('popoling-keep-data');
+      File('${folder.path}${Platform.pathSeparator}docker-compose.yml').writeAsStringSync('services:\n  r:\n    image: redis:alpine\n    volumes: ["/data"]\n');
+      const item = ComposeService(id: 'r', file: './docker-compose.yml', services: ['r']);
+      final repo = FakeProjectRepository(existingFolders: [folder.path])..addFolder(folder.path, config: const ProjectConfig(services: [item]));
+      final project = await repo.addProject(folder.path);
+      final launcher = DockerItemLauncher(projects: () => repo, http: () => FakeHttpProbe(), ports: () => FakePortProbe());
+      final compose = ['compose', '-p', 'popoling-${project.id}', '-f', '${folder.path}${Platform.pathSeparator}docker-compose.yml'];
+      addTearDown(() async {
+        await Process.run('docker', [...compose, 'down', '-v']); // 이 테스트가 만든 컨테이너·볼륨만 지운다
+        await folder.delete(recursive: true);
+      });
+
+      await launcher.start(project.id, item);
+      await Process.run('docker', [...compose, 'exec', '-T', 'r', 'sh', '-c', 'echo hello > /data/mine.txt']);
+      await launcher.stop(project.id, item);
+      expect(((await launcher.status(project.id, item)) as ComposeStatus).containers, isEmpty);
+
+      await launcher.start(project.id, item);
+      final read = await Process.run('docker', [...compose, 'exec', '-T', 'r', 'cat', '/data/mine.txt']);
+      expect('${read.stdout}'.trim(), 'hello');
+    });
+  });
+
+  group('DockerItemLauncher 포트가 막혔다 풀린 뒤 데이터(실제 Docker, #257·#243)', () {
+    late bool dockerRunning;
+    setUpAll(() async => dockerRunning = await DockerCli().daemonRunning());
+
+    test('다른 컨테이너가 포트를 잡아 시작이 거듭 실패해도, 포트를 비우고 켜면 데이터가 남아 있다', () async {
+      if (!dockerRunning) return markTestSkipped('Docker 가 꺼져 있는 환경');
+      final folder = await Directory.systemTemp.createTemp('popoling-port-data');
+      final port = await _freePort();
+      final file = '${folder.path}${Platform.pathSeparator}docker-compose.yml';
+      // redis:alpine 은 이미지에 볼륨이 없어 직접 적는다(postgres·mysql 처럼 이름 없는 볼륨을 갖게).
+      File(file).writeAsStringSync('services:\n  r:\n    image: redis:alpine\n    volumes: ["/data"]\n    ports: ["$port:6379"]\n');
+      const item = ComposeService(id: 'r', file: './docker-compose.yml', services: ['r']);
+      final repo = FakeProjectRepository(existingFolders: [folder.path])..addFolder(folder.path, config: const ProjectConfig(services: [item]));
+      final project = await repo.addProject(folder.path);
+      final launcher = DockerItemLauncher(projects: () => repo, http: () => FakeHttpProbe(), ports: () => FakePortProbe());
+      final compose = ['compose', '-p', 'popoling-${project.id}', '-f', file];
+      final blocker = 'popoling-test-blocker-$port';
+      addTearDown(() async {
+        // 이 테스트가 만든 컨테이너·볼륨만 지운다
+        await Process.run('docker', ['rm', '--force', '-v', blocker]);
+        await Process.run('docker', [...compose, 'down', '-v']);
+        await folder.delete(recursive: true);
+      });
+
+      await launcher.start(project.id, item);
+      await Process.run('docker', [...compose, 'exec', '-T', 'r', 'sh', '-c', 'echo hello > /data/mine.txt']);
+      await launcher.stop(project.id, item);
+      final run = await Process.run('docker', ['run', '-d', '--name', blocker, '-p', '$port:80', 'nginx:alpine']);
+      expect(run.exitCode, 0, reason: '${run.stderr}');
+
+      // 첫 번째는 Docker 가 오류를 내고, 두 번째는 오류 없이 포트만 안 열린 채 켜질 수 있다(#243). 둘 다 실패로 알려야 한다.
+      for (var i = 0; i < 2; i++) {
+        await expectLater(launcher.start(project.id, item), throwsA(isA<ComposeCommandException>()));
+      }
+      await Process.run('docker', ['rm', '--force', '-v', blocker]);
+
+      final status = (await launcher.start(project.id, item)) as ComposeStatus;
+      expect(status.containers.single.ports, [port]);
+      final read = await Process.run('docker', [...compose, 'exec', '-T', 'r', 'cat', '/data/mine.txt']);
+      expect('${read.stdout}'.trim(), 'hello');
     });
   });
 
@@ -83,25 +160,37 @@ services:
 
     List<String> composeCall(String sub) => docker.calls.firstWhere((c) => c.first == 'compose' && c[5] == sub);
 
-    test('멈출 때는 이 항목의 서비스만 지우고, 이름 없는 볼륨만 함께 지운다', () async {
-      docker.stdout['ps'] = 'abc123\n'; // 다른 항목의 컨테이너가 아직 남아 있다
+    test('멈출 때는 이 항목의 서비스만 멈추고, 컨테이너와 볼륨은 지우지 않는다(#257)', () async {
       await launcher.stop('shop', db);
-      // compose rm 의 -v 는 그 컨테이너에 붙은 이름 없는 볼륨만 지운다. 이름 있는 볼륨은 남는다.
-      expect(composeCall('rm').sublist(5), ['rm', '--stop', '--force', '-v', 'mysql']);
-      expect(docker.calls.where((c) => c.contains('down')), isEmpty, reason: '남은 컨테이너가 있으면 down 하지 않는다');
+      // 컨테이너를 지우면 이름 없는 볼륨(DB 데이터)을 다시 이어받지 못한다. 멈추기만 하면 다시 시작할 때 그대로 쓴다.
+      expect(composeCall('stop').sublist(5), ['stop', 'mysql']);
+      expect(docker.calls.where((c) => c.first == 'compose' && const ['rm', 'down'].contains(c[5])), isEmpty);
     });
 
-    test('프로젝트에 컨테이너가 안 남으면 볼륨 없이 down 해서 네트워크를 정리한다', () async {
-      await launcher.stop('shop', db);
-      final down = docker.calls.last;
-      expect(down.sublist(0, 3), ['compose', '-p', 'popoling-shop']);
-      expect(down.sublist(5), ['down'], reason: 'down -v 는 이름 있는 볼륨까지 지워서 쓰지 않는다');
-    });
-
-    test('services 를 비운 항목은 compose 파일의 서비스 목록을 읽어 그것만 지운다', () async {
+    test('services 를 비운 항목은 compose 파일의 서비스 목록을 읽어 그것만 멈춘다', () async {
       docker.stdout['config'] = 'mysql\nredis\n';
       await launcher.stop('shop', whole);
-      expect(composeCall('rm').sublist(5), ['rm', '--stop', '--force', '-v', 'mysql', 'redis']);
+      expect(composeCall('stop').sublist(5), ['stop', 'mysql', 'redis']);
+    });
+
+    String psRows(Map<String, String> states) =>
+        [for (final MapEntry(:key, :value) in states.entries) '{"Service":"$key","Name":"popoling-shop-$key-1","State":"$value"}'].join('\n');
+
+    test('상태에는 떠 있는 컨테이너만 담는다: 멈춘 컨테이너는 남아 있어도 없는 것으로 본다', () async {
+      docker.stdout['ps'] = psRows({'mysql': 'exited', 'redis': 'created', 'web': 'dead'});
+      expect(((await launcher.status('shop', whole)) as ComposeStatus).containers, isEmpty);
+    });
+
+    test('상태에는 실행 중·재시작 중·일시 정지 컨테이너를 담는다', () async {
+      docker.stdout['ps'] = psRows({'mysql': 'running', 'redis': 'restarting', 'web': 'paused', 'old': 'exited'});
+      final status = (await launcher.status('shop', whole)) as ComposeStatus;
+      expect(status.containers.map((c) => c.service), ['mysql', 'redis', 'web']);
+    });
+
+    test('시작한 직후 돌려주는 상태도 떠 있는 컨테이너만 담는다', () async {
+      docker.stdout['ps'] = psRows({'mysql': 'running', 'old': 'exited'});
+      final status = (await launcher.start('shop', db)) as ComposeStatus;
+      expect(status.containers.map((c) => c.service), ['mysql']);
     });
 
     test('needsBuild: build 서비스 이미지가 없으면 true, 있으면 false', () async {
@@ -172,7 +261,7 @@ services:
     });
 
     test('멈출 때 실패는 문구가 비슷해도 나누지 않는다', () async {
-      docker.failOn['rm'] = 'failed to solve: something';
+      docker.failOn['stop'] = 'failed to solve: something';
       await expectLater(launcher.stop('shop', db), throwsA(predicate((e) => e is ComposeCommandException && e is! ImageBuildException)));
     });
 
@@ -293,18 +382,46 @@ services:
     const mysqlWants = {'mysql': (ports: [3306], dependsOn: <String>[])};
     const portClosed = "mysql 서비스가 3306 포트를 열지 못했어요.";
 
-    List<List<String>> removed() => [for (final c in docker.calls) if (c.length > 5 && c[0] == 'compose' && c[5] == 'rm') c];
+    List<List<String>> composeCalls(Set<String> subs) =>
+        [for (final c in docker.calls) if (c.length > 5 && c[0] == 'compose' && subs.contains(c[5])) c.sublist(5)];
+    List<List<String>> removed() => composeCalls({'rm', 'down'});
+    const recreate = ['up', '-d', '--force-recreate', '--no-deps', 'mysql'];
+    const kept = '(컨테이너는 멈춰 뒀어요. 데이터는 남아 있어요.)';
 
-    test('시작했는데 열라고 한 포트가 안 열렸으면 그 컨테이너를 지우고 실패로 알린다', () async {
+    test('열라고 한 포트가 안 열렸으면 한 번 새로 만들어 보고, 그래도 안 열리면 멈추기만 하고 지우지 않는다', () async {
       docker.stdout['config'] = config(mysqlWants);
       docker.stdout['compose:ps'] = psRow('mysql');
       docker.stdout['ps'] = 'hur-postgres_db-1\thur\n';
       expect(
           await startMessage(),
           "$portClosed 그 포트를 Docker 컨테이너 'hur-postgres_db-1'에서 쓰고 있어요. "
-          '그 컨테이너를 끄거나 compose 파일의 포트를 바꿔 포트를 비운 뒤 다시 시작해 주세요. (포트가 열리지 않은 컨테이너는 지웠어요.)');
-      // 지우는 것은 이 서비스 컨테이너뿐이고, 볼륨(-v)은 지우지 않는다.
-      expect(removed().single.sublist(5), ['rm', '--stop', '--force', 'mysql']);
+          '그 컨테이너를 끄거나 compose 파일의 포트를 바꿔 포트를 비운 뒤 다시 시작해 주세요. $kept');
+      // 컨테이너를 지우면 이름 없는 볼륨(DB 데이터)을 이어받지 못한다(#257). 새로 만들 때 볼륨을 새로 하는 -V 도 쓰지 않는다.
+      expect(composeCalls({'up', 'stop'}), [['up', '-d', 'mysql'], recreate, ['stop', 'mysql']]);
+      expect(removed(), isEmpty);
+    });
+
+    test('새로 만들어 포트가 열리면 성공하고 멈추지 않는다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql');
+      docker.onCall = (args) {
+        if (args.contains('--force-recreate')) docker.stdout['compose:ps'] = psRow('mysql', open: [3306]);
+      };
+      await launcher.start('shop', db);
+      expect(composeCalls({'up', 'stop'}), [['up', '-d', 'mysql'], recreate]);
+    });
+
+    test('새로 만들기가 실패해도 성공으로 보지 않고 멈춘 뒤 안내한다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql');
+      docker.onCall = (args) {
+        if (args.contains('--force-recreate')) {
+          docker.failOn['up'] = allocated;
+          docker.stdout['compose:ps'] = psRow('mysql', state: 'created');
+        }
+      };
+      expect(await startMessage(), startsWith(portClosed));
+      expect(composeCalls({'stop'}), [['stop', 'mysql']]);
     });
 
     test('쓰는 쪽을 모르면 누구라고 단정하지 않는다', () async {
@@ -312,7 +429,7 @@ services:
       docker.stdout['compose:ps'] = psRow('mysql');
       expect(
           await startMessage(),
-          "$portClosed 그 포트를 쓰는 프로그램을 끄거나 compose 파일의 포트를 바꿔 포트를 비운 뒤 다시 시작해 주세요. (포트가 열리지 않은 컨테이너는 지웠어요.)");
+          "$portClosed 그 포트를 쓰는 프로그램을 끄거나 compose 파일의 포트를 바꿔 포트를 비운 뒤 다시 시작해 주세요. $kept");
     });
 
     test('포트가 열렸으면 그대로 성공하고 아무것도 지우지 않는다', () async {
@@ -329,7 +446,7 @@ services:
       });
       docker.stdout['compose:ps'] = '${psRow('backend', open: [])}\n${psRow('mysql')}';
       await expectLater(launcher.start('shop', backend), throwsA(isA<ComposeCommandException>().having((e) => e.message, 'message', startsWith(portClosed))));
-      expect(removed().single.sublist(5), ['rm', '--stop', '--force', 'mysql']);
+      expect(composeCalls({'stop'}), [['stop', 'mysql']]);
     });
 
     test('이 항목과 상관없는 서비스, 실행 중이 아닌 컨테이너는 보지 않는다', () async {
@@ -359,10 +476,10 @@ services:
       expect(removed(), isEmpty);
     });
 
-    test('컨테이너를 지우지 못해도 실패 안내는 나간다', () async {
+    test('컨테이너를 멈추지 못해도 실패 안내는 나간다', () async {
       docker.stdout['config'] = config(mysqlWants);
       docker.stdout['compose:ps'] = psRow('mysql');
-      docker.failOn['rm'] = 'cannot remove';
+      docker.failOn['stop'] = 'cannot stop';
       expect(await startMessage(), startsWith(portClosed));
     });
 
@@ -472,10 +589,12 @@ class _RecordingDocker {
   final stdout = <String, String>{};
   final failOn = <String, String>{};
   var daemon = true;
+  void Function(List<String> args)? onCall;
 
   late final cli = DockerCli(run: (exe, args, {workingDirectory}) async {
     if (args.first == 'version') return ProcessResult(0, daemon ? 0 : 1, '', '');
     calls.add(args);
+    onCall?.call(args);
     final sub = args.first == 'compose' ? args[5] : args.first;
     // `compose:ps` 처럼 적으면 `docker compose ps` 에만, `ps` 는 `docker ps` 와 `docker compose ps` 모두에 쓴다.
     String? pick(Map<String, String> m) => (args.first == 'compose' ? m['compose:$sub'] : null) ?? m[sub];
