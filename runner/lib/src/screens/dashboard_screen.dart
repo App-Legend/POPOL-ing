@@ -899,9 +899,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final selected = s.id == _selectedService?.id;
     // Docker 꺼짐은 아무것도 시작하지 않았으니 `중지` 그대로 두고, 왜 못 켰는지만 카드 아래 덧붙인다(AT-08)
     final blocked = _dockerDown && !isUp(state) ? _summary?.items.where((r) => r.item == item).firstOrNull?.reason : null;
+    // 지난 결과의 `건너뜀`은 `중지`에만 덮는다. 다시 실행하는 동안의 `대기 중`을 가리면 안 된다
     final skipped = blocked == null &&
-        !isUp(state) &&
-        !state.isFailure &&
+        state == ItemState.stopped &&
         (_summary?.items.any((r) => r.item == item && r.outcome == ItemOutcome.skipped) ?? false);
     final external = _external(s);
     final Widget action = switch (s) {

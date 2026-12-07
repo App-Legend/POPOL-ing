@@ -191,6 +191,21 @@ class _UnknownOrchestrator extends FakeOrchestrator {
   }
 }
 
+/// 지난 실행에서 web 을 건너뛰었고, 지금은 다시 실행해 web 이 차례를 기다린다.
+class _WaitingAfterSkip extends FakeOrchestrator {
+  _WaitingAfterSkip(super.projects);
+
+  @override
+  ItemState stateOf(ItemRef item) => item == _web ? ItemState.waiting : super.stateOf(item);
+
+  @override
+  Future<RunSummary?> lastRun(String projectId) async => RunSummary(
+      projectId: projectId,
+      startedAt: DateTime(2026),
+      finishedAt: DateTime(2026),
+      items: const [ItemResult(item: _web, outcome: ItemOutcome.skipped)]);
+}
+
 /// 설정 다시 읽기·명령 확인을 흉내 내는 저장소. [changed] 가 있으면 그 프로젝트(명령 확인 필요)를 돌려준다.
 class _SyncProjects extends FakeProjectRepository implements ConfigFileSync {
   _SyncProjects() : super(projects: SampleProjects.all);
@@ -490,8 +505,8 @@ void main() {
       final group = find.byKey(const ValueKey('docker-group-db'));
       expect(find.descendant(of: group, matching: find.byKey(const ValueKey('flow-api'))), findsOneWidget);
       expect(find.descendant(of: group, matching: find.byKey(const ValueKey('flow-web'))), findsNothing);
-      expect(find.text('Docker · 8000'), findsOneWidget);
-      expect(find.text('프로세스 · 5173'), findsOneWidget);
+      expect(find.text('Docker · 포트 8000'), findsOneWidget);
+      expect(find.text('프로세스 · 포트 5173'), findsOneWidget);
     });
 
     testWidgets('Docker 항목을 고르면 [다시 빌드하고 시작]이 보이고, 누르면 그 항목을 다시 빌드한다 (#178)', (tester) async {
@@ -612,6 +627,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump();
       expect(find.textContaining('web 로그', findRichText: true), findsOneWidget);
+    });
+
+    testWidgets('다시 실행 중 차례를 기다리는 항목은 지난 건너뜀이 아니라 대기 중', (tester) async {
+      await pumpScreen(tester, dashboard(_WaitingAfterSkip(projects)));
+      expect(find.text('대기 중'), findsOneWidget);
+      expect(find.text('건너뜀'), findsNothing);
     });
 
     testWidgets('새로 실패한 항목의 로그를 먼저 보여 준다', (tester) async {

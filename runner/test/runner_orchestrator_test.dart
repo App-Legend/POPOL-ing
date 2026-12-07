@@ -150,7 +150,8 @@ RunnerOrchestrator orchestrator(Project project,
     FakeProjectRepository? repo,
     EnvChecker? env,
     FlutterDevices? mobile,
-    Duration outsideEndWait = const Duration(seconds: 5)}) {
+    Duration outsideEndWait = const Duration(seconds: 5),
+    Duration composeCheckInterval = const Duration(seconds: 5)}) {
   final repo0 = repo ?? FakeProjectRepository(projects: [project]);
   final launcher0 = launcher?.call(repo0) ?? FakeItemLauncher(repo0, reachable: {'storage'});
   final ports0 = ports ?? FakePortProbe();
@@ -169,6 +170,7 @@ RunnerOrchestrator orchestrator(Project project,
     env: env == null ? null : () => env,
     outsideEndWait: outsideEndWait,
     mobile: mobile,
+    composeCheckInterval: composeCheckInterval,
   );
 }
 
@@ -1166,6 +1168,43 @@ void main() {
       final o = orchestrator(mobileProject(), mobile: devices('[]'));
       expect((await o.start(app)).outcome, ItemOutcome.failed);
       expect(o.stateOf(app), ItemState.startFailed);
+    });
+  });
+
+  group('켜 둔 Docker 항목 확인', () {
+    const db = ItemRef(projectId: 'demo', serviceId: 'db');
+    late FakeItemLauncher fake;
+
+    Future<(RunnerOrchestrator, Project)> started() async {
+      final project = demo(tempProject());
+      final o = orchestrator(project,
+          launcher: (repo) => fake = FakeItemLauncher(repo), composeCheckInterval: const Duration(milliseconds: 20));
+      expect((await o.start(db)).outcome, ItemOutcome.ok);
+      return (o, project);
+    }
+
+    test('컨테이너가 죽으면 멈춤', () async {
+      final (o, project) = await started();
+      await Future<void>.delayed(_ms300);
+      expect(o.stateOf(db), ItemState.ready);
+
+      await fake.stop('demo', project.config!.services.first); // 포폴링 밖에서 죽었다
+      await Future<void>.delayed(_ms300);
+      expect(o.stateOf(db), ItemState.crashed);
+    });
+
+    test('Docker 를 끄면 멈춤', () async {
+      final (o, _) = await started();
+      fake.dockerRunning = false;
+      await Future<void>.delayed(_ms300);
+      expect(o.stateOf(db), ItemState.crashed);
+    });
+
+    test('직접 중지한 것은 멈춤으로 세지 않는다', () async {
+      final (o, _) = await started();
+      await o.stop(db);
+      await Future<void>.delayed(_ms300);
+      expect(o.stateOf(db), ItemState.stopped);
     });
   });
 
