@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_catalog/src/catalog_view.dart';
 import 'package:popoling_catalog/src/field/field_lineup.dart';
+import 'package:popoling_catalog/src/field/field_motion.dart';
 import 'package:popoling_catalog/src/field/field_panel.dart';
 import 'package:popoling_catalog/src/run_info.dart';
 import 'package:popoling_core/models.dart';
@@ -35,7 +36,7 @@ void main() {
     ], now);
     expect(lineup.running, 5);
     expect(lineup.fallen, 2);
-    expect(lineup.score, '달리는 중 5 · 넘어짐 2');
+    expect(lineup.score, '5 실행 · 2 실패 · 0 대기');
   });
 
   test('running status does not claim ready', () {
@@ -86,24 +87,27 @@ void main() {
     final lineup = fieldLineup([entry('up', running(1)), entry('idle', stopped()), noCommand, entry('bad', failed())], now);
     expect([for (final l in lineup.lanes) l.name], ['bad', 'up']);
     expect(lineup.waiting, ('출발 대기 2', '중지 1 · 방법 없음 1'));
+    expect(lineup.waitingCount, 2);
+    expect(lineup.score, '1 실행 · 1 실패 · 2 대기');
   });
 
-  test('레인 6개를 넘으면 6번째 레인을 "외 N개"로 묶는다', () {
+  test('레인 4개를 넘으면 4번째 레인을 "외 N개"로 묶는다', () {
     final lineup = fieldLineup([
       for (var i = 0; i < 6; i++) entry('run$i', running(1)),
       for (var i = 0; i < 2; i++) entry('bad$i', failed()),
     ], now);
+    expect(fieldLaneCount, 4, reason: '낮 경기장 그림은 4레인이다(#216)');
     expect(lineup.lanes.length, fieldLaneCount);
     expect([for (final l in lineup.lanes.take(2)) l.pose], [FieldPose.fallen, FieldPose.fallen]);
     final crowd = lineup.lanes.last;
     expect(crowd.crowd, isTrue);
-    expect(crowd.name, '외 3개');
-    expect(crowd.status, '실행 중 3');
+    expect(crowd.name, '외 5개');
+    expect(crowd.status, '실행 중 5');
     expect(lineup.running, 6, reason: '전광판은 묶인 것까지 센다');
   });
 
-  test('딱 6개면 묶지 않는다', () {
-    final lineup = fieldLineup([for (var i = 0; i < 6; i++) entry('run$i', running(1))], now);
+  test('딱 4개면 묶지 않는다', () {
+    final lineup = fieldLineup([for (var i = 0; i < 4; i++) entry('run$i', running(1))], now);
     expect(lineup.lanes.any((l) => l.crowd), isFalse);
   });
 
@@ -119,21 +123,22 @@ void main() {
     ));
   }
 
-  int frameOf(WidgetTester tester) => (tester.widget<CustomPaint>(find.byKey(const ValueKey('field-paint'))).painter! as FieldPainter).frame.value;
+  int tickOf(WidgetTester tester) => (tester.widget<CustomPaint>(find.byKey(const ValueKey('field-paint'))).painter! as FieldPainter).tick.value;
+  const oneTick = Duration(milliseconds: 1000 ~/ fieldTicksPerSecond);
 
-  testWidgets('운동장은 1초에 8장면씩 넘어간다', (tester) async {
+  testWidgets('운동장 시계는 1초에 fieldTicksPerSecond 번 넘어간다', (tester) async {
     await pumpField(tester);
-    expect(frameOf(tester), 0);
-    await tester.pump(const Duration(milliseconds: 130));
-    expect(frameOf(tester), 1);
-    await tester.pump(const Duration(seconds: 1));
-    expect(frameOf(tester), 1, reason: '8장면을 돌아 같은 장면');
+    expect(tickOf(tester), 0);
+    await tester.pump(oneTick);
+    expect(tickOf(tester), 1);
+    await tester.pump(oneTick * 9);
+    expect(tickOf(tester), 10);
   });
 
   testWidgets('애니메이션 줄이기를 켜면 멈춘 그림 그대로', (tester) async {
     await pumpField(tester, reduceMotion: true);
     await tester.pump(const Duration(milliseconds: 500));
-    expect(frameOf(tester), 0);
+    expect(tickOf(tester), 0);
   });
 
   testWidgets('운동장을 접으면 멈추고, 펼치면 다시 움직인다', (tester) async {
@@ -142,9 +147,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.byTooltip('운동장 보기'));
     await tester.pump();
-    expect(frameOf(tester), 0, reason: '접은 동안은 넘어가지 않았다');
-    await tester.pump(const Duration(milliseconds: 130));
-    expect(frameOf(tester), 1);
+    expect(tickOf(tester), 0, reason: '접은 동안은 넘어가지 않았다');
+    await tester.pump(oneTick);
+    expect(tickOf(tester), 1);
   });
 
   testWidgets('좁은 창이면 접힌 채로 시작하고, 넓어지면 펼쳐진다', (tester) async {
@@ -231,7 +236,50 @@ void main() {
       home: Scaffold(body: Row(children: [const Spacer(), FieldPanel(lineup: lineup)])),
     ));
     expect(tester.takeException(), isNull);
-    expect(find.bySemanticsLabel(RegExp('달리는 중 1 · 넘어짐 0')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('1 실행 · 0 실패 · 0 대기')), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('출발 대기')), findsNothing, reason: '200일 지난 b 는 벤치에 있다');
+  });
+
+  testWidgets('이름표·전광판·코치는 진짜 글자로 보인다(그림이 아직 안 불려도)', (tester) async {
+    final lineup = fieldLineup([
+      entry('up', running(1)),
+      entry('bad', failed()),
+      entry('idle', stopped()),
+      entry('old', stopped(daysAgo: 200)),
+    ], now);
+    await pumpTappable(tester, lineup);
+    for (final text in ['포폴링 운동장', 'up', '실행 중 · 1/1', 'bad', '실패 · 원인 보기', '출발 대기 1', '중지 1', 'old', '포폴링 코치', '지켜보는 중']) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    expect(find.textContaining('1 실행 · 1 실패 · 1 대기', findRichText: true), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('가장 좁은 폭(240)·낮은 창에서도 이름표가 넘치거나 겹치지 않는다', (tester) async {
+    tester.view.physicalSize = const Size(960, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final lineup = fieldLineup([
+      for (var i = 0; i < 6; i++) entry('a-very-long-project-name-$i', running(1)),
+      entry('idle', stopped()),
+      entry('old', stopped(daysAgo: 200)),
+    ], now);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(disableAnimations: true), child: child!),
+      home: Scaffold(body: Row(children: [const Spacer(), FieldPanel(lineup: lineup, width: FieldPanel.minWidth)])),
+    ));
+    expect(tester.takeException(), isNull);
+    final plates = [
+      for (final e in find.byKey(const ValueKey('field-plate')).evaluate()) tester.getRect(find.byWidget(e.widget)),
+    ];
+    expect(plates.length, 7, reason: '레인 4 + 출발 대기 + 벤치 + 코치');
+    final panel = tester.getRect(find.byType(FieldPanel));
+    for (final (i, a) in plates.indexed) {
+      expect(panel.contains(a.topLeft) && panel.contains(a.bottomRight - const Offset(0.1, 0.1)), isTrue, reason: '이름표 $i 가 운동장 밖으로 나감: $a');
+      for (final b in plates.skip(i + 1)) {
+        expect(a.overlaps(b), isFalse, reason: '이름표가 겹침: $a / $b');
+      }
+    }
   });
 }

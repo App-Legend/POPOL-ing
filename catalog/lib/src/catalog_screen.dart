@@ -233,7 +233,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     );
   }
 
-  /// 오른쪽 운동장: 레인 6개(실패·실행 중)·출발 대기·벤치(오래된 프로젝트). 캐릭터를 누르면 그 프로젝트를 연다.
+  /// 오른쪽 운동장(낮 경기장): 레인 4개(실패·실행 중)·출발 대기·벤치(오래된 프로젝트). 선수나 이름표를 누르면 그 프로젝트를 연다.
   Widget _field(List<Project> projects, DateTime now, bool narrow) =>
       FieldPanel(
         lineup: fieldLineup([for (final p in projects) CatalogEntry(p, _runs[p.id] ?? RunInfo.none)], now),
