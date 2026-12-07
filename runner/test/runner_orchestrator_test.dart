@@ -238,6 +238,20 @@ void main() {
     expect(api.evidence.any((l) => l.contains('exit')), isFalse);
   });
 
+  test('근거는 첫 오류 줄부터 빈 줄 없이 6줄이고, 지난 실행의 오류는 넣지 않는다', () async {
+    // 처음에는 Node 처럼 오류 뒤에 긴 스택을, 두 번째에는 오류 표시 없는 한 줄만 찍는다.
+    final o = orchestrator(demo(tempProject(),
+        api: 'if [ -f ran ]; then echo plain; exit 1; fi; touch ran; echo before; '
+            'echo "Error: Cannot find module"; echo; for i in 1 2 3 4 5 6 7 8; do echo "  at \$i"; done; exit 1'));
+    const api = ItemRef(projectId: 'demo', serviceId: 'api');
+
+    await o.start(api);
+    expect(o.causeOf(api)!.evidence, ['Error: Cannot find module', '  at 1', '  at 2', '  at 3', '  at 4', '  at 5']);
+
+    await o.start(api);
+    expect(o.causeOf(api)!.evidence, ['plain']);
+  });
+
   test('Compose 를 띄우는 중에 멈추면 up 이 늦게 끝나도 다시 내린다', () async {
     late _SlowStartLauncher launcher;
     final o = orchestrator(demo(tempProject()), launcher: (repo) => launcher = _SlowStartLauncher(repo));
