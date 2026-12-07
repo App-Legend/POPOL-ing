@@ -10,8 +10,7 @@ import 'package:popoling_core/ui.dart';
 const reply = '{"criteria":['
     '{"id":"config","level":"danger","reason":".env 가 .gitignore 에 없어요.","fix":".gitignore 에 .env 를 넣어 주세요.","evidence":[".gitignore:1"]},'
     '{"id":"quality","level":"caution","reason":"한 파일이 900줄이에요.","fix":"기능별로 나눠 주세요."},'
-    '{"id":"performance","level":"good","reason":"큰 문제는 안 보여요."},'
-    '{"id":"release","level":"caution","reason":"README 에 실행 방법이 없어요.","fix":"실행 방법을 적어 주세요."}'
+    '{"id":"release","level":"good","reason":"README 에 실행 방법과 테스트가 있어요."}'
     ']}';
 
 final now = DateTime(2026, 11, 28, 15, 4);
@@ -64,7 +63,37 @@ class CountingLlm implements LlmClient {
   }
 }
 
-Future<void> open(WidgetTester tester, {CodeCheckSource? source, LlmClient? client, CodeCheckStore? store}) async {
+/// 파일 없이 메모리에만 두는 분석 기록(위젯 테스트에서 파일 읽기·쓰기가 끝나지 않아서).
+class MemoryHistory extends AnalysisHistory {
+  MemoryHistory(this.records) : super(() async => throw StateError('파일을 쓰지 않는다'));
+
+  final List<AnalysisRecord> records;
+
+  @override
+  Future<List<AnalysisRecord>> list() async => [...records];
+
+  @override
+  Future<int> count(String projectId) async => records.where((r) => r.projectId == projectId).length;
+
+  @override
+  Future<int> removeProject(String projectId) async {
+    final before = records.length;
+    records.removeWhere((r) => r.projectId == projectId);
+    return before - records.length;
+  }
+}
+
+AnalysisRecord historyRecord(String projectId) => AnalysisRecord(
+      kind: AnalysisKind.failure,
+      projectId: projectId,
+      serviceId: 'web',
+      title: '포트가 겹쳐요',
+      sentSummary: 'web 로그(비밀값 가림)',
+      at: DateTime(2026, 12, 6),
+      outcome: AnalysisOutcome.received,
+    );
+
+Future<void> open(WidgetTester tester, {CodeCheckSource? source, LlmClient? client, CodeCheckStore? store, AnalysisHistory? history}) async {
   tester.view.physicalSize = const Size(1400, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -76,6 +105,7 @@ Future<void> open(WidgetTester tester, {CodeCheckSource? source, LlmClient? clie
       client: client ?? CountingLlm(),
       store: store ?? CodeCheckStore.memory(),
       source: source,
+      history: history,
       clock: () => now,
     ),
   ));
@@ -83,10 +113,11 @@ Future<void> open(WidgetTester tester, {CodeCheckSource? source, LlmClient? clie
 }
 
 void main() {
-  testWidgets('검사 전: 기준 4개가 검사 전이고, 규칙 검사가 없으면 시작 대신 안내', (tester) async {
+  testWidgets('검사 전: 기준 3개가 검사 전이고, 규칙 검사가 없으면 시작 대신 안내', (tester) async {
     await open(tester);
     final criteria = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('criterion-'));
-    expect(find.descendant(of: criteria, matching: find.text('검사 전')), findsNWidgets(4));
+    expect(find.descendant(of: criteria, matching: find.text('검사 전')), findsNWidgets(3));
+    expect(find.text('코드 품질·성능'), findsOneWidget);
     expect(find.text('검사 기록 없음 · 검사 전'), findsWidgets);
     expect(btn('AI 검사 시작'), findsNothing);
     expect(find.textContaining('규칙 검사가 아직 준비 중'), findsOneWidget);
@@ -116,12 +147,49 @@ void main() {
     await tester.pumpAndSettle();
     expect(client.sent, hasLength(1));
     expect(find.text('위험'), findsOneWidget);
-    expect(find.text('주의'), findsNWidgets(2));
+    expect(find.text('주의'), findsOneWidget);
     expect(find.text('좋음'), findsOneWidget);
     expect(find.text('.env 가 .gitignore 에 없어요.'), findsWidgets);
     expect(find.text('보낸 것: 고른 파일 2개 · 가린 비밀값 1개 · gemini-flash-latest · 11/28 15:04'), findsOneWidget);
     expect(find.textContaining('점수는 매기지 않아요'), findsOneWidget);
-    expect((await store.load())['my-team-project']!.countsLabel, '위험 1 · 주의 2 · 좋음 1');
+    expect((await store.load())['my-team-project']!.countsLabel, '위험 1 · 주의 1 · 좋음 1');
+  });
+
+  testWidgets('#222 [검사 기록 지우기]는 지울 것을 보여 주고, [취소]면 그대로, [기록 지우기]면 처음 상태로', (tester) async {
+    final store = CodeCheckStore.memory();
+    final sent = prepareCodeCheck(const [CodeCheckFile('README.md', '# x')], const {});
+    await store.save(parseCodeCheck(reply, projectId: 'my-team-project', at: now, model: 'm', sent: sent)!);
+    final history = MemoryHistory([historyRecord('my-team-project'), historyRecord('my-team-project'), historyRecord('shop-clone')]);
+    await open(tester, source: FakeSource(), store: store, history: history);
+    final row = find.byKey(const ValueKey('check-row-my-team-project'));
+    expect(find.descendant(of: row, matching: find.text('검사 기록 없음 · 검사 전')), findsNothing, reason: '첫 프로젝트(my-team-project)는 검사함');
+
+    await tester.tap(btn('검사 기록 지우기'));
+    await tester.pumpAndSettle();
+    expect(find.text('my-team-project의 AI 검사 기록을 지울까요?'), findsOneWidget);
+    expect(find.textContaining('AI 검사 결과(11/28 15:04 · '), findsOneWidget);
+    expect(find.textContaining('이 프로젝트의 AI 분석 기록 2건'), findsOneWidget);
+    expect(find.textContaining('프로젝트 폴더와 설정 파일은 그대로'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, '취소'));
+    await tester.pumpAndSettle();
+    expect((await store.load()).containsKey('my-team-project'), isTrue);
+    expect(history.records, hasLength(3));
+
+    await tester.tap(btn('검사 기록 지우기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '기록 지우기'));
+    await tester.pumpAndSettle();
+    expect((await store.load()).containsKey('my-team-project'), isFalse);
+    expect(history.records.map((r) => r.projectId), ['shop-clone'], reason: '다른 프로젝트 기록은 그대로');
+    expect(find.text('기록을 지웠어요.'), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('검사 기록 없음 · 검사 전')), findsOneWidget);
+    expect(btn('AI 검사 시작'), findsOneWidget, reason: '처음 상태로 돌아간다');
+    expect(btn('검사 기록 지우기'), findsNothing, reason: '지울 기록이 없으면 버튼도 없다');
+  });
+
+  testWidgets('#222 검사한 적 없는 프로젝트에는 [검사 기록 지우기]가 없다', (tester) async {
+    await open(tester, source: FakeSource());
+    expect(btn('검사 기록 지우기'), findsNothing);
   });
 
   testWidgets('규칙 검사가 짚은 줄도 확인 창에서 가려 보낸다', (tester) async {
@@ -143,7 +211,7 @@ void main() {
     final sent = prepareCodeCheck(const [CodeCheckFile('README.md', '# x')], const {});
     await store.save(parseCodeCheck(reply, projectId: 'shop-clone', at: now, model: 'm', sent: sent)!);
     await open(tester, source: FakeSource(), store: store);
-    expect(find.text('11/28 15:04 · 위험 1 · 주의 2 · 좋음 1'), findsOneWidget);
+    expect(find.text('11/28 15:04 · 위험 1 · 주의 1 · 좋음 1'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(ChoiceChip, '검사함'));
     await tester.pumpAndSettle();
@@ -153,5 +221,27 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('check-row-shop-clone')));
     await tester.pumpAndSettle();
     expect(btn('다시 검사'), findsOneWidget);
+  });
+
+  testWidgets('#56 등록한 프로젝트가 없으면 [내 프로젝트로 가기]', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: CodeCheckScreen(
+        projects: FakeProjectRepository(),
+        keys: MemoryApiKeyStore('AQ.test-key-abcdefghij3F2A'),
+        client: CountingLlm(),
+        store: CodeCheckStore.memory(),
+        clock: () => now,
+      ),
+      routes: {'/home': (_) => const Scaffold(body: Text('내 프로젝트 화면'))},
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('등록한 프로젝트가 없어요. 내 프로젝트에서 먼저 추가해 주세요.'), findsOneWidget);
+    await tester.tap(btn('내 프로젝트로 가기'));
+    await tester.pumpAndSettle();
+    expect(find.text('내 프로젝트 화면'), findsOneWidget);
   });
 }

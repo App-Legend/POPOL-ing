@@ -5,6 +5,7 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
 import 'ai_request.dart';
+import 'analysis_history.dart';
 import 'api_key_dialog.dart';
 import 'api_key_status.dart';
 import 'api_key_store.dart';
@@ -12,7 +13,7 @@ import 'code_check.dart';
 
 /// 8. AI 검사 = 프로젝트별 코드 점검(AI-04, 목업 v2 7-1~7-5, #108).
 ///
-/// 왼쪽 프로젝트 목록에서 고르면, 기준 4개마다 `좋음`·`주의`·`위험`과 이유·고칠 방법·"앱이 확인" 줄·근거를 보여 준다.
+/// 왼쪽 프로젝트 목록에서 고르면, 기준 3개마다 `좋음`·`주의`·`위험`과 이유·고칠 방법·"앱이 확인" 줄·근거를 보여 준다.
 /// 점수는 쓰지 않는다. 결과는 [store] 에 프로젝트마다 마지막 하나만 둔다.
 class CodeCheckScreen extends StatefulWidget {
   const CodeCheckScreen({
@@ -23,6 +24,7 @@ class CodeCheckScreen extends StatefulWidget {
     required this.store,
     this.source,
     this.checkKey,
+    this.history,
     this.clock,
   });
 
@@ -34,6 +36,9 @@ class CodeCheckScreen extends StatefulWidget {
   /// 보낼 파일·"앱이 확인" 줄. C 의 규칙 검사(#107)가 붙기 전에는 null 이고, 그동안은 검사를 시작할 수 없다.
   final CodeCheckSource? source;
   final ApiKeyCheck? checkKey;
+
+  /// AI 분석 기록(원인 분석·AI 요약·CI 원인). [검사 기록 지우기]가 그 프로젝트의 기록도 함께 지운다(#222). 없으면 검사 결과만.
+  final AnalysisHistory? history;
 
   /// 지금 시각. 테스트에서 고정한다.
   final DateTime Function()? clock;
@@ -72,6 +77,9 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
 
   /// 마지막으로 보낸 글. 답을 읽을 때 보낸 파일 목록을 같이 남긴다.
   PreparedCheck? _sent;
+
+  /// 기록을 지운 횟수. 검사 화면([AiRequestView])을 처음 상태로 다시 만드는 데 쓴다.
+  var _cleared = 0;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -123,6 +131,55 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
     await widget.store.save(result);
   }
 
+  /// [검사 기록 지우기](#222): 지울 것과 그대로 둘 것을 보여 주고 확인받은 뒤 지운다. 프로젝트 폴더는 건드리지 않는다.
+  Future<void> _clear(Project p, CodeCheckResult r) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final history = widget.history;
+    var analyses = 0;
+    try {
+      analyses = await history?.count(p.id) ?? 0;
+    } on Object {
+      // 기록 파일을 못 읽으면 개수 없이 묻는다
+    }
+    if (!mounted || !await _confirmClear(p, r, analyses)) return;
+    await widget.store.remove(p.id);
+    if (!mounted) return;
+    setState(() {
+      _results = {..._results}..remove(p.id);
+      _cleared++;
+    });
+    try {
+      await history?.removeProject(p.id);
+    } on Object {
+      messenger?.showSnackBar(const SnackBar(content: Text('AI 검사 결과는 지웠지만 분석 기록은 지우지 못했어요. 다시 시도해 주세요.')));
+      return;
+    }
+    messenger?.showSnackBar(const SnackBar(content: Text('기록을 지웠어요.')));
+  }
+
+  Future<bool> _confirmClear(Project p, CodeCheckResult r, int analyses) async {
+    const body = TextStyle(fontSize: 14, color: C.text2, height: 1.6);
+    const head = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: C.text2);
+    return await showDialog<bool>(
+          context: context,
+          builder: (c) => Dialog(
+            child: DialogBody('${p.name}의 AI 검사 기록을 지울까요?', [
+              const Text('지우는 것', style: head),
+              Text('· AI 검사 결과(${_when(r.at)} · ${r.countsLabel})', style: body),
+              if (analyses > 0) Text('· 이 프로젝트의 AI 분석 기록 $analyses건(원인 분석·AI 요약·CI 원인)', style: body),
+              const Text('그대로 두는 것', style: head),
+              const Text('· 프로젝트 폴더와 설정 파일은 그대로예요. 다른 프로젝트의 기록도 그대로예요.', style: body),
+              Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [
+                // 기본(Enter) 포커스는 [취소]. 기록을 실수로 지우지 않게 한다.
+                OutlinedButton(autofocus: true, onPressed: () => closeDialog(c, false), child: const Text('취소')),
+                FilledButton(onPressed: () => closeDialog(c, true), child: const Text('기록 지우기')),
+              ]),
+            ]),
+          ),
+        ) ??
+        false;
+  }
+
   @override
   Widget build(BuildContext context) {
     final projects = _projects;
@@ -133,7 +190,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           const Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
               Text('AI 검사', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
-              Text('프로젝트를 기준 4개로 살펴보고 좋음·주의·위험으로 알려 줘요.', style: TextStyle(fontSize: 14, color: C.text2)),
+              Text('프로젝트를 기준 3개로 살펴보고 좋음·주의·위험으로 알려 줘요.', style: TextStyle(fontSize: 14, color: C.text2)),
             ]),
           ),
           Flexible(child: Align(alignment: Alignment.topRight, child: ApiKeyStatus(keys: widget.keys, client: widget.client, checkKey: widget.checkKey))),
@@ -141,7 +198,10 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
         if (projects == null)
           const Loading('프로젝트를 불러오는 중이에요…', 36, true)
         else if (projects.isEmpty)
-          const Text('등록한 프로젝트가 없어요. 내 프로젝트에서 먼저 추가해 주세요.', style: TextStyle(fontSize: 14, color: C.muted))
+          Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            const Text('등록한 프로젝트가 없어요. 내 프로젝트에서 먼저 추가해 주세요.', style: TextStyle(fontSize: 14, color: C.muted)),
+            Btn('내 프로젝트로 가기', small: true, onPressed: () => go(context, '/home')),
+          ])
         else
           Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 20, children: [
             SizedBox(width: 280, child: _list(projects)),
@@ -239,16 +299,16 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
             _ => _requestView(p, r),
           },
         ),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: Btn('프로젝트 열기', onPressed: () => Navigator.pushNamed(context, '/dashboard', arguments: p.id)),
-      ),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        Btn('프로젝트 열기', onPressed: () => Navigator.pushNamed(context, '/dashboard', arguments: p.id)),
+        if (r != null) Btn('검사 기록 지우기', onPressed: () => _clear(p, r)),
+      ]),
     ]);
   }
 
   /// [AI 검사 시작] → 확인 창 → 검사 중 → 결과.
   Widget _requestView(Project p, CodeCheckResult? r) => AiRequestView<CodeCheckResult>(
-          key: ValueKey('check-${p.id}'),
+          key: ValueKey('check-${p.id}-$_cleared'),
           client: widget.client,
           keys: widget.keys,
           requestName: 'AI 코드 점검',

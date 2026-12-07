@@ -43,7 +43,7 @@ class AppSettingsScreen extends StatelessWidget {
                 child: Text('키는 이 컴퓨터의 보안 저장소에만 두고, 화면에는 끝 4자리만 보여요. popoling.yaml과 로그에는 쓰지 않아요.', style: note),
               ),
             ]),
-            const Text('키가 없어도 실행·종료·헬스체크는 그대로 쓸 수 있어요. AI 분석([원인 분석]·[AI 요약])에만 필요해요.', style: note),
+            const Text('키가 없어도 실행·종료·헬스체크는 그대로 쓸 수 있어요. AI 기능([원인 분석]·[AI 요약]·AI 검사·[AI로 파악하기])에만 필요해요.', style: note),
           ]),
         ),
         if (panels.github case final github?) Panel(title: 'GitHub 연동', child: github(context)),

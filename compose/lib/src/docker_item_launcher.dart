@@ -47,8 +47,31 @@ class DockerItemLauncher implements ItemLauncher {
       case ComposeService():
         final c = await _compose(project, service);
         await c.run(['up', '-d', ...service.services], action: '시작하지');
+        await _requirePortsOpen(c);
         return _status(c);
     }
+  }
+
+  /// 열려야 할 포트가 안 열린 채 켜졌으면 그 컨테이너를 한 번 새로 만든다. 이미 만든 컨테이너는 포트를 비워도 그냥 켜면
+  /// 계속 안 열리기 때문이다. 그래도 안 열리면 멈추고 실패로 알린다. **지우지는 않는다**: 지우면 이름 없는 볼륨(DB 데이터)을
+  /// 다음 컨테이너가 이어받지 못한다(#257). `--force-recreate` 는 볼륨을 이어받는다(`-V` 를 붙이면 안 된다).
+  Future<void> _requirePortsOpen(_Compose c) async {
+    var closed = await c.unopenedPorts();
+    if (closed.isEmpty) return;
+    try {
+      await c.run(['up', '-d', '--force-recreate', '--no-deps', ...closed.keys], action: '시작하지');
+      closed = await c.unopenedPorts();
+      if (closed.isEmpty) return;
+    } on Exception {
+      // 새로 만들지 못했으면 처음에 본 안 열린 포트로 안내한다(다시 확인하면 안 켜진 컨테이너라 빠져 성공처럼 보인다).
+    }
+    try {
+      await c.run(['stop', ...closed.keys], action: '멈추지');
+    } on Exception {
+      // 못 멈춰도 실패 안내는 낸다.
+    }
+    final MapEntry(key: serviceName, value: ports) = closed.entries.first;
+    throw ComposeCommandException(action: '시작하지', exitCode: 0, message: await c._portClosedMessage(serviceName, ports.first));
   }
 
   @override
@@ -74,6 +97,7 @@ class DockerItemLauncher implements ItemLauncher {
     final project = await _projects().getProject(projectId);
     final c = await _compose(project, service);
     await c.run(['up', '-d', '--build', ...service.services], action: '시작하지');
+    await _requirePortsOpen(c);
     return _status(c);
   }
 
@@ -269,10 +293,97 @@ class _Compose {
           );
         }
         if (f.pull) throw ImagePullException(exitCode: r.exitCode, output: output);
+        throw ComposeCommandException(
+            action: action, exitCode: r.exitCode, output: output, message: await _upFailureMessage('${r.stderr}', r.exitCode, action));
       }
       throw ComposeCommandException(action: action, exitCode: r.exitCode, output: output);
     }
     return r;
+  }
+
+  /// 빌드·받기가 아닌 `up` 실패의 안내. 포트 충돌이면 누가 쓰는지, 아니면 Docker 데몬의 오류 한 줄을 덧붙인다.
+  /// 데몬 줄이 없으면(설정 오류 등) 출력은 옮기지 않고 확인할 곳만 알려 준다.
+  Future<String> _upFailureMessage(String stderr, int exitCode, String action) async {
+    final port = busyPort(stderr);
+    if (port != null) return _busyPortMessage(port);
+    final general = 'Compose 를 $action 못했어요 (종료 코드 $exitCode).';
+    // 가린 뒤에 자른다. 먼저 자르면 잘린 `.env` 값이 가려지지 않고 남는다.
+    if (stderr.trim().isEmpty) return general;
+    final line = dockerErrorLine(maskSecrets(stderr, secrets));
+    return line == null ? '$general\ncompose 파일 설정을 확인해 주세요.' : '$general\nDocker: $line';
+  }
+
+  /// 포트 [port] 를 쓰는 컨테이너를 Docker 에 묻는다. 아무것도 끄지 않는다. 안 보이거나 확인하지 못하면 null.
+  /// 컨테이너가 안 보이면 Docker 밖의 프로그램이거나 그새 꺼진 것이라 누구라고 말할 수 없다.
+  Future<({String name, String composeProject})?> _holderOf(int port) async {
+    try {
+      final r = await _docker.run(
+          ['ps', '--filter', 'publish=$port', '--format', '{{.Names}}\t{{.Label "com.docker.compose.project"}}']);
+      if (r.exitCode != 0) return null;
+      final cols = '${r.stdout}'.trim().split('\n').first.split('\t');
+      final name = cols.first.trim();
+      return name.isEmpty ? null : (name: name, composeProject: cols.length > 1 ? cols[1].trim() : '');
+    } on Exception {
+      return null; // 확인하지 못해도 포트 충돌이라는 안내는 남긴다.
+    }
+  }
+
+  /// 포트 충돌로 `up` 이 실패했을 때의 안내.
+  Future<String> _busyPortMessage(int port) async {
+    final holder = await _holderOf(port);
+    if (holder == null) {
+      return '$port 포트가 이미 쓰이고 있어 시작하지 못했어요. 그 포트를 쓰는 프로그램을 끄거나 compose 파일의 포트를 바꾼 뒤 다시 시작해 주세요.';
+    }
+    final (:name, :composeProject) = holder;
+    if (composeProject == base[2]) {
+      return "$port 포트를 이 프로젝트의 컨테이너 '$name'에서 쓰고 있어 시작하지 못했어요. compose 파일에서 포트가 겹치지 않는지 확인해 주세요.";
+    }
+    if (composeProject.startsWith(DockerItemLauncher.projectPrefix)) {
+      final other = composeProject.substring(DockerItemLauncher.projectPrefix.length);
+      return "$port 포트를 포폴링의 다른 프로젝트 '$other'에서 쓰고 있어 시작하지 못했어요. 그 프로젝트에서 중지한 뒤 다시 시작해 주세요.";
+    }
+    return "$port 포트를 Docker 컨테이너 '$name'에서 쓰고 있어 시작하지 못했어요. 그 컨테이너를 끄거나 compose 파일의 포트를 바꾼 뒤 다시 시작해 주세요.";
+  }
+
+  /// 시작했는데 열려야 할 포트가 안 열린 [serviceName] 컨테이너를 멈췄다고 알리는 안내.
+  Future<String> _portClosedMessage(String serviceName, int port) async {
+    final head = '$serviceName 서비스가 $port 포트를 열지 못했어요.';
+    const tail = '(컨테이너는 멈춰 뒀어요. 데이터는 남아 있어요.)';
+    final holder = await _holderOf(port);
+    if (holder == null) {
+      return '$head 그 포트를 쓰는 프로그램을 끄거나 compose 파일의 포트를 바꿔 포트를 비운 뒤 다시 시작해 주세요. $tail';
+    }
+    final (:name, :composeProject) = holder;
+    if (composeProject == base[2]) {
+      return "$head 그 포트를 이 프로젝트의 컨테이너 '$name'에서 쓰고 있어요. compose 파일에서 포트가 겹치지 않는지 확인해 주세요. $tail";
+    }
+    if (composeProject.startsWith(DockerItemLauncher.projectPrefix)) {
+      final other = composeProject.substring(DockerItemLauncher.projectPrefix.length);
+      return "$head 그 포트를 포폴링의 다른 프로젝트 '$other'에서 쓰고 있어요. 그 프로젝트에서 중지해 포트를 비운 뒤 다시 시작해 주세요. $tail";
+    }
+    return "$head 그 포트를 Docker 컨테이너 '$name'에서 쓰고 있어요. 그 컨테이너를 끄거나 compose 파일의 포트를 바꿔 포트를 비운 뒤 다시 시작해 주세요. $tail";
+  }
+
+  /// 시작한 뒤, compose 파일이 PC 에 열라고 한 포트가 안 열린 실행 중 서비스 → 그 포트들.
+  /// 이 항목의 서비스와 그것이 기다리는 서비스만 본다(그 사이 다른 항목이 켜지는 중일 수 있어서).
+  /// 확인하지 못하면 빈 맵: 확인이 안 된다고 시작을 실패로 만들지 않는다.
+  Future<Map<String, List<int>>> unopenedPorts() async {
+    try {
+      final config = '${(await run(['config', '--format', 'json'], action: '읽지')).stdout}';
+      final wanted = wantedHostPorts(config);
+      if (wanted.isEmpty) return const {};
+      final scope = withDependencies(config, service.services);
+      final ps = await run(['ps', '--all', '--format', 'json'], action: '확인하지');
+      final closed = <String, List<int>>{};
+      for (final c in parseComposePs('${ps.stdout}')) {
+        if (c.state != ContainerState.running || !scope.contains(c.service)) continue;
+        final lost = [for (final p in wanted[c.service] ?? const <int>{}) if (!c.ports.contains(p)) p];
+        if (lost.isNotEmpty) closed[c.service] = (lost..sort());
+      }
+      return closed;
+    } on Exception {
+      return const {};
+    }
   }
 
   /// compose 파일에 정의된 서비스 이름. 항목이 `services` 를 비워 파일 전체를 쓸 때 멈출 대상을 알아낸다.

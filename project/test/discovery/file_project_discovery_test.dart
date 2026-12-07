@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_project/src/discovery/file_project_discovery.dart';
+import 'package:popoling_project/src/file_project_repository.dart';
 
 import 'helpers.dart';
 
@@ -45,6 +46,16 @@ void main() {
     await writeFiles(home, {'a/package.json': '{}'});
     final repo = FakeProjectRepository(existingFolders: ['${home.path}${Platform.pathSeparator}a']);
     final added = await repo.addProject('${home.path}${Platform.pathSeparator}a');
+    final p = (await FileProjectDiscovery(repo).discover([home.path]).toList()).single;
+    expect(p.registeredId, added.id);
+  });
+
+  test('등록할 때 경로 모양이 달랐어도 "이미 등록됨" 으로 안다 (#250)', () async {
+    await writeFiles(home, {'a/package.json': '{}'});
+    final listFile = File('${home.path}/projects.json');
+    final repo = FileProjectRepository(() async => listFile);
+    // 끝에 구분자가 붙은 경로로 등록했다
+    final added = await repo.addProject('${home.path}/a/'.replaceAll('/', Platform.pathSeparator));
     final p = (await FileProjectDiscovery(repo).discover([home.path]).toList()).single;
     expect(p.registeredId, added.id);
   });

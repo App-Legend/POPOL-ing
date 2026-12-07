@@ -64,7 +64,7 @@ services:
     test('이름 없는 볼륨의 데이터는 멈췄다 다시 시작해도 남는다', () async {
       if (!dockerRunning) return markTestSkipped('Docker 가 꺼져 있는 환경');
       final folder = await Directory.systemTemp.createTemp('popoling-keep-data');
-      File('${folder.path}${Platform.pathSeparator}docker-compose.yml').writeAsStringSync('services:\n  r:\n    image: redis:alpine\n');
+      File('${folder.path}${Platform.pathSeparator}docker-compose.yml').writeAsStringSync('services:\n  r:\n    image: redis:alpine\n    volumes: ["/data"]\n');
       const item = ComposeService(id: 'r', file: './docker-compose.yml', services: ['r']);
       final repo = FakeProjectRepository(existingFolders: [folder.path])..addFolder(folder.path, config: const ProjectConfig(services: [item]));
       final project = await repo.addProject(folder.path);
@@ -81,6 +81,49 @@ services:
       expect(((await launcher.status(project.id, item)) as ComposeStatus).containers, isEmpty);
 
       await launcher.start(project.id, item);
+      final read = await Process.run('docker', [...compose, 'exec', '-T', 'r', 'cat', '/data/mine.txt']);
+      expect('${read.stdout}'.trim(), 'hello');
+    });
+  });
+
+  group('DockerItemLauncher 포트가 막혔다 풀린 뒤 데이터(실제 Docker, #257·#243)', () {
+    late bool dockerRunning;
+    setUpAll(() async => dockerRunning = await DockerCli().daemonRunning());
+
+    test('다른 컨테이너가 포트를 잡아 시작이 거듭 실패해도, 포트를 비우고 켜면 데이터가 남아 있다', () async {
+      if (!dockerRunning) return markTestSkipped('Docker 가 꺼져 있는 환경');
+      final folder = await Directory.systemTemp.createTemp('popoling-port-data');
+      final port = await _freePort();
+      final file = '${folder.path}${Platform.pathSeparator}docker-compose.yml';
+      // redis:alpine 은 이미지에 볼륨이 없어 직접 적는다(postgres·mysql 처럼 이름 없는 볼륨을 갖게).
+      File(file).writeAsStringSync('services:\n  r:\n    image: redis:alpine\n    volumes: ["/data"]\n    ports: ["$port:6379"]\n');
+      const item = ComposeService(id: 'r', file: './docker-compose.yml', services: ['r']);
+      final repo = FakeProjectRepository(existingFolders: [folder.path])..addFolder(folder.path, config: const ProjectConfig(services: [item]));
+      final project = await repo.addProject(folder.path);
+      final launcher = DockerItemLauncher(projects: () => repo, http: () => FakeHttpProbe(), ports: () => FakePortProbe());
+      final compose = ['compose', '-p', 'popoling-${project.id}', '-f', file];
+      final blocker = 'popoling-test-blocker-$port';
+      addTearDown(() async {
+        // 이 테스트가 만든 컨테이너·볼륨만 지운다
+        await Process.run('docker', ['rm', '--force', '-v', blocker]);
+        await Process.run('docker', [...compose, 'down', '-v']);
+        await folder.delete(recursive: true);
+      });
+
+      await launcher.start(project.id, item);
+      await Process.run('docker', [...compose, 'exec', '-T', 'r', 'sh', '-c', 'echo hello > /data/mine.txt']);
+      await launcher.stop(project.id, item);
+      final run = await Process.run('docker', ['run', '-d', '--name', blocker, '-p', '$port:80', 'nginx:alpine']);
+      expect(run.exitCode, 0, reason: '${run.stderr}');
+
+      // 첫 번째는 Docker 가 오류를 내고, 두 번째는 오류 없이 포트만 안 열린 채 켜질 수 있다(#243). 둘 다 실패로 알려야 한다.
+      for (var i = 0; i < 2; i++) {
+        await expectLater(launcher.start(project.id, item), throwsA(isA<ComposeCommandException>()));
+      }
+      await Process.run('docker', ['rm', '--force', '-v', blocker]);
+
+      final status = (await launcher.start(project.id, item)) as ComposeStatus;
+      expect(status.containers.single.ports, [port]);
       final read = await Process.run('docker', [...compose, 'exec', '-T', 'r', 'cat', '/data/mine.txt']);
       expect('${read.stdout}'.trim(), 'hello');
     });
@@ -242,6 +285,209 @@ services:
       expect(docker.calls.where((c) => c.contains('up')), isEmpty);
     });
 
+    // Windows 의 Docker 가 실제로 남긴 문구(컨테이너 ID 는 줄였다).
+    const allocated = ' Container popoling-shop-mysql-1  Starting\n'
+        'Error response from daemon: failed to set up container networking: driver failed programming external connectivity '
+        'on endpoint popoling-shop-mysql-1 (7c1e): Bind for 0.0.0.0:5432 failed: port is already allocated';
+
+    Future<String> startMessage() async {
+      try {
+        await launcher.start('shop', db);
+      } on ComposeCommandException catch (e) {
+        return e.message;
+      }
+      fail('시작이 실패해야 해요');
+    }
+
+    test('포트를 다른 컨테이너가 쓰면 포트 번호와 컨테이너 이름을 알려 주고, 끄지 않는다', () async {
+      docker.failOn['up'] = allocated;
+      docker.stdout['ps'] = 'hur-postgres_db-1\thur\n';
+      expect(await startMessage(),
+          "5432 포트를 Docker 컨테이너 'hur-postgres_db-1'에서 쓰고 있어 시작하지 못했어요. 그 컨테이너를 끄거나 compose 파일의 포트를 바꾼 뒤 다시 시작해 주세요.");
+      final lookup = docker.calls.last;
+      expect(lookup.take(3), ['ps', '--filter', 'publish=5432']);
+      expect(docker.calls.where((c) => c.any(const ['stop', 'kill', 'rm', 'down'].contains)), isEmpty);
+    });
+
+    test('포트를 포폴링의 다른 프로젝트가 쓰면 그 프로젝트에서 중지하라고 알려 준다', () async {
+      docker.failOn['up'] = allocated;
+      docker.stdout['ps'] = 'popoling-blog-db-1\tpopoling-blog\n';
+      expect(await startMessage(),
+          "5432 포트를 포폴링의 다른 프로젝트 'blog'에서 쓰고 있어 시작하지 못했어요. 그 프로젝트에서 중지한 뒤 다시 시작해 주세요.");
+    });
+
+    test('포트를 이 프로젝트의 컨테이너가 쓰면 포트가 겹치는지 보라고 알려 준다', () async {
+      docker.failOn['up'] = allocated;
+      docker.stdout['ps'] = 'popoling-shop-old-1\tpopoling-shop\n';
+      expect(await startMessage(),
+          "5432 포트를 이 프로젝트의 컨테이너 'popoling-shop-old-1'에서 쓰고 있어 시작하지 못했어요. compose 파일에서 포트가 겹치지 않는지 확인해 주세요.");
+    });
+
+    const unknownHolder = '5432 포트가 이미 쓰이고 있어 시작하지 못했어요. 그 포트를 쓰는 프로그램을 끄거나 compose 파일의 포트를 바꾼 뒤 다시 시작해 주세요.';
+
+    test('포트를 쓰는 컨테이너가 안 보이면 누구라고 단정하지 않는다', () async {
+      docker.failOn['up'] = allocated;
+      expect(await startMessage(), unknownHolder);
+    });
+
+    test('누가 쓰는지 조회가 실패해도 포트 충돌 안내는 남는다', () async {
+      docker.failOn['up'] = allocated;
+      docker.failOn['ps'] = 'error during connect';
+      expect(await startMessage(), unknownHolder);
+    });
+
+    test('모르는 실패는 Docker 가 보낸 오류 한 줄을 덧붙인다', () async {
+      docker.failOn['up'] = ' Network popoling-shop_default  Creating\nError response from daemon: network xxx not found\n';
+      expect(await startMessage(), 'Compose 를 시작하지 못했어요 (종료 코드 1).\nDocker: Error response from daemon: network xxx not found');
+    });
+
+    test('덧붙인 오류 줄은 .env 값을 가리고, 길면 자른다', () async {
+      final dir = await Directory.systemTemp.createTemp('popoling-err-');
+      addTearDown(() => dir.delete(recursive: true));
+      File('${dir.path}${Platform.pathSeparator}.env').writeAsStringSync('SECRET=hunter22\n');
+      repo.addFolder(dir.path, config: const ProjectConfig(services: [db]));
+      final id = (await repo.addProject(dir.path)).id;
+      docker.failOn['up'] = 'Error response from daemon: bad value hunter22 ${'x' * 400}';
+      await expectLater(
+          launcher.start(id, db),
+          throwsA(isA<ComposeCommandException>().having(
+              (e) => e.message, 'message', allOf(contains('bad value ****'), isNot(contains('hunter22')), endsWith('…'), hasLength(lessThan(260))))));
+    });
+
+    test('compose 설정 오류는 출력에 값이 찍혀 있어 원문을 붙이지 않는다', () async {
+      // `docker compose` 가 실제로 내는 모양: 마지막 줄이 문제의 값 그대로다.
+      docker.failOn['up'] = 'invalid interpolation format for services.web.environment.PASSWORD.\n'
+          'You may need to escape any \$ with another \$.\n'
+          'FAKEpw\${oops';
+      expect(await startMessage(), 'Compose 를 시작하지 못했어요 (종료 코드 1).\ncompose 파일 설정을 확인해 주세요.');
+    });
+
+    test('덧붙인 오류 줄의 주소에 든 아이디·비밀번호는 가린다', () async {
+      docker.failOn['up'] = 'Error response from daemon: Get "https://bob:FAKEpw@registry.example.com/v2/": EOF';
+      expect(await startMessage(), endsWith('Docker: Error response from daemon: Get "https://****@registry.example.com/v2/": EOF'));
+    });
+
+    // 시작 뒤 포트 확인: compose 설정이 열라고 한 포트와 `docker compose ps` 가 알려 주는 실제로 연 포트를 견준다.
+    String config(Map<String, ({List<int> ports, List<String> dependsOn})> services) => '{"services":{${[
+          for (final MapEntry(:key, :value) in services.entries)
+            '"$key":{${[
+              if (value.ports.isNotEmpty)
+                '"ports":[${[for (final p in value.ports) '{"target":80,"published":"$p","protocol":"tcp"}'].join(',')}]',
+              if (value.dependsOn.isNotEmpty) '"depends_on":{${[for (final d in value.dependsOn) '"$d":{"condition":"service_started"}'].join(',')}}',
+            ].join(',')}}',
+        ].join(',')}}}';
+    String psRow(String service, {String state = 'running', List<int> open = const []}) =>
+        '{"Service":"$service","Name":"popoling-shop-$service-1","State":"$state","Health":"","ExitCode":0,"Publishers":'
+        '[${[for (final p in open) '{"URL":"0.0.0.0","TargetPort":80,"PublishedPort":$p,"Protocol":"tcp"}', '{"URL":"","TargetPort":81,"PublishedPort":0,"Protocol":"tcp"}'].join(',')}]}';
+    const mysqlWants = {'mysql': (ports: [3306], dependsOn: <String>[])};
+    const portClosed = "mysql 서비스가 3306 포트를 열지 못했어요.";
+
+    List<List<String>> composeCalls(Set<String> subs) =>
+        [for (final c in docker.calls) if (c.length > 5 && c[0] == 'compose' && subs.contains(c[5])) c.sublist(5)];
+    List<List<String>> removed() => composeCalls({'rm', 'down'});
+    const recreate = ['up', '-d', '--force-recreate', '--no-deps', 'mysql'];
+    const kept = '(컨테이너는 멈춰 뒀어요. 데이터는 남아 있어요.)';
+
+    test('열라고 한 포트가 안 열렸으면 한 번 새로 만들어 보고, 그래도 안 열리면 멈추기만 하고 지우지 않는다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql');
+      docker.stdout['ps'] = 'hur-postgres_db-1\thur\n';
+      expect(
+          await startMessage(),
+          "$portClosed 그 포트를 Docker 컨테이너 'hur-postgres_db-1'에서 쓰고 있어요. "
+          '그 컨테이너를 끄거나 compose 파일의 포트를 바꿔 포트를 비운 뒤 다시 시작해 주세요. $kept');
+      // 컨테이너를 지우면 이름 없는 볼륨(DB 데이터)을 이어받지 못한다(#257). 새로 만들 때 볼륨을 새로 하는 -V 도 쓰지 않는다.
+      expect(composeCalls({'up', 'stop'}), [['up', '-d', 'mysql'], recreate, ['stop', 'mysql']]);
+      expect(removed(), isEmpty);
+    });
+
+    test('새로 만들어 포트가 열리면 성공하고 멈추지 않는다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql');
+      docker.onCall = (args) {
+        if (args.contains('--force-recreate')) docker.stdout['compose:ps'] = psRow('mysql', open: [3306]);
+      };
+      await launcher.start('shop', db);
+      expect(composeCalls({'up', 'stop'}), [['up', '-d', 'mysql'], recreate]);
+    });
+
+    test('새로 만들기가 실패해도 성공으로 보지 않고 멈춘 뒤 안내한다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql');
+      docker.onCall = (args) {
+        if (args.contains('--force-recreate')) {
+          docker.failOn['up'] = allocated;
+          docker.stdout['compose:ps'] = psRow('mysql', state: 'created');
+        }
+      };
+      expect(await startMessage(), startsWith(portClosed));
+      expect(composeCalls({'stop'}), [['stop', 'mysql']]);
+    });
+
+    test('쓰는 쪽을 모르면 누구라고 단정하지 않는다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql');
+      expect(
+          await startMessage(),
+          "$portClosed 그 포트를 쓰는 프로그램을 끄거나 compose 파일의 포트를 바꿔 포트를 비운 뒤 다시 시작해 주세요. $kept");
+    });
+
+    test('포트가 열렸으면 그대로 성공하고 아무것도 지우지 않는다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql', open: [3306]);
+      await launcher.start('shop', db);
+      expect(removed(), isEmpty);
+    });
+
+    test('함께 켜진 의존 서비스의 포트가 안 열려도 알린다(backend 를 켰는데 DB 가 문제)', () async {
+      docker.stdout['config'] = config({
+        'backend': (ports: <int>[], dependsOn: ['mysql']),
+        'mysql': (ports: [3306], dependsOn: <String>[]),
+      });
+      docker.stdout['compose:ps'] = '${psRow('backend', open: [])}\n${psRow('mysql')}';
+      await expectLater(launcher.start('shop', backend), throwsA(isA<ComposeCommandException>().having((e) => e.message, 'message', startsWith(portClosed))));
+      expect(composeCalls({'stop'}), [['stop', 'mysql']]);
+    });
+
+    test('이 항목과 상관없는 서비스, 실행 중이 아닌 컨테이너는 보지 않는다', () async {
+      docker.stdout['config'] = config({
+        'backend': (ports: <int>[], dependsOn: <String>[]),
+        'mysql': (ports: [3306], dependsOn: <String>[]),
+        'redis': (ports: [6379], dependsOn: <String>[]),
+      });
+      // mysql 은 backend 와 상관없고, redis 는 멈춰 있다
+      docker.stdout['compose:ps'] = '${psRow('mysql')}\n${psRow('redis', state: 'exited')}';
+      await launcher.start('shop', backend);
+      expect(removed(), isEmpty);
+    });
+
+    test('다시 빌드하고 시작해도 같은 확인을 한다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql');
+      await expectLater(launcher.rebuildAndStart('shop', db), throwsA(isA<ComposeCommandException>()));
+    });
+
+    test('확인하지 못하면(설정·상태를 못 읽음) 시작을 실패로 만들지 않는다', () async {
+      docker.failOn['config'] = 'boom';
+      await launcher.start('shop', db);
+      docker.failOn.remove('config');
+      docker.stdout['config'] = 'not json';
+      await launcher.start('shop', db);
+      expect(removed(), isEmpty);
+    });
+
+    test('컨테이너를 멈추지 못해도 실패 안내는 나간다', () async {
+      docker.stdout['config'] = config(mysqlWants);
+      docker.stdout['compose:ps'] = psRow('mysql');
+      docker.failOn['stop'] = 'cannot stop';
+      expect(await startMessage(), startsWith(portClosed));
+    });
+
+    test('Docker 가 아무 말 없이 실패하면 일반 문구만', () async {
+      docker.failOn['up'] = '';
+      expect(await startMessage(), 'Compose 를 시작하지 못했어요 (종료 코드 1).');
+    });
+
     test('compose 명령이 실패하면 ComposeCommandException, 출력은 남긴다', () async {
       docker.failOn['up'] = 'no such image: mysql:99';
       await expectLater(
@@ -290,6 +536,40 @@ services:
       expect(buildImages(json, 'popoling-shop', const ['backend']), {'backend': 'popoling-shop-backend'});
     });
 
+    test('busyPort: 이미 쓰이는 포트 오류에서만 번호를 꺼낸다', () {
+      expect(busyPort('Bind for 0.0.0.0:5432 failed: port is already allocated'), 5432);
+      expect(busyPort('Bind for [::]:80 failed: port is already allocated'), 80);
+      expect(
+          busyPort('ports are not available: exposing port TCP 0.0.0.0:5000 -> 0.0.0.0:0: listen tcp 0.0.0.0:5000: bind: address already in use'),
+          5000);
+      expect(
+          busyPort('ports are not available: exposing port TCP 0.0.0.0:80 -> 127.0.0.1:0: listen tcp4 0.0.0.0:80: bind: '
+              'Only one usage of each socket address (protocol/network address/port) is normally permitted.'),
+          80);
+      // Windows 가 예약한 포트는 누가 쓰는 것이 아니다.
+      expect(
+          busyPort('ports are not available: exposing port TCP 0.0.0.0:50000 -> 127.0.0.1:0: listen tcp4 0.0.0.0:50000: bind: '
+              'An attempt was made to access a socket in a way forbidden by its access permissions.'),
+          isNull);
+      expect(busyPort('yaml: line 3: mapping values are not allowed here'), isNull);
+    });
+
+    test('wantedHostPorts: 정해진 PC 포트만 서비스별로 꺼낸다(PC 포트를 Docker 가 고르는 것은 뺀다)', () {
+      const json = '{"services":{"a":{"ports":[{"target":80,"published":"5432"},{"target":80,"host_ip":"127.0.0.1","published":"8081"},'
+          '{"target":80}]},"b":{}}}';
+      expect(wantedHostPorts(json), {'a': {5432, 8081}});
+      expect(wantedHostPorts('not json'), isEmpty);
+      expect(wantedHostPorts(''), isEmpty);
+    });
+
+    test('withDependencies: 이 서비스들과 그것이 기다리는 서비스, 비우면 전부', () {
+      const json = '{"services":{"web":{"depends_on":{"api":{}}},"api":{"depends_on":{"db":{}}},"db":{},"other":{}}}';
+      expect(withDependencies(json, ['web']), {'web', 'api', 'db'});
+      expect(withDependencies(json, ['db']), {'db'});
+      expect(withDependencies(json, const []), {'web', 'api', 'db', 'other'});
+      expect(withDependencies('not json', ['web']), {'web'});
+    });
+
     test('.env 값은 4글자 이상만 가린다', () {
       expect(maskSecrets('pw=hunter2 user=ab', ['hunter2', 'ab']), 'pw=**** user=ab');
     });
@@ -309,12 +589,16 @@ class _RecordingDocker {
   final stdout = <String, String>{};
   final failOn = <String, String>{};
   var daemon = true;
+  void Function(List<String> args)? onCall;
 
   late final cli = DockerCli(run: (exe, args, {workingDirectory}) async {
     if (args.first == 'version') return ProcessResult(0, daemon ? 0 : 1, '', '');
     calls.add(args);
+    onCall?.call(args);
     final sub = args.first == 'compose' ? args[5] : args.first;
-    final fail = failOn[sub];
-    return ProcessResult(0, fail == null ? 0 : 1, stdout[sub] ?? '', fail ?? '');
+    // `compose:ps` 처럼 적으면 `docker compose ps` 에만, `ps` 는 `docker ps` 와 `docker compose ps` 모두에 쓴다.
+    String? pick(Map<String, String> m) => (args.first == 'compose' ? m['compose:$sub'] : null) ?? m[sub];
+    final fail = pick(failOn);
+    return ProcessResult(0, fail == null ? 0 : 1, pick(stdout) ?? '', fail ?? '');
   });
 }

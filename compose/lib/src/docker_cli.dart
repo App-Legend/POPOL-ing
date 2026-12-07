@@ -171,3 +171,76 @@ Map<String, String> buildImages(String configJson, String composeProject, List<S
 
 const _buildMarks = ['failed to solve', 'failed to build'];
 const _pullMarks = ['pull access denied', 'manifest unknown', 'failed to resolve reference', 'manifest for'];
+
+/// `docker compose up` 실패 출력에서 "이미 쓰이는 포트" 번호를 꺼낸다. 그런 실패가 아니거나 문구가 낯설면 null.
+///
+/// Docker 가 거절한 경우(`Bind for …: port is already allocated`)와 OS 가 거절한 경우(`bind: address already in use`,
+/// Windows 는 `Only one usage of each socket address`)를 본다. Windows 가 예약해 둔 포트는 쓰는 쪽이 없어 뺀다.
+int? busyPort(String output) {
+  for (final mark in _busyPortMarks) {
+    final m = mark.firstMatch(output);
+    if (m != null) return int.parse(m[1]!);
+  }
+  return null;
+}
+
+final _busyPortMarks = [
+  RegExp(r'Bind for \S*:(\d+) failed: port is already allocated'),
+  RegExp(r'listen tcp[46]? \S*:(\d+): bind: (?:address already in use|Only one usage of each socket address)'),
+];
+
+/// 실패 출력에서 Docker 데몬이 보낸 오류 한 줄(주소에 든 아이디·비밀번호는 가림). 없으면 null.
+///
+/// 데몬 줄만 고른다. compose 가 설정을 읽다 내는 오류는 문제의 값을 그대로 찍어서(compose 파일에 직접 적은
+/// 비밀번호는 `.env` 값 가리기에 걸리지 않는다) 화면과 실행 기록에 남기지 않는다.
+String? dockerErrorLine(String output, {int maxLength = 200}) {
+  final found = const LineSplitter().convert(output).map((l) => l.trim()).where((l) => l.startsWith('Error response from daemon'));
+  if (found.isEmpty) return null;
+  final line = found.last.replaceAll(_urlCredentials, '://****@');
+  return line.length > maxLength ? '${line.substring(0, maxLength)}…' : line;
+}
+
+final _urlCredentials = RegExp(r'://[^/\s"@]+@');
+
+/// `docker compose config --format json` 에서 서비스마다 compose 파일이 PC 에 열라고 한 포트(`published`).
+/// PC 포트를 Docker 가 고르는 것(`published` 없음)은 뺀다. 읽지 못하면 빈 맵.
+Map<String, Set<int>> wantedHostPorts(String configJson) {
+  final all = _configServices(configJson);
+  final out = <String, Set<int>>{};
+  for (final MapEntry(key: name, value: svc) in all.entries) {
+    final ports = svc is Map<String, Object?> ? svc['ports'] : null;
+    final wanted = {
+      for (final p in ports is List ? ports : const [])
+        if (p is Map<String, Object?>) ?int.tryParse('${p['published'] ?? ''}'),
+    };
+    if (wanted.isNotEmpty) out[name] = wanted;
+  }
+  return out;
+}
+
+/// [names] 와 그것이 `depends_on` 으로 기다리는 서비스들. [names] 가 비면 파일의 모든 서비스.
+/// 설정을 읽지 못하면 [names] 그대로.
+Set<String> withDependencies(String configJson, Iterable<String> names) {
+  final all = _configServices(configJson);
+  if (all.isEmpty) return {...names};
+  final found = <String>{};
+  void visit(String name) {
+    if (!found.add(name)) return;
+    final svc = all[name];
+    final deps = svc is Map<String, Object?> ? svc['depends_on'] : null;
+    if (deps is Map<String, Object?>) deps.keys.forEach(visit);
+  }
+
+  (names.isEmpty ? all.keys : names).forEach(visit);
+  return found;
+}
+
+Map<String, Object?> _configServices(String configJson) {
+  try {
+    final root = jsonDecode(configJson);
+    final services = root is Map<String, Object?> ? root['services'] : null;
+    return services is Map<String, Object?> ? services : const {};
+  } on FormatException {
+    return const {};
+  }
+}

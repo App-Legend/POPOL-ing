@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:popoling_core/contracts.dart';
 
+import '../folder_path.dart';
 import 'rules/database_rule.dart';
 import 'rules/folder_reader.dart';
 import 'rules/parts_rule.dart';
@@ -22,11 +23,10 @@ class FileProjectDiscovery implements ProjectDiscovery {
 
   static const _markers = {...markerFiles, ...composeFiles};
 
-  static String _norm(String path) => path.replaceAll(RegExp(r'[\\/]+$'), '');
-
   @override
   Stream<DiscoveredProject> discover(List<String> roots) async* {
-    final registered = {for (final p in await projects.listProjects()) _norm(p.folderPath): p.id};
+    // 등록된 폴더와 같은지 비교할 때 경로 모양(구분자·대소문자)을 맞춰야 한다(#250)
+    final registered = {for (final p in await projects.listProjects()) folderKey(p.folderPath): p.id};
     final seen = <String>{};
     for (final root in roots) {
       // 루트 자체는 프로젝트로 보지 않는다(홈에 .git 이 있으면 전체를 하나로 볼 수 있어서)
@@ -49,9 +49,10 @@ class FileProjectDiscovery implements ProjectDiscovery {
     if (depth > 0) {
       final markers = [if (names.contains('.git')) '.git', ..._markers.where(names.contains)];
       if (markers.isNotEmpty) {
-        final path = _norm(dir.path);
-        if (seen.add(path)) {
-          yield DiscoveredProject(folderPath: path, name: path.split(Platform.pathSeparator).last, markers: markers, registeredId: registered[path]);
+        final path = dir.path.replaceAll(RegExp(r'[\\/]+$'), ''); // 화면에 보이는 경로는 원래 모양 그대로
+        final key = folderKey(path);
+        if (seen.add(key)) {
+          yield DiscoveredProject(folderPath: path, name: path.split(Platform.pathSeparator).last, markers: markers, registeredId: registered[key]);
         }
         return; // 프로젝트 안으로는 더 내려가지 않는다
       }

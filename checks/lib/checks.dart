@@ -11,6 +11,7 @@ import 'package:popoling_core/contracts.dart';
 import 'src/env/env_snapshot.dart';
 import 'src/env/system_env_checker.dart';
 import 'src/env/system_env_diff.dart';
+import 'src/fix/running_fixes.dart';
 import 'src/scan/system_project_scan.dart';
 import 'src/screens/env_tab.dart';
 import 'src/system_http_probe.dart';
@@ -44,6 +45,8 @@ void register(AppRegistry app) {
 
   // 환경 점검 탭이 다시 점검한 문제 수를 탭 배지에 넘긴다.
   final problems = StreamController<(String, EnvProblems)>.broadcast();
+  // 설치가 도는 상태는 탭을 옮겨 화면이 사라져도 남아야 해서 앱에 하나만 둔다(#258).
+  final fixes = RunningFixes();
   app.tab(ProjectTab(
     id: 'env',
     label: '환경 점검',
@@ -57,6 +60,7 @@ void register(AppRegistry app) {
       runner: app.read<Orchestrator>(),
       diff: app.read<EnvDiff>(),
       recorded: envDiff.recorded,
+      fixes: fixes,
       onProblems: (n) => problems.add((projectId, n)),
     ),
     badge: (projectId) => envProblemCount(

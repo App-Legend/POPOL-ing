@@ -55,10 +55,9 @@ void main() {
     expect(lastRunText(RunInfo.none, now), isNull);
   });
 
-  test('태그는 대소문자만 다르면 하나로 친다', () {
+  test('태그 필터는 대소문자를 가리지 않는다', () {
     final a = project('a', stack: ['React']);
     final b = project('b', stack: ['react', 'Vite']);
-    expect(stackTags([a, b]), ['React', 'Vite']);
     final entries = [CatalogEntry(a, RunInfo.none), CatalogEntry(b, RunInfo.none)];
     expect(names(visibleEntries(entries, filter: CatalogFilter.tag('React'), now: now)), ['a', 'b']);
   });

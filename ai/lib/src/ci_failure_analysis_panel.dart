@@ -86,7 +86,7 @@ class _CiFailureAnalysisPanelState extends State<CiFailureAnalysisPanel> {
               '원인 후보 · ${likelihoodLabel(c.likelihood)}: ${c.cause}',
               for (final a in c.annotations) '근거: ${redactSecrets(ciAnnotationLabel(a)).text}',
               for (final line in c.logLines) '근거 로그: ${redactSecrets(line).text}',
-              for (final (i, fix) in c.fixes.indexed) '고칠 방법 ${i + 1}. $fix',
+              for (final (i, fix) in c.fixes.indexed) '해 볼 것 ${i + 1}. $fix',
             ],
           ].join('\n'),
         ),

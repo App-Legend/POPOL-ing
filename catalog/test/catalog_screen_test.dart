@@ -13,6 +13,19 @@ import 'package:popoling_core/ui.dart';
 
 final now = DateTime(2026, 11, 16, 15);
 
+/// 처음 한 번은 목록을 읽지 못하고, 그다음부터는 읽는 저장소.
+class _FailOnceRepository extends FakeProjectRepository {
+  _FailOnceRepository() : super(projects: SampleProjects.all);
+
+  var watches = 0;
+
+  @override
+  Stream<List<Project>> watchProjects() {
+    watches++;
+    return watches == 1 ? Stream.error(ProjectNotFoundException('sample')) : super.watchProjects();
+  }
+}
+
 /// 카드에서 다른 화면으로 넘어간 기록.
 class Opened {
   String? route;
@@ -146,9 +159,10 @@ void main() {
   });
 
   group('#99 묶음·고정(FR-14)', () {
-    testWidgets('AT-35: 핀으로 고정하고 회사 묶음으로 옮기면 고정과 회사에 보인다', (tester) async {
+    testWidgets('AT-35: 핀으로 고정하고 회사 묶음으로 옮기면 고정과 회사에 보이고, popoling.yaml 은 그대로', (tester) async {
       final layout = HomeLayoutStore.memory();
-      await open(tester, layout: layout);
+      final repo = _SaveCountingRepository();
+      await open(tester, layout: layout, projects: repo);
       expect(find.text('고정'), findsNothing); // 고정한 게 없으면 고정 섹션은 숨긴다
       expect(find.text('묶음 없음'), findsOneWidget, reason: '묶음을 정하지 않은 프로젝트도 섹션으로 나눠 보인다');
 
@@ -169,6 +183,7 @@ void main() {
       expect(find.text('회사'), findsOneWidget);
       expect(find.text('묶음 없음'), findsOneWidget);
       expect((await layout.load())['weather-bot']!.group, HomeGroup.company);
+      expect(repo.saves, 0, reason: '묶음·고정은 앱 데이터에만 저장하고 팀과 나누는 popoling.yaml 은 건드리지 않는다');
     });
 
     testWidgets('저장해 둔 정리로 처음부터 나눠 보인다', (tester) async {
@@ -221,7 +236,7 @@ void main() {
       await open(tester, projects: repo, runner: runner, env: FakeEnvChecker(), qa: FakeQaRunner(repo, clock: () => now));
       await tester.tap(inCard('shop-clone', find.text('실행 점검')));
       await tester.pumpAndSettle();
-      expect(inCard('shop-clone', find.text('환경 점검에서 막혀 실행하지 않았어요: node 가 설치돼 있지 않아요')), findsOneWidget);
+      expect(inCard('shop-clone', find.text('환경 점검에서 막혀 실행하지 않았어요: node 설치 안 됨')), findsOneWidget);
       expect(runner.stateOf(const ItemRef(projectId: 'shop-clone', serviceId: 'web')), isNot(ItemState.running));
     });
 
@@ -285,7 +300,7 @@ void main() {
   testWidgets('등록한 프로젝트가 없으면 추가 안내', (tester) async {
     final opened = await open(tester, projects: FakeProjectRepository(), runs: FakeRunInfoSource());
     expect(find.text('첫 프로젝트를 등록해 주세요'), findsOneWidget);
-    expect(find.text('명령은 처음 실행할 때 목록을 보여주고 확인받은 뒤에만 실행해요.'), findsOneWidget);
+    expect(find.text('명령은 처음 실행할 때 목록을 보여 주고 확인받은 뒤에만 실행해요.'), findsOneWidget);
     expect(find.text('조건에 맞는 프로젝트가 없어요. 검색어나 필터를 바꿔 보세요.'), findsNothing);
     await tester.tap(find.text('프로젝트 폴더 고르기'));
     await tester.pumpAndSettle();
@@ -451,6 +466,17 @@ void main() {
     expect(inCard('algo-study', find.text('실행 항목이 아직 없어요')), findsNothing);
     expect(inCard('my-team-project', find.textContaining('분석 위젯')), findsNothing);
   });
+
+  testWidgets('#56 프로젝트 목록을 읽지 못하면 [다시 불러오기]로 다시 읽는다', (tester) async {
+    final repo = _FailOnceRepository();
+    await open(tester, projects: repo);
+    expect(find.textContaining('프로젝트 목록을 읽지 못했어요.'), findsOneWidget);
+    await tester.tap(find.widgetWithText(Btn, '다시 불러오기'));
+    await tester.pumpAndSettle();
+    expect(repo.watches, 2);
+    expect(find.textContaining('프로젝트 목록을 읽지 못했어요.'), findsNothing);
+    expect(shownCards(tester), isNotEmpty);
+  });
 }
 
 /// [gate] 를 열 때까지 전체 실행이 끝나지 않는다.
@@ -478,6 +504,19 @@ class _ThrowingOrchestrator extends FakeOrchestrator {
   Future<RunSummary> runAll(String projectId) async => throw StateError('실행기가 멈췄습니다');
 }
 
+/// 설정(popoling.yaml)을 몇 번 저장했는지 센다.
+class _SaveCountingRepository extends FakeProjectRepository {
+  _SaveCountingRepository() : super(projects: SampleProjects.all);
+
+  var saves = 0;
+
+  @override
+  Future<Project> updateProject(Project project) {
+    saves++;
+    return super.updateProject(project);
+  }
+}
+
 class _CountingCheck extends FakeOrchestrator implements OutsideRunCheck {
   _CountingCheck(super.projects);
 
@@ -485,4 +524,5 @@ class _CountingCheck extends FakeOrchestrator implements OutsideRunCheck {
 
   @override
   Future<void> recheckOutside() async => checks++;
+
 }

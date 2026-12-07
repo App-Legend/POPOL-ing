@@ -2,12 +2,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'redact.dart';
+import 'reply_json.dart';
 
-/// AI-04 코드 점검의 기준 4개(기획서 §2 '코드 점검').
+/// AI-04 코드 점검의 기준 3개(기획서 §2 '코드 점검').
+///
+/// 코드 품질과 성능은 나눠도 같은 파일을 보고 비슷한 말을 해서 하나로 합쳤다(#223, 사용자 피드백).
+/// 예전 `performance` 결과는 읽을 때 뺀다.
 enum CheckCriterion {
   config('설정·환경 및 비밀값'),
-  quality('코드 품질·유지보수성'),
-  performance('성능·리소스 및 데이터 흐름'),
+  quality('코드 품질·성능'),
   release('문서·테스트·릴리스 준비도');
 
   const CheckCriterion(this.label);
@@ -81,7 +84,7 @@ class CodeCheckResult {
   /// 보낼 때 가린 비밀값 줄 수.
   final int hiddenSecrets;
 
-  /// 기준 4개, [CheckCriterion] 순서.
+  /// 기준마다 하나, [CheckCriterion] 순서.
   final List<CriterionResult> results;
 
   int count(CheckLevel level) => results.where((r) => r.level == level).length;
@@ -107,7 +110,10 @@ class CodeCheckResult {
         model: _string(j['model']),
         files: [for (final f in (j['files'] as List?) ?? const []) if (f is String) f],
         hiddenSecrets: j['hiddenSecrets'] is int ? j['hiddenSecrets']! as int : 0,
-        results: _fourCriteria([for (final r in (j['results'] as List?) ?? const []) CriterionResult.fromJson(_map(r))]),
+        results: _allCriteria([
+          for (final r in (j['results'] as List?) ?? const [])
+            if (_known(_map(r)['criterion'])) CriterionResult.fromJson(_map(r)),
+        ]),
       );
 }
 
@@ -182,23 +188,21 @@ PreparedCheck prepareCodeCheck(
 
 /// AI 에 주는 지시. 답은 JSON 하나로만 받는다.
 const codeCheckSystem = '너는 개인 프로젝트를 살펴보는 코드 점검 도우미다. 받은 파일과 [앱이 확인] 줄만 근거로, '
-    '기준 4개(config: 설정·환경 및 비밀값, quality: 코드 품질·유지보수성, performance: 성능·리소스 및 데이터 흐름, '
+    '기준 3개(config: 설정·환경 및 비밀값, quality: 코드 품질·성능(유지보수성, 리소스 사용과 데이터 흐름까지), '
     'release: 문서·테스트·릴리스 준비도)마다 level 을 good·caution·danger 중 하나로 고른다. 점수는 매기지 않는다. '
     '●●● 는 가린 비밀값이니 내용을 짐작하지 않는다. 한국어 존댓말로 짧게 쓴다. '
     '답은 다른 글 없이 JSON 하나: {"criteria":[{"id":"config","level":"caution","reason":"한 줄 이유","fix":"고칠 방법","evidence":["경로:줄"]}, ...]}';
 
-/// AI 답을 읽는다. 기준 4개가 다 있어야 하고, 못 읽으면 null.
+/// AI 답을 읽는다. 기준 3개가 다 있어야 하고, 못 읽으면 null. 모르는 기준(예: 예전 `performance`)은 뺀다.
 CodeCheckResult? parseCodeCheck(String reply, {required String projectId, required DateTime at, required String model, required PreparedCheck sent}) {
+  final json = replyJson(reply);
+  if (json == null) return null;
   try {
-    final start = reply.indexOf('{');
-    final end = reply.lastIndexOf('}');
-    if (start < 0 || end <= start) return null;
-    final json = _map(jsonDecode(reply.substring(start, end + 1)));
     final items = [
       for (final c in (json['criteria'] as List?) ?? const [])
-        CriterionResult.fromJson({..._map(c), 'criterion': _map(c)['id']}),
+        if (_known(_map(c)['id'])) CriterionResult.fromJson({..._map(c), 'criterion': _map(c)['id']}),
     ];
-    return CodeCheckResult(projectId: projectId, at: at, model: model, files: sent.files, hiddenSecrets: sent.hiddenAt.length, results: _fourCriteria(items));
+    return CodeCheckResult(projectId: projectId, at: at, model: model, files: sent.files, hiddenSecrets: sent.hiddenAt.length, results: _allCriteria(items));
   } on Object {
     return null;
   }
@@ -221,6 +225,14 @@ class CodeCheckStore {
 
   Future<void> save(CodeCheckResult result) async {
     final next = {...await load(), result.projectId: result};
+    _cache = next;
+    _writing = _writing.then((_) => _write(next));
+    await _writing;
+  }
+
+  /// [projectId] 의 검사 결과를 지운다(#222). 파일에서도 뺀다. 못 써도 예외를 내지 않는다([save] 와 같게).
+  Future<void> remove(String projectId) async {
+    final next = {...await load()}..remove(projectId);
     _cache = next;
     _writing = _writing.then((_) => _write(next));
     await _writing;
@@ -262,7 +274,10 @@ class CodeCheckStore {
   }
 }
 
-List<CriterionResult> _fourCriteria(List<CriterionResult> items) => [
+/// 지금 기준 이름인가. 예전 결과·AI 답에 섞인 `performance` 는 false.
+bool _known(Object? name) => CheckCriterion.values.any((c) => c.name == name);
+
+List<CriterionResult> _allCriteria(List<CriterionResult> items) => [
       for (final c in CheckCriterion.values) items.firstWhere((r) => r.criterion == c, orElse: () => throw FormatException('${c.name} 결과가 없어요')),
     ];
 

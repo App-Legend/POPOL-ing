@@ -82,6 +82,14 @@ void main() {
       expect(read('.env'), 'DB_PASSWORD=real-secret');
     });
 
+    test('쓰다가 실패하면 방금 만든 빈 파일을 지우고 실패로 알린다(#259)', () async {
+      await write('.env.example', 'DB_PASSWORD=');
+      final r = await copyEnvExample(temp.path,
+          example: '.env.example', target: '.env', write: (_, _) async => throw const FileSystemException('disk full'));
+      expect(r, isA<EnvCopyFailed>());
+      expect(File('${temp.path}/.env').existsSync(), isFalse, reason: '빈 .env 가 남으면 다음 점검에서 있는 것으로 본다');
+    });
+
     test('폴더 밖 경로는 하지 않는다', () async {
       await write('.env.example', 'x');
       expect(await copyEnvExample(temp.path, example: '.env.example', target: '../.env'), isA<EnvOutside>());
