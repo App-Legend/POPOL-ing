@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
@@ -70,7 +72,12 @@ class _SetupStatusState extends State<SetupStatus> {
                 headline(analysis),
                 // 빈 폴더로 등록한 뒤 코드를 넣으면 저장된 '못 찾음' 이 그대로라, 다시 분석하는 길이 필요하다(#217)
                 Text(
-                  analysis.parts.isEmpty ? '나중에 코드를 넣었다면 [다시 분석]으로 실행 방법을 다시 찾아요.' : '[다시 분석]으로 코드를 다시 살펴봐요.',
+                  // index.html 은 실행할 서버가 없는 정적 웹 페이지다. 이미 코드가 있어 '나중에 넣었다면' 안내는 맞지 않다.
+                  File('${widget.project.folderPath}/index.html').existsSync()
+                      ? 'index.html 은 실행 없이 브라우저로 바로 열기 가능'
+                      : analysis.parts.isEmpty
+                          ? '나중에 코드를 넣었다면 [다시 분석]으로 실행 방법을 다시 찾아요.'
+                          : '[다시 분석]으로 코드를 다시 살펴봐요.',
                   style: small,
                 ),
                 Wrap(spacing: 8, runSpacing: 8, children: [

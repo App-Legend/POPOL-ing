@@ -13,10 +13,16 @@ class RunnerFileHistory implements FileHistory {
 
   @override
   Future<FileCommit?> lastCommit(String projectId, String path) async {
-    final relative = _relative(path);
+    _relative(path); // 잘못된 경로는 프로젝트를 찾기 전에 거른다
     final project = await projects().getProject(projectId); // 없으면 ProjectNotFoundException
-    if (!_existsInside(project.folderPath, relative)) return null;
-    return git.lastCommit(project.folderPath, relative);
+    return inFolder(git, project.folderPath, path);
+  }
+
+  /// 프로젝트 ID 없이 폴더 경로로 읽는다. 등록 전 폴더에 쓴다(#241).
+  static Future<FileCommit?> inFolder(GitAdapter git, String folder, String path) async {
+    final relative = _relative(path);
+    if (!_existsInside(folder, relative)) return null;
+    return git.lastCommit(folder, relative);
   }
 
   /// `/` 로 이은 상대 경로. 절대 경로·`..`·빈 경로는 [ArgumentError].

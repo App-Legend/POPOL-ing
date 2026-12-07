@@ -30,7 +30,13 @@ Future<File> _appData(String name) async => File('${(await getApplicationSupport
 /// 저장소·분석기는 화면을 그릴 때 읽는다. 데모 모드가 나중에 가짜로 바꿔 끼울 수 있어서.
 ///
 /// [openFile]: 설정 파일을 기본 프로그램으로 여는 함수. OS별 코드라 `app/` 이 `runner/` 것을 넘겨 준다. 없으면 [파일 열기] 버튼이 안 보인다.
-void register(AppRegistry app, {Future<void> Function(String path)? openFile}) {
+///
+/// [lastCommit] 은 등록 전 확인 창에 popoling.yaml 의 마지막 커밋을 보여 줄 때 쓴다. Git 은 `runner/` 몫이라 `app/` 이 넘긴다.
+void register(
+  AppRegistry app, {
+  Future<void> Function(String path)? openFile,
+  Future<FileCommit?> Function(String folderPath, String path)? lastCommit,
+}) {
   app.provide<ProjectRepository>(FileProjectRepository(() => _appData('projects.json')));
   app.provide<ConfigValidator>(const SchemaConfigValidator());
   app.provide<ProjectAnalyzer>(RuleProjectAnalyzer(const SchemaConfigValidator()));
@@ -54,6 +60,7 @@ void register(AppRegistry app, {Future<void> Function(String path)? openFile}) {
       roots: [?home],
       home: home,
       setup: _setup(app),
+      lastCommit: lastCommit,
     );
   });
   app.tab(ProjectTab(
