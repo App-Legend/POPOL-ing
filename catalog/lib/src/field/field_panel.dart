@@ -76,7 +76,17 @@ class FieldPanel extends StatefulWidget {
 class _FieldPanelState extends State<FieldPanel> {
   /// 사용자가 직접 고른 접힘. null 이면 [FieldPanel.narrow] 를 따른다.
   bool? _userHidden;
-  bool get _hidden => _userHidden ?? widget.narrow;
+  bool get _hidden => _other?.value != null || (_userHidden ?? widget.narrow);
+
+  /// 같은 자리를 쓰는 다른 패널(사용량). 열리면 운동장을 접는다.
+  ValueNotifier<Widget?>? _other;
+
+  void _onOther() {
+    if (!mounted) return;
+    if (_other?.value != null) _userHidden = true;
+    setState(() {});
+    _syncTimer();
+  }
 
   /// 끄는 동안의 폭. 부모가 새 폭을 주면 그걸 따른다.
   late double _width = widget.width.clamp(FieldPanel.minWidth, FieldPanel.maxWidth);
@@ -100,6 +110,11 @@ class _FieldPanelState extends State<FieldPanel> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final other = TitleBarScope.of(context)?.panel;
+    if (other != _other) {
+      _other?.removeListener(_onOther);
+      _other = other?..addListener(_onOther);
+    }
     _syncTimer();
   }
 
@@ -114,12 +129,14 @@ class _FieldPanelState extends State<FieldPanel> {
   }
 
   void _setHidden(bool hidden) {
+    if (!hidden) _other?.value = null;
     setState(() => _userHidden = hidden);
     _syncTimer();
   }
 
   @override
   void dispose() {
+    _other?.removeListener(_onOther);
     _timer?.cancel();
     _frame.dispose();
     super.dispose();
@@ -127,27 +144,21 @@ class _FieldPanelState extends State<FieldPanel> {
 
   @override
   Widget build(BuildContext context) {
-    if (_hidden) {
-      return Container(
-        width: 40,
-        color: const Color(0xFF1C1E24),
-        alignment: Alignment.topCenter,
-        padding: const EdgeInsets.only(top: 6),
-        child: Column(mainAxisSize: MainAxisSize.min, spacing: 4, children: [
-          IconButton(
-            tooltip: '운동장 보기',
-            onPressed: () => _setHidden(false),
-            icon: const Icon(Icons.stadium_outlined, size: 20, color: C.navMuted),
-          ),
-          ...widget.extraActions,
-        ]),
-      );
-    }
+    final strip = SideStrip(children: [
+      IconButton(
+        tooltip: _hidden ? '운동장 보기' : '운동장 접기',
+        isSelected: !_hidden,
+        onPressed: () => _setHidden(!_hidden),
+        icon: Icon(Icons.stadium_outlined, size: 20, color: _hidden ? C.navMuted : Colors.white),
+      ),
+      ...widget.extraActions,
+    ]);
+    if (_hidden) return strip;
     final lanes = widget.lineup.lanes.take(fieldLaneCount).toList();
     final bench = widget.lineup.bench;
     final waiting = widget.lineup.waiting;
     final score = widget.lineup.score;
-    return Container(
+    final panel = Container(
       width: _width,
       color: const Color(0xFF1C1E24),
       child: Stack(children: [
@@ -163,7 +174,6 @@ class _FieldPanelState extends State<FieldPanel> {
                 TextSpan(text: '· 실시간', style: TextStyle(color: C.navMuted)),
               ]), style: TextStyle(fontSize: 13, color: Color(0xFFE6E8EC))),
             ),
-            ...widget.extraActions,
             IconButton(
               tooltip: '운동장 숨기기',
               onPressed: () => _setHidden(true),
@@ -208,6 +218,7 @@ class _FieldPanelState extends State<FieldPanel> {
         ),
       ]),
     );
+    return Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [panel, strip]);
   }
 
   /// 레인마다·벤치에 투명 버튼을 얹는다(그림 위 같은 자리). 키보드·화면 읽기 프로그램에서도 버튼으로 잡힌다.

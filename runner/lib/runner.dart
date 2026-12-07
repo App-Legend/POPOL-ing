@@ -167,7 +167,7 @@ Widget githubIntro(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widg
 /// 제목 줄의 [사용량](FR-21). 어느 화면에서든 포폴링 전체 사용량 카드를 연다.
 /// 데모 모드처럼 실행기가 가짜면 잴 프로세스가 없으니 붙이지 않는다.
 Widget usageTitle(AppRegistry app, GlobalKey<NavigatorState> navigatorKey, Widget child) => switch (app.read<Orchestrator>()) {
-      RunnerOrchestrator() => UsageTitle(usage: app.read<UsageTracker>(), projects: app.read<ProjectRepository>(), navigatorKey: navigatorKey, child: child),
+      RunnerOrchestrator() => UsageTitle(usage: app.read<UsageTracker>(), projects: app.read<ProjectRepository>(), child: child),
       _ => child,
     };
 

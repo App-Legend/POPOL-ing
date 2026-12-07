@@ -169,6 +169,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// `F5` 를 누를 때마다 알린다. 헬스체크가 듣고 다시 검사한다.
   final _recheck = ValueNotifier(0);
 
+  /// 모바일 앱의 기기 드롭다운. 화면을 열 때 한 번 읽는다.
+  late final DeviceMenuModel? _devices = widget.deviceList == null
+      ? null
+      : (DeviceMenuModel(
+          applies: () async => await widget.hasMobile?.call(_id) ?? false,
+          fetch: () => widget.deviceList!(_id),
+          onSelect: (t) => widget.selectDevice?.call(_id, t),
+        )..load());
+
   /// 이 화면이 맨 앞이면 이 프로젝트. 위에 다른 화면이 떠 있으면 null.
   String? _viewing() => mounted && (ModalRoute.of(context)?.isCurrent ?? true) ? _id : null;
 
@@ -235,7 +244,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void dispose() {
     _projectSub.cancel();
     _eventSub.cancel();
+    _usagePanel?.removeListener(_onUsagePanel);
     _recheck.dispose();
+    if (widget.deviceList != null) _devices?.dispose();
     // 다른 프로젝트 화면이 그새 자기를 넣었으면 건드리지 않는다
     if (widget.usage case final usage? when usage.viewing == _viewing) usage.viewing = null;
     super.dispose();
@@ -553,10 +564,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _head(Project p, List<ItemState> states, bool anyUp, bool allBusy) {
     final summary = projectSummary(states, dockerDown: _dockerDown, configBroken: _configBroken);
     final about = p.config?.about;
-    // 아래 본문(AppPage)과 같은 최대 폭·좌우 여백. 다르면 넓은 창에서 실행 버튼만 패널 밖으로 나온다.
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 1240),
-      child: LayoutBuilder(builder: (context, box) {
+    return LayoutBuilder(builder: (context, box) {
         final narrow = box.maxWidth < _narrowBelow;
         Widget title({required bool compact}) => Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
               ConstrainedBox(
@@ -565,7 +573,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               StatusChip(summary.label, summary.tone, loading: states.any(isStarting)),
             ]);
-        Widget actions({required bool compact}) => Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: _runButtons(summary, anyUp, allBusy, compact: compact));
+        // 좁으면 버튼이 다음 줄로 넘어간다
+        Widget actions({required bool compact}) => Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: _runButtons(summary, anyUp, allBusy, compact: compact, narrow: narrow));
         // 여백·높이·투명도를 값 하나(1 펼침 → 0 접힘)로 함께 움직인다. 따로 바꾸면 중간에 툭툭 튄다.
         return TweenAnimationBuilder<double>(
           tween: Tween(end: _folded ? 0 : 1),
@@ -578,9 +587,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Row(crossAxisAlignment: CrossAxisAlignment.center, spacing: 16, children: [
                 InkWell(
                   onTap: () => go(context, '/home'),
-                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.chevron_left, size: 16, color: C.text2),
-                    Text('내 프로젝트', style: TextStyle(fontSize: 13, color: C.text2)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.chevron_left, size: 16, color: C.text2, semanticLabel: '내 프로젝트'),
+                    // 좁은 접은 머리는 이 줄에 실행 버튼까지 들어가 글자를 뺀다
+                    if (!(narrow && t < 1)) const Text('내 프로젝트', style: TextStyle(fontSize: 13, color: C.text2)),
                   ]),
                 ),
                 if (t < 1) Expanded(child: _reveal(1 - t, title(compact: true))) else const Spacer(),
@@ -589,22 +599,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
               if (t > 0)
                 _reveal(
                   t,
-                  Row(crossAxisAlignment: CrossAxisAlignment.center, spacing: 18, children: [
-                    if (!narrow) Mascot(_pose(states), size: 72),
-                    Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
-                        Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                          title(compact: false),
-                          for (final tag in about?.stack ?? const <String>[]) Tag(tag),
-                        ]),
-                        ..._headDetails(p, states, summary.tone),
+                  Builder(builder: (context) {
+                    final intro = Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
+                      Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                        title(compact: false),
+                        for (final tag in about?.stack ?? const <String>[]) Tag(tag),
                       ]),
-                    ),
-                    Column(crossAxisAlignment: CrossAxisAlignment.end, spacing: 8, children: [
+                      ..._headDetails(p, states, summary.tone),
+                    ]);
+                    final run = Column(crossAxisAlignment: narrow ? CrossAxisAlignment.start : CrossAxisAlignment.end, spacing: 8, children: [
                       actions(compact: false),
                       Text('마지막 실행 : ${_summary == null ? '없음' : _time(_summary!.startedAt)}', style: const TextStyle(fontSize: 12.5, color: C.text2)),
-                    ]),
-                  ]),
+                    ]);
+                    // 좁으면 옆에 둘 자리가 없어 소개 아래에 버튼을 둔다
+                    return narrow
+                        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [intro, run])
+                        : Row(crossAxisAlignment: CrossAxisAlignment.center, spacing: 18, children: [Mascot(_pose(states), size: 72), Expanded(child: intro), run]);
+                  }),
                 )
               else
                 const SizedBox(),
@@ -624,8 +635,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ]),
           ),
         );
-      }),
-    );
+      });
   }
 
   /// [child] 를 [f](0~1)만큼만 위에서부터 보인다. 높이와 투명도가 같이 변한다.
@@ -633,11 +643,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// 실행 전에는 재생 아이콘, 실행 중에는 정지(사각형) 아이콘. 글자는 툴팁·스크린 리더용 이름으로 둔다.
   /// 전체 실행을 기다리는 중에는 [시작 취소]와 정지를 함께 둔다(최신 코드를 받는 중에도 멈출 수 있게).
-  List<Widget> _runButtons(({String label, (Color, Color) tone}) summary, bool anyUp, bool allBusy, {required bool compact}) {
+  List<Widget> _runButtons(({String label, (Color, Color) tone}) summary, bool anyUp, bool allBusy, {required bool compact, required bool narrow}) {
     final cancel = _busy.contains('all') && _control != null;
     return [
-      if (widget.deviceList case final load?)
-        DeviceMenu(key: ValueKey('device-menu-$_id'), compact: compact, applies: () async => await widget.hasMobile?.call(_id) ?? false, load: () => load(_id), onSelect: (t) => widget.selectDevice?.call(_id, t)),
+      if (_devices case final model?) DeviceMenu(model: model, compact: compact, iconOnly: narrow),
       if (cancel) _iconAction(compact, '시작 취소', Icons.close, _busy.contains('cancel') ? null : () => _cancelRun(_control!), quiet: true),
       if (anyUp || allBusy)
         // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 정지는 테두리형으로(목업 v2 3b).
@@ -651,6 +660,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// 폴더를 눌러 연 파일 트리가 띠 자리에 펼쳐져 있는지.
   var _treeOpen = false;
 
+  /// 같은 자리를 쓰는 사용량 패널. 열리면 파일 트리를 닫는다.
+  ValueNotifier<Widget?>? _usagePanel;
+
+  void _onUsagePanel() {
+    if (!mounted || _usagePanel?.value == null) return;
+    setState(() {
+      _treeOpen = false;
+      _fieldOpen = false;
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final panel = TitleBarScope.of(context)?.panel;
+    if (panel == _usagePanel) return;
+    _usagePanel?.removeListener(_onUsagePanel);
+    _usagePanel = panel?..addListener(_onUsagePanel);
+  }
+
   /// 파일 트리에서 운동장으로 바꿀 때 운동장을 펼친 채 보이게 한다.
   var _fieldOpen = false;
 
@@ -658,35 +687,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget get _folderButton => IconButton(
         key: const ValueKey('open-folder'),
         tooltip: '프로젝트 파일 보기',
-        icon: const Icon(Icons.folder_outlined, size: 20, color: C.navMuted),
-        onPressed: () => setState(() {
-          _treeOpen = true;
-          _fieldOpen = false;
-        }),
+        isSelected: _treeOpen,
+        icon: Icon(Icons.folder_outlined, size: 20, color: _treeOpen ? Colors.white : C.navMuted),
+        onPressed: () {
+          _usagePanel?.value = null;
+          setState(() {
+            _treeOpen = !_treeOpen;
+            _fieldOpen = false;
+          });
+        },
       );
 
   /// 오른쪽 띠(넓은 창): 운동장, 폴더 아이콘을 누르면 파일 트리로 바뀐다.
   Widget _rail(Project p) {
     if (_treeOpen) {
-      return FileTreePanel(
-        root: p.folderPath,
-        onCollapse: () => setState(() => _treeOpen = false), // 운동장도 접힌 띠로 돌아간다
-        onShowField: () => setState(() {
-          _treeOpen = false;
-          _fieldOpen = true;
-        }),
-      );
+      return Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        FileTreePanel(root: p.folderPath, onCollapse: () => setState(() => _treeOpen = false)), // 운동장도 접힌 띠로 돌아간다
+        SideStrip(children: [
+          IconButton(
+            key: const ValueKey('show-field'),
+            tooltip: '운동장 보기',
+            icon: const Icon(Icons.stadium_outlined, size: 20, color: C.navMuted),
+            onPressed: () {
+              _usagePanel?.value = null;
+              setState(() {
+                _treeOpen = false;
+                _fieldOpen = true;
+              });
+            },
+          ),
+          _folderButton,
+        ]),
+      ]);
     }
     final rail = widget.rail;
     if (rail != null) return rail.field(context, [_folderButton], open: _fieldOpen);
-    return Container(
-      key: const ValueKey('folder-rail'),
-      width: 40,
-      padding: const EdgeInsets.only(top: 6),
-      color: const Color(0xFF1C1E24),
-      alignment: Alignment.topCenter,
-      child: _folderButton,
-    );
+    return SideStrip(key: const ValueKey('folder-rail'), children: [_folderButton]);
   }
 
   /// 머리를 펼쳤을 때만 보이는 줄들: 최신 코드 알림·상태 문장·요약·저장소·메모.
@@ -890,8 +926,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// 실행 흐름: 의존 순서대로 카드를 잇는다. 좁으면 줄을 바꾼다.
   Widget _flow() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
-        const Row(children: [
-          Expanded(child: Text('실행 흐름', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
+        const Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 2, children: [
+          Text('실행 흐름', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
           Text('누르면 그 항목의 로그를 보여줘요', style: TextStyle(fontSize: 13, color: C.muted)),
         ]),
         LayoutBuilder(builder: (context, box) {

@@ -36,13 +36,9 @@ class AppPage extends StatelessWidget {
               if (header case final h?)
                 Container(
                   decoration: const BoxDecoration(color: C.surface, border: Border(bottom: BorderSide(color: C.border))),
-                  child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1304), child: h)),
+                  child: h,
                 ),
-              Align(
-              alignment: Alignment.topLeft,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1240),
-                child: Padding(
+              Padding(
                   padding: const EdgeInsets.fromLTRB(32, 20, 32, 40),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 20, children: [
                     // 목업 v2: 아래 단계 화면만 맨 위에 "‹ 상위 화면" 돌아가기 링크를 둔다.
@@ -62,8 +58,6 @@ class AppPage extends StatelessWidget {
                     ...children,
                   ]),
                 ),
-              ),
-              ),
             ]),
           ),
         ),
@@ -172,22 +166,23 @@ class _TitleBarHost extends StatefulWidget {
 class _TitleBarHostState extends State<_TitleBarHost> {
   // 화면이 사라질 때 다음 프레임에 자기 아이콘을 비우므로, 앱이 통째로 내려가도 쓸 수 있게 dispose 하지 않는다(앱 수명 동안 하나뿐).
   final _action = ValueNotifier<Widget?>(null);
+  final _panel = ValueNotifier<Widget?>(null);
 
   @override
   Widget build(BuildContext context) => TitleBarScope(
         action: _action,
+        panel: _panel,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _TitleBar(style: widget.style, action: _action),
+          _TitleBar(style: widget.style),
           Expanded(child: widget.child),
         ]),
       );
 }
 
 class _TitleBar extends StatelessWidget {
-  const _TitleBar({required this.style, required this.action});
+  const _TitleBar({required this.style});
 
   final TitleBarStyle style;
-  final ValueNotifier<Widget?> action;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -196,15 +191,7 @@ class _TitleBar extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onPanStart: style.onDrag == null ? null : (_) => style.onDrag!(),
           onDoubleTap: style.onDoubleTap,
-          child: SizedBox(
-            key: const ValueKey('title-bar'),
-            height: style.height,
-            child: Row(children: [
-              const Spacer(),
-              ValueListenableBuilder(valueListenable: action, builder: (_, w, _) => w ?? const SizedBox.shrink()),
-              const SizedBox(width: 8),
-            ]),
-          ),
+          child: SizedBox(key: const ValueKey('title-bar'), height: style.height),
         ),
       );
 }
@@ -228,7 +215,7 @@ class _SideMenu extends StatelessWidget {
   final bool outside;
 
   static const _items = [
-    ('내 프로젝트', '/home', Icons.folder_outlined),
+    ('내 프로젝트', '/home', Icons.home_outlined),
     ('AI 검사', '/ai', Icons.auto_awesome_outlined),
     ('앱 설정', '/app-settings', Icons.settings_outlined), // 화면은 ai/ 가 등록한다(#105)
   ];

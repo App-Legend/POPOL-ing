@@ -156,51 +156,55 @@ class _ItemLogViewState extends State<ItemLogView> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.darkLine))),
-          child: Row(spacing: 6, children: [
-            // 좁으면 항목 이름이 줄어든다(탭·검색 칸이 먼저 자리를 차지한다)
-            Flexible(
-              child: Text.rich(TextSpan(children: [
-                TextSpan(text: '${s.id} 로그', style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white)),
-                TextSpan(text: s is ProcessService ? '  · 실시간' : '', style: const TextStyle(color: Color(0xFF8A909C))),
-              ]), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5)),
-            ),
-            const SizedBox(width: 10),
-            tab('전체', 0),
-            if (s is ProcessService) ...[tab('stdout', 1), tab('stderr', 2)],
-            // 좁은 창에서는 검색 칸이 줄어든다(최대 200).
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: SizedBox(
-                    width: 200,
-                    height: 32,
-                    child: TextField(
-                      onChanged: (v) => setState(() => _query = v),
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
-                      decoration: const InputDecoration(
-                        hintText: '로그에서 찾기',
-                        hintStyle: TextStyle(color: Color(0xFF8A909C), fontSize: 13),
-                        prefixIcon: Icon(Icons.search, size: 16, color: Color(0xFF8A909C)),
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(vertical: 8),
-                        enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Color(0xFF3A3E48)), borderRadius: BorderRadius.all(Radius.circular(6))),
-                        focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: C.primary), borderRadius: BorderRadius.all(Radius.circular(6))),
-                      ),
+          // 운동장 띠를 넓게 펼치면 한 줄에 다 못 넣는다. 그때만 다음 줄로 넘긴다
+          child: LayoutBuilder(builder: (context, box) {
+            final wrap = box.maxWidth < 520;
+            Widget flexible(Widget child) => wrap ? child : Flexible(child: child);
+            Widget search(Widget child) => wrap ? child : Expanded(child: Align(alignment: Alignment.centerRight, child: child));
+            final tools = <Widget>[
+              // 좁으면 항목 이름이 줄어든다(탭·검색 칸이 먼저 자리를 차지한다)
+              flexible(
+                Text.rich(TextSpan(children: [
+                  TextSpan(text: '${s.id} 로그', style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white)),
+                  TextSpan(text: s is ProcessService ? '  · 실시간' : '', style: const TextStyle(color: Color(0xFF8A909C))),
+                ]), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5)),
+              ),
+              if (!wrap) const SizedBox(width: 10),
+              tab('전체', 0),
+              if (s is ProcessService) ...[tab('stdout', 1), tab('stderr', 2)],
+              // 좁은 창에서는 검색 칸이 줄어든다(최대 200).
+              search(
+                SizedBox(
+                  width: 200,
+                  height: 32,
+                  child: TextField(
+                    onChanged: (v) => setState(() => _query = v),
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    decoration: const InputDecoration(
+                      hintText: '로그에서 찾기',
+                      hintStyle: TextStyle(color: Color(0xFF8A909C), fontSize: 13),
+                      prefixIcon: Icon(Icons.search, size: 16, color: Color(0xFF8A909C)),
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(vertical: 8),
+                      enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Color(0xFF3A3E48)), borderRadius: BorderRadius.all(Radius.circular(6))),
+                      focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: C.primary), borderRadius: BorderRadius.all(Radius.circular(6))),
                     ),
                   ),
+                ),
               ),
-            ),
-            darkButton('자동 스크롤', () => setState(() => _autoScroll = !_autoScroll), on: _autoScroll),
-            darkButton(
-              '복사',
-              visible.isEmpty
-                  ? null
-                  : () {
-                      Clipboard.setData(ClipboardData(text: visible.map((l) => '${l.time} ${l.text}').join('\n')));
-                      toast(context, '보이는 로그 ${visible.length}줄을 복사했어요.');
-                    },
-            ),
-          ]),
+              darkButton('자동 스크롤', () => setState(() => _autoScroll = !_autoScroll), on: _autoScroll),
+              darkButton(
+                '복사',
+                visible.isEmpty
+                    ? null
+                    : () {
+                        Clipboard.setData(ClipboardData(text: visible.map((l) => '${l.time} ${l.text}').join('\n')));
+                        toast(context, '보이는 로그 ${visible.length}줄을 복사했어요.');
+                      },
+              ),
+            ];
+            return wrap ? Wrap(spacing: 6, runSpacing: 6, children: tools) : Row(spacing: 6, children: tools);
+          }),
         ),
         SizedBox(
           height: 300,

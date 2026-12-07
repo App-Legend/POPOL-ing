@@ -423,6 +423,38 @@ void main() {
       expect(tester.takeException(), isNull, reason: '접힘');
     });
 
+    // 창 최소 폭에서 운동장을 가장 넓게 펼치고 모바일 기기 칸까지 있어도 넘치지 않아야 한다
+    for (final width in [960.0, 1280.0, 1920.0]) {
+      testWidgets('기기 칸이 있는 머리: 창 폭 ${width.toInt()} 에서 넘치지 않고 실행 버튼과 같은 높이', (tester) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        const pixel = (id: 'Pixel_9', name: 'sdk gphone64 arm64 아주 긴 기기 이름', platform: 'android', emulator: true, off: true);
+        final rail = ProjectRail(field: (context, extra, {open = false}) => const SizedBox(width: 460));
+        final p = await projects.getProject('my-team-project');
+        await tester.pumpWidget(MaterialApp(
+          home: DashboardScreen(
+            projectId: p.id,
+            projects: projects,
+            runner: FakeOrchestrator(projects),
+            ports: FakePortProbe(),
+            runtime: FakeRuntimeQuery(),
+            rail: rail,
+            hasMobile: (_) async => true,
+            deviceList: (_) async => (targets: [pixel], selected: pixel),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '펼침');
+        final menu = find.ancestor(of: find.byIcon(Icons.smartphone), matching: find.byType(OutlinedButton));
+        final run = find.ancestor(of: find.byIcon(Icons.play_arrow), matching: find.byWidgetPredicate((w) => w is FilledButton));
+        expect(tester.getSize(menu).height, tester.getSize(run).height);
+        await tester.tap(find.byKey(const ValueKey('fold-head')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '접힘');
+      });
+    }
+
     testWidgets('실행 중이면 사각형 정지 아이콘, 아니면 재생 아이콘', (tester) async {
       final runner = FakeOrchestrator(projects);
       await pumpScreen(tester, dashboard(runner));
@@ -457,14 +489,14 @@ void main() {
         expect(find.text(name), findsOneWidget, reason: name);
       }
       expect(find.text('SECRET=1'), findsNothing, reason: '파일 내용은 읽지 않는다');
-      expect(find.byKey(const ValueKey('show-field')), findsOneWidget, reason: '파일 트리에서도 운동장 아이콘이 보인다');
+      expect(find.descendant(of: find.byKey(const ValueKey('file-tree')), matching: find.byIcon(Icons.stadium_outlined)), findsNothing, reason: '패널 머리에는 닫기만');
       await tester.tap(find.byKey(const ValueKey('file-tree-collapse')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('file-tree')), findsNothing);
       expect(find.byKey(const ValueKey('open-folder')), findsOneWidget, reason: '접으면 아이콘 띠로');
     });
 
-    testWidgets('파일 트리의 운동장 아이콘을 누르면 운동장이 펼친 채로 돌아온다', (tester) async {
+    testWidgets('파일 트리를 펼쳐도 띠가 남고, 띠의 운동장 아이콘을 누르면 운동장이 펼친 채로 돌아온다', (tester) async {
       final opens = <bool>[];
       final rail = ProjectRail(
         field: (context, extra, {open = false}) {
@@ -474,7 +506,8 @@ void main() {
       );
       await pumpScreen(tester, dashboard(FakeOrchestrator(projects), rail: rail));
       await tester.tap(find.byKey(const ValueKey('open-folder')));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('open-folder')), findsOneWidget, reason: '띠의 폴더 아이콘이 남는다');
       await tester.tap(find.byKey(const ValueKey('show-field')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('file-tree')), findsNothing);
@@ -1014,7 +1047,7 @@ void main() {
       expect(find.text('기록 지우고 다시 시작'), findsNothing);
     });
 
-    testWidgets('제목 줄 [사용량]은 화면을 막지 않는 전체 사용량 카드를 띄우고, 다시 누르거나 바깥을 누르면 닫힌다 (FR-21)', (tester) async {
+    testWidgets('오른쪽 띠 [사용량]은 화면을 막지 않는 전체 사용량 카드를 띄우고, 다시 누르거나 바깥을 누르면 닫힌다 (FR-21)', (tester) async {
       final usage = UsageTracker(
         events: const Stream.empty(),
         processes: () => const [],
@@ -1034,7 +1067,7 @@ void main() {
           observer: ShellObserver(),
           showMenu: (_) => false,
           titleBar: const TitleBarStyle(),
-          child: UsageTitle(usage: usage, projects: projects, navigatorKey: nav, child: child!),
+          child: UsageTitle(usage: usage, projects: projects, child: child!),
         ),
         home: DashboardScreen(
           projectId: 'my-team-project',
@@ -1046,9 +1079,8 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
-      final icon = find.descendant(of: find.byKey(const ValueKey('title-bar')), matching: find.byKey(const ValueKey('usage-icon')));
-      expect(icon, findsOneWidget, reason: '아이콘은 제목 줄에 있다');
-      expect(find.descendant(of: icon, matching: find.text('사용량')), findsOneWidget, reason: '아이콘 옆에 글자');
+      final icon = find.descendant(of: find.byKey(const ValueKey('folder-rail')), matching: find.byKey(const ValueKey('usage-icon')));
+      expect(icon, findsOneWidget, reason: '아이콘은 오른쪽 띠에 있다');
       expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
 
       await tester.tap(icon);
@@ -1077,17 +1109,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
 
-      // 카드 바깥(화면)을 누르면 닫힌다
+      // 같은 자리를 쓰는 파일 트리를 열면 닫히고, 사용량을 열면 파일 트리가 닫힌다
       await tester.tap(icon);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('flow-api')));
+      await tester.tap(find.byKey(const ValueKey('open-folder')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
+      expect(find.byKey(const ValueKey('file-tree')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('usage-icon')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('usage-panel')), findsNothing, reason: '바깥을 누르면 닫힌다');
+      expect(find.byKey(const ValueKey('file-tree')), findsNothing);
+      expect(find.byKey(const ValueKey('usage-panel')), findsOneWidget);
+      await tester.tap(find.byTooltip('사용량 접기'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('usage-panel')), findsNothing);
 
       // 프로젝트 화면 위에 다른 화면이 떠 있으면 '지금 보는 프로젝트'가 아니다
-      nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('다른 화면'))));
+      nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Row(children: [Expanded(child: Text('다른 화면')), SideStrip(children: [])]))));
       await tester.pumpAndSettle();
-      await tester.tap(icon);
+      await tester.tap(find.byKey(const ValueKey('usage-icon')));
       await tester.pumpAndSettle();
       expect(find.text('지금 보는 프로젝트'), findsNothing);
     });

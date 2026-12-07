@@ -7,15 +7,12 @@ import 'package:popoling_core/ui.dart';
 ///
 /// 폴더는 펼칠 때 그 한 단계만 읽고, 바로 링크는 따라가지 않는다(프로젝트 폴더 밖을 읽지 않으려고).
 class FileTreePanel extends StatelessWidget {
-  const FileTreePanel({super.key, required this.root, required this.onCollapse, required this.onShowField, this.width = 300});
+  const FileTreePanel({super.key, required this.root, required this.onCollapse, this.width = 300});
 
   /// 프로젝트 폴더.
   final String root;
   /// 띠를 접는다(운동장과 같은 [>] 버튼).
   final VoidCallback onCollapse;
-
-  /// 운동장으로 바꾼다.
-  final VoidCallback onShowField;
   final double width;
 
   @override
@@ -35,7 +32,6 @@ class FileTreePanel extends StatelessWidget {
                   TextSpan(text: '· 보기만', style: TextStyle(color: C.navMuted)),
                 ]), style: TextStyle(fontSize: 13, color: _text)),
               ),
-              IconButton(key: const ValueKey('show-field'), tooltip: '운동장 보기', onPressed: onShowField, icon: const Icon(Icons.stadium_outlined, size: 20, color: C.navMuted)),
               IconButton(key: const ValueKey('file-tree-collapse'), tooltip: '파일 접기', onPressed: onCollapse, icon: const Icon(Icons.chevron_right, size: 18, color: C.navMuted)),
             ]),
           ),
