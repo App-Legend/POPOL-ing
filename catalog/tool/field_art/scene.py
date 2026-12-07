@@ -1,11 +1,11 @@
-"""운동장 배경(옆에서 본 경기장). 논리 크기 106x240, 화면에서는 3배."""
+"""운동장 배경(옆에서 본 경기장). 논리 크기 106x296(가장 작을 때). 앱이 패널에 맞춰 늘리고, 길면 잔디를 이어 붙인다."""
 import random
 from pix import Canvas, P, hexc
 import runner  # noqa: F401  (보라 팔레트 등록)
 
-W, H = 106, 240
-LANE_TOP, LANE_H, LANES = 44, 28, 4
-TRACK_BOTTOM = LANE_TOP + LANE_H * LANES  # 156
+W, H = 106, 296
+LANE_TOP, LANE_H, LANES = 44, 28, 6
+TRACK_BOTTOM = LANE_TOP + LANE_H * LANES  # 212
 
 FONT = {  # 3x5 글자
     'P': ["ee.", "e.e", "ee.", "e..", "e.."],
@@ -19,6 +19,8 @@ FONT = {  # 3x5 글자
     '2': ["ee.", "..e", ".e.", "e..", "eee"],
     '3': ["ee.", "..e", ".e.", "..e", "ee."],
     '4': ["e.e", "e.e", "eee", "..e", "..e"],
+    '5': ["eee", "e..", "ee.", "..e", "ee."],
+    '6': [".ee", "e..", "ee.", "e.e", ".e."],
 }
 
 
@@ -124,15 +126,18 @@ def background(pal, crowd_frame=0, seed=7, board=True, with_props=True):
         c.rect(px, wy, 36, 7, pal['wall'][0])
         c.rect(px, wy, 36, 1, P['J1'] if not pal['light'] else hexc('#e0623e'))
         text(c, px + 3, wy + 1, 'POPOLING', P['W1'])
+    # 맨 가장자리 줄은 글자 없이 판 색만: 앱이 패널 양옆을 이 줄로 늘려 채운다(글자가 가로줄로 늘어나지 않게)
+    for ex in (0, W - 1):
+        c.rect(ex, wy + 1, 1, 5, pal['wall'][0])
     c.rect(0, wy + 7, W, 1, P['OUT'])
-    # 트랙 4레인
+    # 트랙 6레인
     for i in range(LANES):
         y0 = LANE_TOP + i * LANE_H
         c.rect(0, y0, W, LANE_H, pal['track'][1])
         c.rect(0, y0 + 1, W, 2, pal['track'][0])
         c.rect(0, y0 + LANE_H - 3, W, 3, pal['track'][2])
-        for _ in range(70):  # 고무 바닥 알갱이
-            x, y = rnd.randrange(W), y0 + 3 + rnd.randrange(LANE_H - 6)
+        for _ in range(70):  # 고무 바닥 알갱이. 맨 가장자리 줄은 비운다(앱이 양옆을 그 줄로 늘려 채운다)
+            x, y = rnd.randrange(1, W - 1), y0 + 3 + rnd.randrange(LANE_H - 6)
             c.put(x, y, pal['track'][rnd.choice([0, 2])])
         c.rect(0, y0, W, 1, pal['line'])
         # 출발 상자와 레인 번호
@@ -149,8 +154,8 @@ def background(pal, crowd_frame=0, seed=7, board=True, with_props=True):
     for x in range(0, W):
         band = (x // 12) % 2
         c.rect(x, gy, 1, H - gy, pal['grass'][1 if band else 2])
-    for _ in range(140):
-        x, y = rnd.randrange(W), gy + rnd.randrange(H - gy)
+    for _ in range(140):  # 맨 가장자리 줄은 비운다(위와 같은 까닭)
+        x, y = rnd.randrange(1, W - 1), gy + rnd.randrange(H - gy)
         c.put(x, y, pal['grass'][0] if rnd.random() < .6 else pal['grass'][3])
     # 출발 대기 구역: 흰 선과 콘
     c.rect(6, gy + 30, 46, 1, hexc('#e8f5e8'))
@@ -255,4 +260,18 @@ def speed_tile():
     for x0, y, w in ((2, 7, 6), (18, 12, 9), (9, 18, 5), (25, 21, 4)):
         for i in range(w):
             c.put(x0 + i, y, (255, 255, 255, 110 if i < w - 2 else 60))
+    return c
+
+
+def grass_tile(pal=None, seed=11, h=24):
+    """잔디 조각(106x24). 패널이 길면 앱이 출발 대기 자리와 벤치 사이에 이어 붙여 늘린다.
+    줄무늬는 배경과 같은 자리라 위아래로 이어 붙여도 끊기지 않는다. 잎 점은 배경과 같은 밀도."""
+    pal = pal or DAY
+    rnd = random.Random(seed)
+    c = Canvas(W, h)
+    for x in range(W):
+        c.rect(x, 0, 1, h, pal['grass'][1 if (x // 12) % 2 else 2])
+    for _ in range(round(140 * h / (H - TRACK_BOTTOM - 3))):
+        x, y = rnd.randrange(1, W - 1), rnd.randrange(h)
+        c.put(x, y, pal['grass'][0] if rnd.random() < .6 else pal['grass'][3])
     return c

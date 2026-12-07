@@ -1,4 +1,5 @@
 import '../catalog_view.dart';
+import 'field_art.dart';
 import 'field_panel.dart';
 
 /// 운동장에 누구를 어디에 세울지. 화면과 떼어 두어 따로 시험한다.
@@ -28,9 +29,6 @@ class FieldLineup {
   /// 전광판 둘째 줄. 예: `3 실행 · 1 실패 · 2 대기`
   String get score => '$running 실행 · $fallen 실패 · $waitingCount 대기';
 }
-
-/// 운동장 레인 수. 낮 경기장 그림이 4레인이다(#216).
-const fieldLaneCount = 4;
 
 /// 프로젝트 목록으로 운동장 배치를 만든다.
 ///

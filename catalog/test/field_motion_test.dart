@@ -52,7 +52,8 @@ void main() {
 
   test('그림자 색: 트랙 위는 진한 파랑, 잔디 위는 진한 초록', () {
     expect(fieldShadowColor(70), const ui.Color(0xFF30489E));
-    expect(fieldShadowColor(190), const ui.Color(0xFF257164));
+    expect(fieldShadowColor(fieldTrackBottom - 1), const ui.Color(0xFF30489E), reason: '6번째 레인 바닥');
+    expect(fieldShadowColor(fieldGrassTop + 10), const ui.Color(0xFF257164));
   });
 
   test('그림 파일 크기가 장면 수·한 장 폭과 맞는다(tool/field_art/build.py 로 다시 뽑았을 때)', () async {
@@ -69,5 +70,51 @@ void main() {
     }
     final bg = await image(fieldBackgroundAsset);
     expect((bg.width, bg.height), (fieldArtWidth.toInt(), fieldArtHeight.toInt()));
+    final grass = await image(fieldGrassAsset);
+    expect((grass.width, grass.height), (fieldArtWidth.toInt(), fieldGrassTileHeight));
+  });
+
+  test('배경은 6레인이고, 레인 아래 잔디는 81칸이다', () {
+    expect(fieldLaneCount, 6);
+    expect(fieldTrackBottom, fieldLaneTop + 6 * fieldLaneHeight);
+    expect(fieldArtHeight, fieldGrassTop + 81);
+  });
+
+  test('배경 맨 왼쪽·오른쪽 줄은 레인·잔디·광고판마다 한 색이다(양옆을 늘려 채울 때 줄무늬가 생기지 않게)', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final data = await rootBundle.load(fieldBackgroundAsset);
+    final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+    final bg = (await codec.getNextFrame()).image;
+    final rgba = (await bg.toByteData())!;
+    int px(int x, int y) => rgba.getUint32((y * bg.width + x) * 4);
+    Set<int> colors(int x, int from, int to) => {for (var y = from; y < to; y++) px(x, y)};
+    for (final x in [0, bg.width - 1]) {
+      for (var lane = 0; lane < fieldLaneCount; lane++) {
+        final top = (fieldLaneTop + lane * fieldLaneHeight).toInt();
+        expect(colors(x, top + 3, top + fieldLaneHeight.toInt() - 3), hasLength(1), reason: '레인 ${lane + 1}, x=$x');
+      }
+      expect(colors(x, fieldGrassTop.toInt(), bg.height), hasLength(1), reason: '잔디, x=$x');
+      expect(colors(x, 37, 42), hasLength(1), reason: '광고판 글자 줄(y 37~41), x=$x');
+    }
+  });
+
+  test('패널이 길면 폭에 맞춰 키우고, 남는 세로만큼 그림을 길게 그린다(잔디를 늘림)', () {
+    final l = fieldLayout(const ui.Size(300, 1000));
+    expect(l.scale, closeTo(300 / fieldArtWidth, 1e-9));
+    expect(l.left, 0);
+    expect(l.height, closeTo(1000 / (300 / fieldArtWidth), 1e-9));
+    expect(l.height, greaterThan(fieldArtHeight));
+  });
+
+  test('패널이 짧으면 높이에 맞춰 줄여 가운데에 둔다(양옆은 가장자리 줄로 채움)', () {
+    final l = fieldLayout(const ui.Size(300, 500));
+    expect(l.scale, closeTo(500 / fieldArtHeight, 1e-9));
+    expect(l.height, fieldArtHeight);
+    expect(l.left, closeTo((300 - fieldArtWidth * l.scale) / 2, 1e-9));
+    expect(l.left, greaterThan(0));
+  });
+
+  test('칸이 비어 있으면 그리지 않는다', () {
+    expect(fieldLayout(ui.Size.zero).scale, 0);
   });
 }

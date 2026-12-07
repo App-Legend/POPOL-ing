@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_catalog/src/catalog_view.dart';
+import 'package:popoling_catalog/src/field/field_art.dart';
 import 'package:popoling_catalog/src/field/field_lineup.dart';
 import 'package:popoling_catalog/src/field/field_motion.dart';
 import 'package:popoling_catalog/src/field/field_panel.dart';
@@ -91,23 +92,24 @@ void main() {
     expect(lineup.score, '1 실행 · 1 실패 · 2 대기');
   });
 
-  test('레인 4개를 넘으면 4번째 레인을 "외 N개"로 묶는다', () {
+  test('레인 6개를 넘으면 6번째 레인을 "외 N개"로 묶는다', () {
     final lineup = fieldLineup([
-      for (var i = 0; i < 6; i++) entry('run$i', running(1)),
+      for (var i = 0; i < 8; i++) entry('run$i', running(1)),
       for (var i = 0; i < 2; i++) entry('bad$i', failed()),
     ], now);
-    expect(fieldLaneCount, 4, reason: '낮 경기장 그림은 4레인이다(#216)');
+    expect(fieldLaneCount, 6, reason: '낮 경기장은 6레인이고, 패널 크기에 맞춰 그린다(#216)');
     expect(lineup.lanes.length, fieldLaneCount);
     expect([for (final l in lineup.lanes.take(2)) l.pose], [FieldPose.fallen, FieldPose.fallen]);
     final crowd = lineup.lanes.last;
     expect(crowd.crowd, isTrue);
     expect(crowd.name, '외 5개');
     expect(crowd.status, '실행 중 5');
-    expect(lineup.running, 6, reason: '전광판은 묶인 것까지 센다');
+    expect(lineup.running, 8, reason: '전광판은 묶인 것까지 센다');
   });
 
-  test('딱 4개면 묶지 않는다', () {
-    final lineup = fieldLineup([for (var i = 0; i < 4; i++) entry('run$i', running(1))], now);
+  test('딱 6개면 묶지 않는다', () {
+    final lineup = fieldLineup([for (var i = 0; i < 6; i++) entry('run$i', running(1))], now);
+    expect(lineup.lanes.length, 6);
     expect(lineup.lanes.any((l) => l.crowd), isFalse);
   });
 
@@ -240,6 +242,16 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('출발 대기')), findsNothing, reason: '200일 지난 b 는 벤치에 있다');
   });
 
+  testWidgets('패널이 길면 아래 잔디를 늘려서, 벤치·코치가 빈칸 없이 바닥에 붙는다', (tester) async {
+    final lineup = fieldLineup([entry('up', running(1)), entry('old', stopped(daysAgo: 200))], now);
+    await pumpTappable(tester, lineup); // 1280x1000, 폭 300: 폭에 맞추면 세로가 남는다
+    Rect plateOf(String text) => tester.getRect(find.ancestor(of: find.text(text), matching: find.byKey(const ValueKey('field-plate'))));
+    final bottom = tester.getRect(find.byType(FieldPanel)).bottom;
+    const s = 300 / fieldArtWidth;
+    expect(bottom - plateOf('old').top, closeTo(59 * s, 1), reason: '벤치 이름표는 그림 바닥에서 59칸 위');
+    expect(bottom - plateOf('포폴링 코치').top, closeTo(46 * s, 1), reason: '코치 이름표는 그림 바닥에서 46칸 위');
+  });
+
   testWidgets('이름표·전광판·코치는 진짜 글자로 보인다(그림이 아직 안 불려도)', (tester) async {
     final lineup = fieldLineup([
       entry('up', running(1)),
@@ -273,7 +285,7 @@ void main() {
     final plates = [
       for (final e in find.byKey(const ValueKey('field-plate')).evaluate()) tester.getRect(find.byWidget(e.widget)),
     ];
-    expect(plates.length, 7, reason: '레인 4 + 출발 대기 + 벤치 + 코치');
+    expect(plates.length, 9, reason: '레인 6 + 출발 대기 + 벤치 + 코치');
     final panel = tester.getRect(find.byType(FieldPanel));
     for (final (i, a) in plates.indexed) {
       expect(panel.contains(a.topLeft) && panel.contains(a.bottomRight - const Offset(0.1, 0.1)), isTrue, reason: '이름표 $i 가 운동장 밖으로 나감: $a');

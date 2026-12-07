@@ -215,31 +215,35 @@ class _FieldPanelState extends State<FieldPanel> {
               ),
             ]),
           ),
-          // 그림은 패널 폭·남은 높이 중 작은 쪽에 맞춰 늘린다(1280×720 창에서도 넘치지 않게).
+          // 그림은 남은 칸을 빈칸 없이 채운다([fieldLayout]): 길면 잔디를 늘리고, 짧으면 줄여 가운데에 두고 양옆을 채운다.
           Expanded(
             child: LayoutBuilder(builder: (context, box) {
-              final s = min(box.maxWidth / fieldArtWidth, box.maxHeight / fieldArtHeight);
-              return Align(
-                alignment: Alignment.topCenter,
-                child: Semantics(
-                  label: '운동장 ${lineup.score}: ${[for (final l in lanes) '${l.name} ${l.status}', if (waiting case (final n, final st)?) '$n $st', if (bench case (final n, final st)?) '$n $st'].join(', ')}',
-                  child: SizedBox(
-                    width: fieldArtWidth * s,
-                    height: fieldArtHeight * s,
-                    child: Stack(children: [
-                      Positioned.fill(
-                        child: RepaintBoundary(
-                          child: CustomPaint(
-                            key: const ValueKey('field-paint'),
-                            painter: FieldPainter(lanes, lineup.waitingCount, bench != null, _art, _tick),
-                          ),
-                        ),
+              final layout = fieldLayout(box.biggest);
+              final s = layout.scale;
+              return Semantics(
+                label: '운동장 ${lineup.score}: ${[for (final l in lanes) '${l.name} ${l.status}', if (waiting case (final n, final st)?) '$n $st', if (bench case (final n, final st)?) '$n $st'].join(', ')}',
+                child: Stack(children: [
+                  // 그림(양옆 채우기 포함)은 칸 전체에 그린다
+                  Positioned.fill(
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        key: const ValueKey('field-paint'),
+                        painter: FieldPainter(lanes, lineup.waitingCount, bench != null, _art, _tick),
                       ),
-                      ..._labels(lineup, lanes, s),
-                      ..._tapTargets(lanes, s),
+                    ),
+                  ),
+                  // 이름표·누를 자리는 그림 좌표(가운데 둔 그림 안)에 얹는다
+                  Positioned(
+                    left: layout.left,
+                    top: 0,
+                    width: fieldArtWidth * s,
+                    height: layout.height * s,
+                    child: Stack(children: [
+                      ..._labels(lineup, lanes, s, layout.height),
+                      ..._tapTargets(lanes, s, layout.height),
                     ]),
                   ),
-                ),
+                ]),
               );
             }),
           ),
@@ -265,10 +269,11 @@ class _FieldPanelState extends State<FieldPanel> {
     return Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [panel, strip]);
   }
 
-  /// 전광판 글자와 이름표. 그림 좌표([s] 배)에 얹는다. 글자 크기는 그림을 따라 줄지 않는다(읽히게).
-  List<Widget> _labels(FieldLineup lineup, List<FieldRunner> lanes, double s) {
+  /// 전광판 글자와 이름표. 그림 좌표([s] 배, 그림 높이 [h])에 얹는다. 글자 크기는 그림을 따라 줄지 않는다(읽히게).
+  /// 벤치·코치는 그림 바닥에 붙어 있어서 바닥([h])에서 잰다.
+  List<Widget> _labels(FieldLineup lineup, List<FieldRunner> lanes, double s, double h) {
     Widget at(double left, double top, double width, Widget child) => Positioned(left: left, top: top, width: width, child: ExcludeSemantics(child: child));
-    final benchTop = 181 * s;
+    final benchTop = (h - 59) * s;
     return [
       // 전광판(그림의 틀 23,2 크기 60×22 안쪽)
       Positioned(
@@ -301,15 +306,15 @@ class _FieldPanelState extends State<FieldPanel> {
         at(52 * s, (fieldLaneTop + i * fieldLaneHeight) * s + (fieldLaneHeight * s - _plateHeight) / 2, 52 * s,
             _Plate(lane.name, lane.status, lane.pose == FieldPose.fallen ? _failColor : (lane.pose == FieldPose.run ? _runColor : _mutedColor))),
       // 출발 대기: 잔디의 대기 선수 옆. 벤치 이름표와 겹치지 않게 그 위에 둔다.
-      if (lineup.waiting case (final name, final status)?) at(52 * s, min(165 * s, benchTop - _plateHeight - 4), 52 * s, _Plate(name, status, _waitColor)),
+      if (lineup.waiting case (final name, final status)?) at(52 * s, min((fieldGrassTop + 6) * s, benchTop - _plateHeight - 4), 52 * s, _Plate(name, status, _waitColor)),
       if (lineup.bench case (final name, final status)?) at(54 * s, benchTop, 46 * s, _Plate(name, status, _waitColor)),
-      // 코치: 머리(y 212) 위에. 벤치 이름표(x 54~) 앞까지 넓혀 가장 좁은 폭에서도 글자가 잘리지 않게
-      at(2 * s, min(194 * s, 212 * s - _plateHeight - 2), 48 * s, const _Plate('포폴링 코치', '지켜보는 중', _mutedColor)),
+      // 코치: 머리(바닥에서 28칸) 위에. 벤치 이름표(x 54~) 앞까지 넓혀 가장 좁은 폭에서도 글자가 잘리지 않게
+      at(2 * s, min((h - 46) * s, (h - 28) * s - _plateHeight - 2), 48 * s, const _Plate('포폴링 코치', '지켜보는 중', _mutedColor)),
     ];
   }
 
   /// 레인마다·벤치에 투명 버튼을 얹는다(선수와 이름표 자리). 키보드·화면 읽기 프로그램에서도 버튼으로 잡힌다.
-  List<Widget> _tapTargets(List<FieldRunner> lanes, double s) {
+  List<Widget> _tapTargets(List<FieldRunner> lanes, double s, double h) {
     final open = widget.onOpen;
     if (open == null) return const [];
     Widget target(Rect art, String name, String id) => Positioned.fromRect(
@@ -330,7 +335,7 @@ class _FieldPanelState extends State<FieldPanel> {
     return [
       for (final (i, lane) in lanes.indexed)
         if (lane.projectId case final id?) target(Rect.fromLTWH(11, fieldLaneTop + i * fieldLaneHeight, fieldArtWidth - 11, fieldLaneHeight), lane.name, id),
-      if ((widget.lineup.bench, widget.lineup.benchProjectId) case ((final name, _), final id?)) target(const Rect.fromLTRB(52, 181, 104, 236), name, id),
+      if ((widget.lineup.bench, widget.lineup.benchProjectId) case ((final name, _), final id?)) target(Rect.fromLTRB(52, h - 59, 104, h - 4), name, id),
     ];
   }
 }
@@ -403,10 +408,26 @@ class FieldPainter extends CustomPainter {
       }
     }
 
+    final layout = fieldLayout(size);
+    if (layout.scale <= 0) return;
+    final h = layout.height;
     canvas.save();
-    canvas.scale(size.width / fieldArtWidth);
-    canvas.clipRect(const Rect.fromLTWH(0, 0, fieldArtWidth, fieldArtHeight));
-    canvas.drawImage(art.background, Offset.zero, paint);
+    canvas.translate(layout.left, 0);
+    canvas.scale(layout.scale);
+    if (layout.left > 0) {
+      // 양옆: 배경 맨 가장자리 한 줄을 늘려 하늘·관중석·트랙·잔디가 이어져 보이게 채운다
+      final side = layout.left / layout.scale;
+      canvas.drawImageRect(art.background, const Rect.fromLTWH(0, 0, 1, fieldArtHeight), Rect.fromLTWH(-side, 0, side, fieldArtHeight), paint);
+      canvas.drawImageRect(art.background, const Rect.fromLTWH(fieldArtWidth - 1, 0, 1, fieldArtHeight), Rect.fromLTWH(fieldArtWidth, 0, side, fieldArtHeight), paint);
+    }
+    canvas.clipRect(Rect.fromLTWH(0, 0, fieldArtWidth, h));
+    // 배경: 위(출발 대기 자리까지)는 위에, 아래(벤치·코치 자리)는 바닥에 붙이고, 사이는 잔디 조각을 이어 붙인다
+    const bottom = fieldArtHeight - fieldGrassSplit;
+    canvas.drawImageRect(art.background, const Rect.fromLTWH(0, 0, fieldArtWidth, fieldGrassSplit), const Rect.fromLTWH(0, 0, fieldArtWidth, fieldGrassSplit), paint);
+    for (var y = fieldGrassSplit; y < h - bottom; y += fieldGrassTileHeight) {
+      canvas.drawImage(art.grass, Offset(0, y), paint);
+    }
+    canvas.drawImageRect(art.background, const Rect.fromLTWH(0, fieldGrassSplit, fieldArtWidth, bottom), Rect.fromLTWH(0, h - bottom, fieldArtWidth, bottom), paint);
     sprite(fieldCrowdSheet, 0, 16);
 
     for (final (i, lane) in lanes.indexed) {
@@ -453,9 +474,10 @@ class FieldPainter extends CustomPainter {
       shadow(x + 11, y + 27, 9);
       sprite(fieldIdleSheets[k], x, y, offset: k);
     }
-    if (hasBench) sprite(fieldSleepSheet, 58, fieldArtHeight - 44);
-    shadow(13, fieldArtHeight - 3, 9);
-    sprite(fieldCoachSheet, 2, fieldArtHeight - 30);
+    // 벤치·코치는 그림 바닥([h])에 붙어 있다
+    if (hasBench) sprite(fieldSleepSheet, 58, h - 44);
+    shadow(13, h - 3, 9);
+    sprite(fieldCoachSheet, 2, h - 30);
     canvas.restore();
   }
 
