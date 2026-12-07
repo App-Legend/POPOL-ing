@@ -152,6 +152,36 @@ void main() {
       expect((await scanOf(dir)).gitignoreHasEnv, isTrue);
     });
 
+    Future<void> git(Directory dir, List<String> args) async {
+      final r = await Process.run('git', args, workingDirectory: dir.path);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+    }
+
+    test('.gitignore 에 적었어도 git 이 추적 중인 .env 는 알려 준다(#260)', () async {
+      final dir = await folder('tracked');
+      await write(dir, {'api/.env': 'A=1\n', '.env.example': 'A=\n', 'web/.env': 'B=2\n'});
+      await git(dir, ['init', '-q']);
+      await git(dir, ['add', 'api/.env', '.env.example']);
+      await write(dir, {'.gitignore': '.env\n'});
+      final r = await scanOf(dir);
+      expect(r.trackedEnvFiles, ['api/.env']);
+      expect(r.gitignoreHasEnv, isTrue);
+    });
+
+    test('저장소 안의 하위 폴더를 등록하면 그 폴더 안만 본다(#260)', () async {
+      final repo = await folder('parent');
+      await write(repo, {'.env': 'A=1\n', 'app/.env.local': 'B=2\n'});
+      await git(repo, ['init', '-q']);
+      await git(repo, ['add', '.']);
+      expect((await scanOf(Directory('${repo.path}/app'))).trackedEnvFiles, ['.env.local']);
+    });
+
+    test('git 저장소가 아니면 추적 중인 .env 는 없다(#260)', () async {
+      final dir = await folder('nogit');
+      await write(dir, {'.env': 'A=1\n'});
+      expect((await scanOf(dir)).trackedEnvFiles, isEmpty);
+    });
+
     test('하위 폴더 .gitignore 와 ! 되살리기를 따른다', () async {
       final dir = await folder('p');
       await write(dir, {
