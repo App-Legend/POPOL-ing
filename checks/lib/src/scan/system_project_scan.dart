@@ -1,6 +1,7 @@
 // 이름 있는 매개변수는 _ 로 시작할 수 없어서 생성자에서 옮겨 담는다.
 // ignore_for_file: prefer_initializing_formals
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -11,6 +12,7 @@ import 'gitignore.dart';
 import 'secret_lines.dart';
 
 /// AI-04 규칙 검사(`ProjectScan`)의 진짜 구현. 프로젝트 폴더를 내 컴퓨터에서 읽기만 한다.
+/// 명령은 추적 중인 `.env` 를 찾는 `git ls-files` 하나만 부른다(#260).
 ///
 /// 훑는 일은 따로 떼어(isolate) 돌린다. 큰 프로젝트에서도 화면이 멈추지 않게.
 /// [maxFiles] 개를 넘게 훑으면 거기서 멈추고 그때까지 센 것으로 답한다.
@@ -44,6 +46,7 @@ class SystemProjectScan implements ProjectScan {
 class FolderScan {
   final secretLines = <SecretLine>[];
   bool gitignoreHasEnv = false;
+  final trackedEnvFiles = <String>[];
   final largeFiles = <String>[];
   final longFiles = <String>[];
   bool readmeHasRunSteps = false;
@@ -70,6 +73,7 @@ class FolderScan {
         hasCi: hasCi,
         filesToSend: List.unmodifiable(_filesToSend),
         truncated: truncated,
+        trackedEnvFiles: List.unmodifiable(trackedEnvFiles),
       );
 }
 
@@ -122,12 +126,39 @@ Future<FolderScan> scanFolder(String folderPath, {int maxFiles = 20000}) async {
 
   await walk(root, '', GitignoreRules());
   result.gitignoreHasEnv = envFound ? !envExposed : ruleForEnv;
+  result.trackedEnvFiles.addAll(await _trackedEnvFiles(folderPath));
   for (final c in _pickFiles(result._candidates)) {
     final file = await _readPicked(root, c);
     if (file != null) result._filesToSend.add(file);
   }
   return result;
 }
+
+/// git 이 추적 중인 `.env` 류 파일(#260). [folderPath] 안의 것만, 그 폴더 기준 경로로 받는다.
+/// git 이 없거나 저장소가 아니거나 [_gitTimeout] 안에 끝나지 않으면 빈 목록.
+Future<List<String>> _trackedEnvFiles(String folderPath) async {
+  final Process git;
+  try {
+    // fsmonitor 는 저장소 설정에 적힌 프로그램을 실행할 수 있어서 끈다. 남이 만든 저장소도 점검하므로.
+    git = await Process.start('git', ['-c', 'core.fsmonitor=false', 'ls-files', '-z'], workingDirectory: folderPath);
+  } on ProcessException {
+    return const [];
+  }
+  final out = git.stdout.transform(const Utf8Decoder(allowMalformed: true)).join();
+  unawaited(git.stderr.drain<void>());
+  try {
+    if (await git.exitCode.timeout(_gitTimeout) != 0) return const [];
+    return [
+      for (final path in (await out.timeout(_gitTimeout)).split(String.fromCharCode(0)))
+        if (path.isNotEmpty && _isEnvFile(path.split('/').last)) path,
+    ];
+  } on TimeoutException {
+    git.kill(); // 방금 우리가 띄운 git 이다.
+    return const [];
+  }
+}
+
+const _gitTimeout = Duration(seconds: 10);
 
 /// 내려받거나 빌드로 만들어진 것이 담기는 폴더. `.gitignore` 가 없어도 세지도 고르지도 않는다(기획서 §2 "보내지 않는 것").
 const _skipDirs = {

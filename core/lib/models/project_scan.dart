@@ -68,6 +68,7 @@ class ScanReport {
     this.hasCi = false,
     this.filesToSend = const [],
     this.truncated = false,
+    this.trackedEnvFiles = const [],
   });
 
   /// [largeFiles] 기준(10MB 넘음).
@@ -92,6 +93,10 @@ class ScanReport {
 
   /// `.gitignore` 가 `.env` 를 빼는가. `.gitignore` 가 없으면 false.
   final bool gitignoreHasEnv;
+
+  /// git 이 지금 추적 중인 `.env` 류 파일(예시 파일 빼고). `.gitignore` 에 적어도 계속 올라간다.
+  /// git 저장소가 아니거나 git 을 부를 수 없으면 빈 목록.
+  final List<String> trackedEnvFiles;
 
   // 코드 품질·유지보수성
 

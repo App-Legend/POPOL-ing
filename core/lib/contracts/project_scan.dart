@@ -8,6 +8,8 @@ import '../models/project_scan.dart';
 ///
 /// 지켜야 할 약속. `package:popoling_core/testing.dart` 의 [projectScanContract] 로 확인한다.
 /// 1. 내 컴퓨터에서 읽기만 한다. 아무 데도 보내지 않고, 명령을 실행하지 않는다. 프로젝트 폴더 밖은 읽지 않는다.
+///    예외 하나: 추적 중인 `.env` 를 찾으려고 `git ls-files` 만 부른다(#260). 저장소를 바꾸지 않고,
+///    목록은 프로젝트 폴더 안 것만 받는다. git 은 위 폴더의 `.git` 을 읽을 수 있다.
 /// 2. `.git` 폴더, `.gitignore` 에 적힌 것, `.env`·`.env.*`(예시 파일 빼고)는 세지도 고르지도 않는다.
 /// 3. 비밀값은 위치(파일·줄)만 담고 값은 담지 않는다.
 /// 4. 보낼 파일은 [ScanReport.maxFilesToSend] 개 이하, 설정 파일 → 시작 파일 → 큰 파일 순.
