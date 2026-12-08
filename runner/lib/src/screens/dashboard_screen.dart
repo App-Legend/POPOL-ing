@@ -17,6 +17,7 @@ import '../usage/usage_tracker.dart';
 import 'file_tree_panel.dart';
 import 'health_section.dart';
 import 'item_log_view.dart';
+import '../github/open_url.dart';
 import 'item_status.dart';
 import 'project_summary.dart';
 import 'run_flow.dart';
@@ -56,6 +57,8 @@ class DashboardScreen extends StatefulWidget {
     this.endOutside,
     this.containsSelf,
     this.dockerDown,
+    this.webPage,
+    this.openUrl = openInBrowser,
   });
 
   final String projectId;
@@ -124,6 +127,10 @@ class DashboardScreen extends StatefulWidget {
 
   /// 마지막 전체 실행이 Docker 가 꺼져 있어 아무것도 띄우지 않았는지(AT-08). 없으면 늘 false.
   final bool Function(String projectId)? dockerDown;
+
+  /// 그 포트에 웹 화면이 있는지(`servesWebPage`). 없으면 카드에 [열기]를 두지 않는다.
+  final Future<bool?> Function(int port)? webPage;
+  final Future<void> Function(Uri url) openUrl;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -1025,6 +1032,45 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  /// 켜진 항목 → 웹 화면이 있는 포트. 값이 null 이면 확인 중이거나 화면이 없다.
+  final _pages = <String, int?>{};
+
+  /// [s] 의 웹 화면 포트. 켜진 뒤 처음 볼 때 확인을 시작하고, 꺼지면 잊는다.
+  int? _webPort(ServiceConfig s, bool up) {
+    final probe = widget.webPage;
+    if (!up || probe == null) {
+      _pages.remove(s.id);
+      return null;
+    }
+    final ports = switch (s) {
+      ProcessService(:final ports) || ComposeService(:final ports) => ports,
+      _ => const <int>[],
+    };
+    if (!_pages.containsKey(s.id) && ports.isNotEmpty) {
+      _pages[s.id] = null;
+      unawaited(_findPage(s.id, ports, probe));
+    }
+    return _pages[s.id];
+  }
+
+  Future<void> _findPage(String id, List<int> ports, Future<bool?> Function(int) probe) async {
+    // 준비 조건이 없는 항목은 서버가 듣기 전에 `준비 완료`가 될 수 있어 몇 번 더 본다
+    for (var i = 0; i < 15 && mounted && _pages.containsKey(id); i++) {
+      var waiting = false;
+      for (final port in ports) {
+        final page = await probe(port);
+        if (!mounted || !_pages.containsKey(id)) return;
+        if (page == true) {
+          setState(() => _pages[id] = port);
+          return;
+        }
+        waiting = waiting || page == null;
+      }
+      if (!waiting) return;
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+  }
+
   Widget _flowCard(ServiceConfig s) {
     final item = _ref(s);
     final state = widget.runner.stateOf(item);
@@ -1088,6 +1134,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             // "이미지 만드는 중"·"api 와 함께 켜졌어요"(#178)
             if (s is! RemoteService && !external && isUp(state) && _reasons[item] != null)
               Text(_reasons[item]!, style: const TextStyle(fontSize: 12.5, color: C.muted)),
+            if (_webPort(s, state == ItemState.ready || external) case final port?)
+              Tooltip(message: 'localhost:$port', child: Btn('열기', small: true, onPressed: () => widget.openUrl(Uri.parse('http://localhost:$port')))),
           ]),
         ),
       ),
