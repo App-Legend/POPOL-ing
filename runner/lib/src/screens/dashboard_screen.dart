@@ -1038,7 +1038,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final skipped = blocked == null &&
         state == ItemState.stopped &&
         !seen &&
-        (_summary?.items.any((r) => r.item == item && r.outcome == ItemOutcome.skipped) ?? false);
+        (_summary?.items.any((r) => r.item == item && r.outcome == ItemOutcome.skipped && !r.stoppedByUser) ?? false);
     final external = _external(s);
     final Widget action = switch (s) {
       _ when external && _outside(s) == null => const SizedBox.shrink(), // 끌 수 없는 실행기면 켜고 끄지 않는다
@@ -1173,11 +1173,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
     ]);
   }
 
-  /// `성공 2 · 실패 1 · 건너뜀 1` 처럼 있는 결과만. Git pull 은 항목이 아니라 세지 않는다.
-  static String _counts(RunSummary s) => [
-        for (final (outcome, label) in const [(ItemOutcome.ok, '성공'), (ItemOutcome.failed, '실패'), (ItemOutcome.skipped, '건너뜀')])
-          if (s.items.where((r) => r.outcome == outcome).length case final n when n > 0) '$label $n',
-      ].join(' · ');
+  /// `성공 2 · 실패 1 · 중지 1 · 건너뜀 1` 처럼 있는 결과만. Git pull 은 항목이 아니라 세지 않는다.
+  static String _counts(RunSummary s) {
+    String label(ItemResult r) => switch (r.outcome) {
+          ItemOutcome.ok => '성공',
+          ItemOutcome.failed => '실패',
+          ItemOutcome.skipped => r.stoppedByUser ? '중지' : '건너뜀',
+        };
+    return [
+      for (final name in const ['성공', '실패', '중지', '건너뜀'])
+        if (s.items.where((r) => label(r) == name).length case final n when n > 0) '$name $n',
+    ].join(' · ');
+  }
 
   /// 예: `12월 1일 17:56`, 올해가 아니면 `25년 12월 1일 17:56`
   static String _time(DateTime t) =>
