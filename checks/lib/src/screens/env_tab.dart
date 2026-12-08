@@ -111,10 +111,21 @@ class _EnvTabState extends State<EnvTab> {
   var _portsStale = false;
   var _diffStale = false;
   StreamSubscription<String>? _recorded;
+  /// Docker 를 확인하지 못해 자동으로 다시 확인하는 중(#273). [_loads] 는 늦게 온 옛 답을 버리려고 센다.
+  static const _dockerRetryAfter = Duration(seconds: 5);
+  static const _dockerRetryMax = 6;
+  Timer? _dockerTimer;
+  var _dockerRetrying = false;
+  var _dockerChecking = false;
+  /// 창으로 돌아오면 Docker 를 켜고 온 것일 수 있어 다시 확인한다.
+  late final AppLifecycleListener _lifecycle;
+  var _dockerRetries = 0;
+  var _loads = 0;
 
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _onResume);
     _wasFixing = {..._fixes.running.keys};
     _fixes.addListener(_onFixes);
     unawaited(_load());
@@ -130,6 +141,8 @@ class _EnvTabState extends State<EnvTab> {
     _fixes.removeListener(_onFixes);
     unawaited(_events?.cancel());
     unawaited(_recorded?.cancel());
+    _dockerTimer?.cancel();
+    _lifecycle.dispose();
     super.dispose();
   }
 
@@ -152,6 +165,57 @@ class _EnvTabState extends State<EnvTab> {
       } while (_portsStale && !_loading);
     } finally {
       _refreshingPorts = false;
+    }
+  }
+
+  /// Docker 만 한 번 확인한다(켜고 왔을 수도, 끄고 왔을 수도 있다). 답이 없으면 자동 확인으로 이어진다.
+  void _onResume() {
+    if (_loading || _dockerRetrying || _dockerChecking) return;
+    if (!(_tools?.any((t) => t.requirement is DockerRequirement) ?? false)) return;
+    _dockerRetries = 0;
+    unawaited(_checkDocker(auto: false));
+  }
+
+  void _scheduleDockerRetry() {
+    _dockerRetrying = true;
+    _dockerTimer = Timer(_dockerRetryAfter, () => unawaited(_checkDocker(auto: true)));
+  }
+
+  /// Docker 만 다시 확인한다. 자동 확인([auto])은 켜지는 도중에 '꺼짐'이 올 수 있어, 켜지거나 [_dockerRetryMax]번이 될 때까지 계속한다.
+  Future<void> _checkDocker({required bool auto}) async {
+    final load = _loads;
+    final tools = _tools;
+    if (tools == null) return;
+    if (auto) _dockerRetries++;
+    _dockerChecking = true;
+    final docker = [for (final t in tools) if (t.requirement is DockerRequirement) t.requirement];
+    List<EnvCheckResult> results;
+    try {
+      results = await widget.env.check(docker);
+    } catch (_) {
+      results = const [];
+    }
+    _dockerChecking = false;
+    if (!mounted || load != _loads) return; // 그 사이 전체 점검이 다시 시작됐다
+    final passed = results.isNotEmpty && results.every((r) => r.status == EnvStatus.passed);
+    final wasPassed = _tools!.where((t) => t.requirement is DockerRequirement).every((t) => t.status == EnvStatus.passed);
+    setState(() {
+      if (results.length == docker.length) {
+        var next = 0;
+        _tools = [for (final t in _tools!) t.requirement is DockerRequirement ? results[next++] : t];
+      }
+      final again = auto ? _dockerRetries < _dockerRetryMax : results.any((r) => r.status == EnvStatus.checkFailed);
+      if (!passed && again) {
+        _scheduleDockerRetry();
+      } else {
+        _dockerRetrying = false;
+      }
+    });
+    _reportProblems();
+    // Docker 가 켜지거나 꺼지면 포트를 쓰는 컨테이너와 "달라진 것"도 달라질 수 있다.
+    if (passed != wasPassed) {
+      unawaited(_refreshPorts());
+      unawaited(_refreshDiff());
     }
   }
 
@@ -197,6 +261,10 @@ class _EnvTabState extends State<EnvTab> {
 
   Future<void> _load() async {
     if (!mounted) return; // 오래 걸리는 일을 기다린 사이에 화면이 닫혔을 수 있다(#258)
+    _loads++;
+    _dockerTimer?.cancel();
+    _dockerRetrying = false;
+    _dockerRetries = 0;
     setState(() => _loading = true);
     final ProjectConfig? config;
     final String folder;
@@ -246,6 +314,7 @@ class _EnvTabState extends State<EnvTab> {
       _loadError = null;
       _loading = false;
       _checkedAt = DateTime.now();
+      if (tools?.any((t) => t.requirement is DockerRequirement && t.status == EnvStatus.checkFailed) ?? false) _scheduleDockerRetry();
     });
     _reportProblems();
     if (_portsStale) unawaited(_refreshPorts());
@@ -470,6 +539,10 @@ class _EnvTabState extends State<EnvTab> {
     return [(name, mineUp || u.processName == null ? null : 'PC 프로그램')];
   }
 
+  String? _toolMessage(EnvCheckResult t) => _dockerRetrying && t.requirement is DockerRequirement && t.status != EnvStatus.passed
+      ? '켜지는 중일 수 있어요. 잠시 뒤 자동으로 다시 확인해요.'
+      : t.message;
+
   Widget _toolPanel() {
     final tools = _tools;
     final bad = tools?.where((t) => t.status != EnvStatus.passed).length ?? 0;
@@ -500,7 +573,7 @@ class _EnvTabState extends State<EnvTab> {
                         Text(_found(t), style: mono),
                         Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [
                           _statusChip(t.status),
-                          if (t.message != null) Text(t.message!, style: const TextStyle(fontSize: 12, color: C.muted)),
+                          if (_toolMessage(t) case final message?) Text(message, style: const TextStyle(fontSize: 12, color: C.muted)),
                           ..._fixCell(t),
                         ]),
                         t.installPath == null
