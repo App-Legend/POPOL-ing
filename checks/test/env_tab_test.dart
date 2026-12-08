@@ -91,6 +91,29 @@ class _CountingChecker extends _PathChecker {
   }
 }
 
+/// Docker 답을 [docker] 순서대로 준다(마지막 값은 계속). 도구는 모두 통과. [gate] 가 있으면 Docker 답을 붙잡는다.
+class _SlowDocker implements EnvChecker {
+  _SlowDocker(this.docker);
+  List<EnvStatus> docker;
+  Completer<void>? gate;
+  final asked = <List<Requirement>>[];
+  int get retries => asked.where((r) => r.length == 1 && r.single is DockerRequirement).length;
+
+  @override
+  Future<List<EnvCheckResult>> check(List<Requirement> requires) async {
+    asked.add(requires);
+    final status = docker.length > 1 ? docker.removeAt(0) : docker.single;
+    final held = gate;
+    if (held != null) await held.future;
+    return [
+      for (final r in requires)
+        r is DockerRequirement
+            ? EnvCheckResult(requirement: r, status: status, message: status == EnvStatus.passed ? null : '답이 없어요')
+            : EnvCheckResult(requirement: r, status: EnvStatus.passed, foundVersion: '1.0.0'),
+    ];
+  }
+}
+
 void main() {
   late FakeProjectRepository projects;
   setUp(() => projects = FakeProjectRepository.withSamples());
@@ -119,6 +142,112 @@ void main() {
     await pump(tester, tab());
     expect(find.text('3개 모두 맞아요'), findsOneWidget);
     expect(find.text('22.3.0'), findsOneWidget);
+  });
+
+  group('Docker 자동 재점검 (#273)', () {
+    const auto = '켜지는 중일 수 있어요. 잠시 뒤 자동으로 다시 확인해요.';
+    Future<void> wait(WidgetTester tester, [int times = 1]) async {
+      for (var i = 0; i < times; i++) {
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump();
+      }
+    }
+
+    testWidgets('확인하지 못하면 5초 뒤 Docker 만 다시 확인하고, 켜지면 멈춘다', (tester) async {
+      // 켜지는 도중에는 '꺼짐'이 올 수 있어, 그래도 계속 확인한다
+      final env = _SlowDocker([EnvStatus.checkFailed, EnvStatus.daemonNotRunning, EnvStatus.passed]);
+      await pump(tester, tab(env: env));
+      expect(find.text(auto), findsOneWidget);
+      await wait(tester);
+      expect(env.retries, 1);
+      expect(find.text(auto), findsOneWidget);
+      await wait(tester);
+      expect(env.retries, 2);
+      expect(find.text(auto), findsNothing);
+      expect(find.text('3개 모두 맞아요'), findsOneWidget);
+      await wait(tester, 3);
+      expect(env.retries, 2);
+    });
+
+    testWidgets('6번까지만 확인하고 원래 안내로 돌아온다', (tester) async {
+      final env = _SlowDocker([EnvStatus.checkFailed]);
+      await pump(tester, tab(env: env));
+      await wait(tester, 10);
+      expect(env.retries, 6);
+      expect(find.text(auto), findsNothing);
+      expect(find.text('답이 없어요'), findsOneWidget);
+    });
+
+    testWidgets('처음부터 꺼져 있으면 자동으로 확인하지 않는다', (tester) async {
+      final env = _SlowDocker([EnvStatus.daemonNotRunning]);
+      await pump(tester, tab(env: env));
+      await wait(tester, 3);
+      expect(env.retries, 0);
+    });
+
+    testWidgets('자동 확인 중에 다시 점검하면 늦게 온 옛 답은 버린다', (tester) async {
+      final env = _SlowDocker([EnvStatus.checkFailed]);
+      await pump(tester, tab(env: env));
+      final gate = env.gate = Completer<void>();
+      await tester.pump(const Duration(seconds: 5)); // 자동 확인이 답을 기다리는 중
+      env
+        ..gate = null
+        ..docker = [EnvStatus.passed];
+      await tester.tap(find.text('환경 다시 점검'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      gate.complete();
+      await tester.pump();
+      expect(find.text('3개 모두 맞아요'), findsOneWidget);
+      expect(find.text(auto), findsNothing);
+    });
+
+    Future<void> comeBack(WidgetTester tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('창으로 돌아오면 꺼져 있던 Docker 를 다시 확인한다', (tester) async {
+      final env = _SlowDocker([EnvStatus.daemonNotRunning, EnvStatus.daemonNotRunning, EnvStatus.passed]);
+      await pump(tester, tab(env: env));
+      await comeBack(tester);
+      expect(env.retries, 1);
+      await wait(tester, 3);
+      expect(env.retries, 1, reason: '여전히 꺼져 있으면 되풀이하지 않는다');
+      await comeBack(tester);
+      expect(env.retries, 2);
+      expect(find.text('3개 모두 맞아요'), findsOneWidget);
+      env.docker = [EnvStatus.daemonNotRunning];
+      await comeBack(tester);
+      expect(env.retries, 3, reason: '켜져 있다가 꺼진 것도 본다');
+      expect(find.text('3개 모두 맞아요'), findsNothing);
+    });
+
+    testWidgets('돌아왔을 때 답이 없으면 자동 확인을 시작하고, 확인 중에 또 돌아와도 겹치지 않는다', (tester) async {
+      final env = _SlowDocker([EnvStatus.daemonNotRunning, EnvStatus.checkFailed]);
+      await pump(tester, tab(env: env));
+      final gate = env.gate = Completer<void>();
+      await comeBack(tester);
+      await comeBack(tester);
+      expect(env.retries, 1);
+      env.gate = null;
+      gate.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(auto), findsOneWidget);
+      await wait(tester);
+      expect(env.retries, 2);
+    });
+
+    testWidgets('탭을 닫으면 더 확인하지 않는다', (tester) async {
+      final env = _SlowDocker([EnvStatus.checkFailed]);
+      await pump(tester, tab(env: env));
+      await tester.pumpWidget(const SizedBox());
+      await wait(tester, 3);
+      expect(env.retries, 0);
+    });
   });
 
   testWidgets('설치 위치 칸', (tester) async {
