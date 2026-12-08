@@ -284,15 +284,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  /// 이번 전체 실행 중에 사용자가 멈췄다.
+  var _stoppedByUser = false;
+
   Future<void> _runAll() => _run('all', () async {
+        _stoppedByUser = false;
         final s = await _runFlow.runAll(context, _id);
         if (s == null || !mounted) return; // [취소]면 아무것도 띄우지 않았다
+        // 직접 멈춘 것은 `건너뜀`·실패로 보이지 않게 이번 결과를 화면에 남기지 않는다
+        if (_stoppedByUser && !s.items.any((r) => r.outcome == ItemOutcome.failed)) return;
         setState(() => _summary = s);
         if (_project case final p?) unawaited(_loadGit(p.folderPath));
       });
 
   /// 전체 실행이 최신 코드를 기다리는 중에도 누를 수 있게 따로 막는다.
   Future<void> _stopAll() => _run('stopAll', () async {
+        _stoppedByUser = true;
         final outside = [for (final s in _services) if (_outside(s) case final pid?) (s, pid)];
         if (outside.isNotEmpty && !await _endOutside(outside)) return; // [취소]면 아무것도 끄지 않는다
         if (!mounted) return;
@@ -308,7 +315,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       };
 
   /// 아직 시작하지 않은 항목만 시작하지 않는다. 이미 켠 항목은 그대로 둔다(AT-27).
-  Future<void> _cancelRun(RunControl control) => _run('cancel', () => control.cancelRun(_id));
+  Future<void> _cancelRun(RunControl control) => _run('cancel', () {
+        _stoppedByUser = true;
+        return control.cancelRun(_id);
+      });
 
   /// 준비 시간을 넘긴 항목을 켜 둔 채 한 번 더 기다린다(AT-05).
   Future<void> _waitLonger(RunControl control, ServiceConfig s) => _run(s.id, () async {
@@ -323,6 +333,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       });
 
   Future<void> _stop(ServiceConfig s) => _run(s.id, () async {
+        _stoppedByUser = true;
         if (_outside(s) case final pid?) {
           await _endOutside([(s, pid)]);
           return;

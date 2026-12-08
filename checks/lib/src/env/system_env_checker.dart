@@ -22,13 +22,14 @@ typedef LocateCli = String? Function(String cli);
 /// - 버전은 `<명령> --version` 의 출력(stdout·stderr)에서 처음 나오는 `x.y(.z)` 로 읽는다.
 ///   출력 방식이 다른 도구만 [_versionArgs] 에 따로 적는다.
 /// - 명령 이름은 [_safeName] 만 실행한다. popoling.yaml 은 남이 만든 것일 수 있어서.
-/// - 명령마다 [timeout] 안에 답이 없으면 점검 실패로 본다.
+/// - 도구는 [cliTimeout], Docker 는 [timeout] 안에 답이 없으면 점검 실패로 본다(Docker 는 켜지는 중일 수 있어 꺼짐으로 보지 않는다).
 class SystemEnvChecker implements EnvChecker {
   SystemEnvChecker({
     RunProcess run = runProcess,
     ResolveCli? resolve,
     LocateCli? locate,
     this.timeout = const Duration(seconds: 10),
+    this.cliTimeout = const Duration(seconds: 30),
   })
       // ignore: prefer_initializing_formals, 이름 있는 매개변수는 _ 로 시작할 수 없다
       : _run = run,
@@ -39,8 +40,11 @@ class SystemEnvChecker implements EnvChecker {
   final ResolveCli _resolve;
   final LocateCli _locate;
 
-  /// 명령 하나를 기다리는 시간.
+  /// Docker 를 기다리는 시간. [전체 실행] 전에도 쓰여서 짧게 둔다.
   final Duration timeout;
+
+  /// 도구의 버전 명령을 기다리는 시간. 처음 실행이 느린 도구(flutter 등)가 있어 더 길다.
+  final Duration cliTimeout;
 
   static final _safeName = RegExp(r'^[A-Za-z0-9._-]+$');
 
@@ -79,7 +83,7 @@ class SystemEnvChecker implements EnvChecker {
     if (!_safeName.hasMatch(cli) || cli.startsWith('.')) {
       return result(EnvStatus.checkFailed, message: '명령 이름에는 영문·숫자·. - _ 만 쓸 수 있어요: "$cli"');
     }
-    final output = await _call(cli, _versionArgs[cli] ?? const ['--version']);
+    final output = await _call(cli, _versionArgs[cli] ?? const ['--version'], limit: cliTimeout);
     switch (output) {
       case _NotFound():
         return result(EnvStatus.notInstalled, message: '$cli 명령을 찾을 수 없어요. 설치했다면 PATH 에 들어 있는지 확인해 주세요.');
@@ -103,10 +107,15 @@ class SystemEnvChecker implements EnvChecker {
   }
 
   Future<EnvCheckResult> _docker(DockerRequirement r) async {
-    final output = await _call('docker', const ['version', '--format', '{{.Server.Version}}'], requireSuccess: true);
+    final output = await _call('docker', const ['version', '--format', '{{.Server.Version}}'], limit: timeout, requireSuccess: true);
     return switch (output) {
       _NotFound() => EnvCheckResult(
           requirement: r, status: EnvStatus.notInstalled, message: 'docker 명령을 찾을 수 없어요. Docker Desktop 을 설치해 주세요.'),
+      _Failed(timedOut: true) => EnvCheckResult(
+          requirement: r,
+          status: EnvStatus.checkFailed,
+          message: 'Docker 가 ${timeout.inSeconds}초 안에 답하지 않았어요. 켜지는 중일 수 있어요. 잠시 뒤 [다시 점검]을 눌러 주세요.',
+          installPath: _where('docker')),
       _Failed() => EnvCheckResult(
           requirement: r,
           status: EnvStatus.daemonNotRunning,
@@ -128,7 +137,7 @@ class SystemEnvChecker implements EnvChecker {
   }
 
   /// [cli] 를 [args] 로 실행한다. [requireSuccess] 면 종료 코드가 0 이 아닐 때 [_Failed].
-  Future<_CallResult> _call(String cli, List<String> args, {bool requireSuccess = false}) async {
+  Future<_CallResult> _call(String cli, List<String> args, {required Duration limit, bool requireSuccess = false}) async {
     final List<String>? command;
     try {
       command = _resolve(cli, args);
@@ -138,13 +147,13 @@ class SystemEnvChecker implements EnvChecker {
     if (command == null) return const _NotFound();
     try {
       // shortcut: 시간을 넘긴 명령은 기다리지 않을 뿐 끝까지 죽이지는 않는다. 버전 명령은 금방 끝나서.
-      final r = await _run(command.first, command.sublist(1)).timeout(timeout);
+      final r = await _run(command.first, command.sublist(1)).timeout(limit);
       if (requireSuccess && r.exitCode != 0) return _Failed('${r.stderr}'.trim());
       return _Output('${r.stdout}\n${r.stderr}', r.exitCode);
     } on ProcessException {
       return const _NotFound();
     } on TimeoutException {
-      return _Failed('$cli 가 ${timeout.inSeconds}초 안에 답하지 않았어요.');
+      return _Failed('$cli 가 ${limit.inSeconds}초 안에 답하지 않았어요. [다시 점검]을 눌러 보고, 계속 그러면 터미널에서 한 번 실행해 주세요.', timedOut: true);
     }
   }
 
@@ -174,8 +183,9 @@ class _NotFound extends _CallResult {
 }
 
 class _Failed extends _CallResult {
-  const _Failed(this.message);
+  const _Failed(this.message, {this.timedOut = false});
   final String message;
+  final bool timedOut;
 }
 
 class _Output extends _CallResult {

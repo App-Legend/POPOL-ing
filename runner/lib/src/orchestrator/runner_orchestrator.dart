@@ -254,9 +254,16 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     _set(item, ItemState.ready, reason: '터미널 등에서 이미 켜져 있어요 (${containers.map((c) => c.name).join(', ')}).');
   }
 
+  /// 포폴링이 띄운 것은 밖에서 켠 것이 아니다. 명령·폴더가 같은 항목이 여럿이면 서로를 찾는다(#280).
   Future<int?> _findOutside(Project project, ProcessService s) async {
     final cwd = _inside(project.folderPath, s.cwd);
-    return cwd == null ? null : processes.findRunning(s.command, workingDirectory: cwd);
+    if (cwd == null) return null;
+    final pid = await processes.findRunning(s.command, workingDirectory: cwd);
+    if (pid == null) return null;
+    for (final mine in [..._running.values]) {
+      if (await mine.contains(pid)) return null;
+    }
+    return pid;
   }
 
   /// 터미널 등에서 켠 항목([externalPid])을 끈다. 사용자가 확인 창에서 동의한 뒤에만 부른다. 예외를 던지지 않는다.
@@ -607,7 +614,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     }
     final summary = RunSummary(
         projectId: projectId, startedAt: startedAt, finishedAt: DateTime.now(), items: [...results.values], pull: pull);
-    await store.saveRun(summary);
+    // 사용자가 [시작 취소]·중지해서 끝난 실행은 실패가 아니다. 남기면 홈 카드가 `실패`, 항목이 `건너뜀`으로 보인다
+    final stopped = cancel.isCompleted || (_stopAlls[projectId] ?? 0) != stopAlls || results.values.any((r) => r.stoppedByUser);
+    if (!stopped || results.values.any((r) => r.outcome == ItemOutcome.failed)) await store.saveRun(summary);
     if (summary.succeeded) _events.add(RunSucceeded(summary));
     return summary;
   }
@@ -994,7 +1003,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
 
     // 포트가 없으면 포트 검사로는 터미널에서 먼저 켠 것을 알 수 없다. 같은 폴더의 같은 명령을 찾는다.
     if (service.ports.isEmpty) {
-      final pid = await processes.findRunning(service.command, workingDirectory: cwd);
+      final pid = await _findOutside(project, service);
       if (cancel.isCompleted) return _cancelled(item);
       if (pid != null) {
         _markExternal(item, pid);
@@ -1067,7 +1076,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     _lateReady.remove(item);
     final Future<ReadyResult> ready;
     try {
-      ready = readiness.wait(condition, lines: lines.stream, exited: exited, cancelled: cancel.future);
+      // 로그 조건은 중계가 끝나면 더 나올 줄이 없다. 남은 자식(빌드 도구 등)까지 기다리면 실패해도 계속 `실행 중`이다
+      ready = readiness.wait(condition,
+          lines: lines.stream, exited: condition is LogReady ? process.exitCode : exited, cancelled: cancel.future);
     } catch (_) {
       // 준비 조건이 잘못됐으면(정규식 오류 등) 띄운 프로세스를 남기지 않는다.
       _running.remove(item);
@@ -1081,7 +1092,8 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     if (cancel.isCompleted) return _cancelled(item);
     if (!r.ok) {
       if (r.timedOut) _watchLateReady(item, condition, lines.stream, exited); // 근거를 읽는 사이 나온 줄도 잡게 먼저 건다
-      final code = _exitCodes[item];
+      var code = _exitCodes[item];
+      if (code == null && !r.timedOut && condition is LogReady) code = await process.exitCode.timeout(const Duration(seconds: 1), onTimeout: () => -1);
       final evidence = await _evidence(item);
       if (cancel.isCompleted) return _cancelled(item);
       final FailureCause cause = r.timedOut

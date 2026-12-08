@@ -58,12 +58,24 @@ void main() {
     test('정해진 시간 안에 답이 없으면 점검 실패', () async {
       final checker = SystemEnvChecker(
         resolve: _direct,
-        timeout: const Duration(milliseconds: 50),
+        cliTimeout: const Duration(milliseconds: 50),
         run: (_, _) => Completer<ProcessResult>().future,
       );
       final [r] = await checker.check([const CliRequirement('node')]);
       expect(r.status, EnvStatus.checkFailed);
       expect(r.message, contains('답하지 않'));
+      expect(r.message, contains('[다시 점검]'));
+    });
+
+    test('Docker 가 시간 안에 답이 없으면 꺼짐이 아니라 켜지는 중일 수 있다고 알린다', () async {
+      final checker = SystemEnvChecker(
+        resolve: _direct,
+        timeout: const Duration(milliseconds: 50),
+        run: (_, _) => Completer<ProcessResult>().future,
+      );
+      final [r] = await checker.check([const DockerRequirement()]);
+      expect(r.status, EnvStatus.checkFailed);
+      expect(r.message, contains('켜지는 중'));
     });
 
     test('버전을 읽지 못하면: 버전 조건이 있으면 점검 실패, 없으면 설치만 확인해 통과', () async {

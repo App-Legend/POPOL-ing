@@ -630,6 +630,12 @@ services:
       expect(await launcher.composeOwnerOf(6379), const ItemRef(projectId: 'shop', serviceId: 'all'));
       expect(await launcher.composeOwnerOf(8080), isNull);
     });
+
+    test('첫 후보의 프로젝트를 못 읽어도 다음 후보를 본다', () async {
+      docker.stdout['ps'] = 'popoling-gone\tmysql\t0.0.0.0:3306->3306/tcp\n'
+          'popoling-shop\tmysql\t0.0.0.0:3306->3306/tcp\n';
+      expect(await launcher.composeOwnerOf(3306), const ItemRef(projectId: 'shop', serviceId: 'db'));
+    });
   });
 
   group('출력 읽기', () {

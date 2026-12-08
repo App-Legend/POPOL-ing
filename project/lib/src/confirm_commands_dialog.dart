@@ -29,10 +29,15 @@ Future<bool> confirmCommandsDialog(
         child: DialogBody(title, maxWidth: 560, [
           if (headline != null && headline.isNotEmpty) Text(headline, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
           Text(message, style: const TextStyle(fontSize: 14, color: C.text2, height: 1.6)),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: C.headBg, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(8)),
-            child: SelectableText(summarizeCommandsDetailed(services), style: mono.copyWith(fontSize: 12.5, color: C.text, height: 1.6)),
+          // 명령이 많으면 목록만 줄어들어 스크롤되고, 아래 버튼은 그대로 보인다(#279)
+          Flexible(
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: C.headBg, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(8)),
+              child: SingleChildScrollView(
+                child: SelectableText(summarizeCommandsDetailed(services), style: mono.copyWith(fontSize: 12.5, color: C.text, height: 1.6)),
+              ),
+            ),
           ),
           if (note != null) Text(note, style: const TextStyle(fontSize: 13, color: C.muted)),
           Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [

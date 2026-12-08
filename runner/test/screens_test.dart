@@ -469,6 +469,23 @@ void main() {
       });
     }
 
+    testWidgets('로그: 자동 스크롤은 켜짐·꺼짐 글자로 보이고, 화면 지우기는 화면에서만 숨긴다', (tester) async {
+      final logs = _FakeLogs({'api': ['2026-11-24T10:00:01.000 out | 첫 줄']});
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), logs: logs));
+      await tester.tap(find.byKey(const ValueKey('flow-api')));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump();
+      await tester.tap(find.text('자동 스크롤 켜짐'));
+      await tester.pump();
+      expect(find.text('자동 스크롤 꺼짐'), findsOneWidget);
+      expect(find.textContaining('첫 줄', findRichText: true), findsOneWidget);
+      await tester.tap(find.text('화면 지우기'));
+      await tester.pump();
+      expect(find.textContaining('첫 줄', findRichText: true), findsNothing);
+      expect(find.text('화면에서 지움 · 새 출력부터 표시'), findsOneWidget);
+      expect(await logs.tail(const ItemRef(projectId: 'my-team-project', serviceId: 'api')), isNotEmpty, reason: '파일은 그대로');
+    });
+
     testWidgets('실행 중이면 사각형 정지 아이콘, 아니면 재생 아이콘', (tester) async {
       final runner = FakeOrchestrator(projects);
       await pumpScreen(tester, dashboard(runner));
