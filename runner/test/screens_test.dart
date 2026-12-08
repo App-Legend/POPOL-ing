@@ -79,6 +79,20 @@ class _CountingQa extends FakeQaRunner {
 }
 
 /// [gate] 를 열 때까지 전체 실행이 기다린다.
+/// 전체 실행에서 db 는 직접 멈췄고 나머지는 성공. 진짜 실행기처럼 `RunSucceeded` 는 보내지 않는다.
+class _StoppedRunAll extends FakeOrchestrator {
+  _StoppedRunAll(super.projects);
+
+  @override
+  Future<RunSummary> runAll(String projectId) async => RunSummary(projectId: projectId, startedAt: DateTime(2026), finishedAt: DateTime(2026), items: [
+        for (final id in const ['db', 'api', 'web', 'ai'])
+          ItemResult(
+              item: ItemRef(projectId: projectId, serviceId: id),
+              outcome: id == 'db' ? ItemOutcome.skipped : ItemOutcome.ok,
+              stoppedByUser: id == 'db'),
+      ]);
+}
+
 class _SlowRunAll extends FakeOrchestrator {
   _SlowRunAll(super.projects);
 
@@ -455,6 +469,23 @@ void main() {
       });
     }
 
+    testWidgets('로그: 자동 스크롤은 켜짐·꺼짐 글자로 보이고, 화면 지우기는 화면에서만 숨긴다', (tester) async {
+      final logs = _FakeLogs({'api': ['2026-11-24T10:00:01.000 out | 첫 줄']});
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), logs: logs));
+      await tester.tap(find.byKey(const ValueKey('flow-api')));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump();
+      await tester.tap(find.text('자동 스크롤 켜짐'));
+      await tester.pump();
+      expect(find.text('자동 스크롤 꺼짐'), findsOneWidget);
+      expect(find.textContaining('첫 줄', findRichText: true), findsOneWidget);
+      await tester.tap(find.text('화면 지우기'));
+      await tester.pump();
+      expect(find.textContaining('첫 줄', findRichText: true), findsNothing);
+      expect(find.text('화면에서 지움 · 새 출력부터 표시'), findsOneWidget);
+      expect(await logs.tail(const ItemRef(projectId: 'my-team-project', serviceId: 'api')), isNotEmpty, reason: '파일은 그대로');
+    });
+
     testWidgets('실행 중이면 사각형 정지 아이콘, 아니면 재생 아이콘', (tester) async {
       final runner = FakeOrchestrator(projects);
       await pumpScreen(tester, dashboard(runner));
@@ -675,6 +706,13 @@ void main() {
       expect(find.text('일부 실패 · 2/4'), findsOneWidget);
       expect(find.text('성공 2 · 실패 1 · 건너뜀 1'), findsOneWidget);
       expect(find.text('건너뜀'), findsOneWidget);
+    });
+
+    testWidgets('직접 멈춘 항목은 건너뜀이 아니라 중지로 보여 준다(#274)', (tester) async {
+      await pumpScreen(tester, dashboard(_StoppedRunAll(projects)));
+      await tester.tap(tip('전체 실행'));
+      expect(find.text('중지'), findsWidgets);
+      expect(find.textContaining('건너뜀'), findsNothing);
     });
 
     testWidgets('shows tabs in order', (tester) async {

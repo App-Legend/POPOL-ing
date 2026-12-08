@@ -52,6 +52,12 @@ void main() {
     expect(f[CheckCriterion.release], ['README 실행 방법 있음', '테스트 파일 12개', 'CI 설정 없음']);
   });
 
+  test('git 이 추적 중인 .env 가 있으면 알린다(#260)', () async {
+    final source = ProjectScanSource(_Scan(ScanReport(projectId: 'p', scannedAt: at, trackedEnvFiles: const ['api/.env'])));
+    final f = await source.appFindings('p');
+    expect(f[CheckCriterion.config], contains('git에 올라가고 있는 .env 파일 1개'));
+  });
+
   test('파일이 많아 중간에 멈췄으면 알린다', () async {
     final source = ProjectScanSource(_Scan(ScanReport(projectId: 'p', scannedAt: at, truncated: true)));
     final f = await source.appFindings('p');

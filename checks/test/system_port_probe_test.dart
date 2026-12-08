@@ -36,6 +36,12 @@ void main() {
       expect((busy as PortInUse).pid, isNull);
       expect(await probe.whoUses(freePort), isA<PortFree>());
     });
+
+    test('OS 명령으로 모를 때 IPv6 로만 연 포트도 사용 중이라고 답한다', () async {
+      final v6 = await ServerSocket.bind(InternetAddress.loopbackIPv6, 0, v6Only: true);
+      addTearDown(v6.close);
+      expect(await SystemPortProbe(owners: _Unknown()).whoUses(v6.port), isA<PortInUse>());
+    });
   });
 
   group('connect', () {
