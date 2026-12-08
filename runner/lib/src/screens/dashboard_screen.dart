@@ -314,7 +314,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _runAll() => _run('all', () async {
         _stoppedByUser = false;
-        final s = await _runFlow.runAll(context, _id);
+        final s = await _runFlow.runAll(context, _id, onStart: () {
+          if (mounted) setState(() => _tab = 0); // 어느 탭에서 눌러도 실행 로그가 보이게
+        });
         if (s == null || !mounted) return; // [취소]면 아무것도 띄우지 않았다
         // 직접 멈춘 것은 `건너뜀`·실패로 보이지 않게 이번 결과를 화면에 남기지 않는다
         if (_stoppedByUser && !s.items.any((r) => r.outcome == ItemOutcome.failed)) return;
