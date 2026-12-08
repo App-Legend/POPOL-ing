@@ -284,15 +284,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  /// 이번 전체 실행 중에 사용자가 멈췄다.
+  var _stoppedByUser = false;
+
   Future<void> _runAll() => _run('all', () async {
+        _stoppedByUser = false;
         final s = await _runFlow.runAll(context, _id);
         if (s == null || !mounted) return; // [취소]면 아무것도 띄우지 않았다
+        // 직접 멈춘 것은 `건너뜀`·실패로 보이지 않게 이번 결과를 화면에 남기지 않는다
+        if (_stoppedByUser && !s.items.any((r) => r.outcome == ItemOutcome.failed)) return;
         setState(() => _summary = s);
         if (_project case final p?) unawaited(_loadGit(p.folderPath));
       });
 
   /// 전체 실행이 최신 코드를 기다리는 중에도 누를 수 있게 따로 막는다.
   Future<void> _stopAll() => _run('stopAll', () async {
+        _stoppedByUser = true;
         final outside = [for (final s in _services) if (_outside(s) case final pid?) (s, pid)];
         if (outside.isNotEmpty && !await _endOutside(outside)) return; // [취소]면 아무것도 끄지 않는다
         if (!mounted) return;
@@ -308,7 +315,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       };
 
   /// 아직 시작하지 않은 항목만 시작하지 않는다. 이미 켠 항목은 그대로 둔다(AT-27).
-  Future<void> _cancelRun(RunControl control) => _run('cancel', () => control.cancelRun(_id));
+  Future<void> _cancelRun(RunControl control) => _run('cancel', () {
+        _stoppedByUser = true;
+        return control.cancelRun(_id);
+      });
 
   /// 준비 시간을 넘긴 항목을 켜 둔 채 한 번 더 기다린다(AT-05).
   Future<void> _waitLonger(RunControl control, ServiceConfig s) => _run(s.id, () async {
@@ -323,6 +333,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       });
 
   Future<void> _stop(ServiceConfig s) => _run(s.id, () async {
+        _stoppedByUser = true;
         if (_outside(s) case final pid?) {
           await _endOutside([(s, pid)]);
           return;
@@ -1006,7 +1017,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // 지난 결과의 `건너뜀`은 `중지`에만 덮는다. 다시 실행하는 동안의 `대기 중`을 가리면 안 된다
     final skipped = blocked == null &&
         state == ItemState.stopped &&
-        (_summary?.items.any((r) => r.item == item && r.outcome == ItemOutcome.skipped) ?? false);
+        (_summary?.items.any((r) => r.item == item && r.outcome == ItemOutcome.skipped && !r.stoppedByUser) ?? false);
     final external = _external(s);
     final Widget action = switch (s) {
       _ when external && _outside(s) == null => const SizedBox.shrink(), // 끌 수 없는 실행기면 켜고 끄지 않는다
@@ -1141,11 +1152,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
     ]);
   }
 
-  /// `성공 2 · 실패 1 · 건너뜀 1` 처럼 있는 결과만. Git pull 은 항목이 아니라 세지 않는다.
-  static String _counts(RunSummary s) => [
-        for (final (outcome, label) in const [(ItemOutcome.ok, '성공'), (ItemOutcome.failed, '실패'), (ItemOutcome.skipped, '건너뜀')])
-          if (s.items.where((r) => r.outcome == outcome).length case final n when n > 0) '$label $n',
-      ].join(' · ');
+  /// `성공 2 · 실패 1 · 중지 1 · 건너뜀 1` 처럼 있는 결과만. Git pull 은 항목이 아니라 세지 않는다.
+  static String _counts(RunSummary s) {
+    String label(ItemResult r) => switch (r.outcome) {
+          ItemOutcome.ok => '성공',
+          ItemOutcome.failed => '실패',
+          ItemOutcome.skipped => r.stoppedByUser ? '중지' : '건너뜀',
+        };
+    return [
+      for (final name in const ['성공', '실패', '중지', '건너뜀'])
+        if (s.items.where((r) => label(r) == name).length case final n when n > 0) '$name $n',
+    ].join(' · ');
+  }
 
   /// 예: `12월 1일 17:56`, 올해가 아니면 `25년 12월 1일 17:56`
   static String _time(DateTime t) =>

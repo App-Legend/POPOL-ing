@@ -34,6 +34,9 @@ class _ItemLogViewState extends State<ItemLogView> {
   var _filter = 0; // 0 전체, 1 stdout, 2 stderr
   var _query = '';
   var _autoScroll = true;
+
+  /// [화면 지우기] 때의 마지막 줄. 여기까지는 화면에서만 숨긴다(로그 파일은 그대로).
+  LogLine? _clearedAt;
   final _scroll = ScrollController();
   StreamSubscription<RunEvent>? _eventSub;
   StreamSubscription<String>? _composeSub;
@@ -112,7 +115,8 @@ class _ItemLogViewState extends State<ItemLogView> {
   }
 
   List<LogLine> get _visible => [
-        for (final l in _lines)
+        // 지운 줄이 최근 줄 밖으로 밀려났으면(-1) 남은 줄은 모두 새 줄이다
+        for (final l in _clearedAt == null ? _lines : _lines.skip(_lines.lastIndexOf(_clearedAt!) + 1))
           if ((_filter == 0 || l.stream == (_filter == 1 ? 'out' : 'err') || l.stream == '포폴링') &&
               (_query.isEmpty || l.text.toLowerCase().contains(_query.toLowerCase())))
             l,
@@ -133,9 +137,10 @@ class _ItemLogViewState extends State<ItemLogView> {
     final empty = switch (s) {
       RemoteService() => '원격 항목은 포폴링이 띄우지 않아 로그가 없어요.',
       _ when _lines.isEmpty => '아직 로그가 없어요. 항목을 시작하면 여기에 출력이 보여요.',
+      _ when _clearedAt != null && _query.isEmpty && _filter == 0 => '화면에서 지움 · 새 출력부터 표시',
       _ => '검색 결과가 없어요.',
     };
-    Widget darkButton(String label, VoidCallback? onPressed, {bool on = false}) => OutlinedButton(
+    Widget darkButton(String label, VoidCallback? onPressed, {bool on = false, IconData? icon}) => OutlinedButton(
           onPressed: onPressed,
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(0, 32),
@@ -147,7 +152,7 @@ class _ItemLogViewState extends State<ItemLogView> {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
             textStyle: const TextStyle(fontFamily: bodyFont, fontSize: 13, fontWeight: FontWeight.w500),
           ),
-          child: Text(label),
+          child: icon == null ? Text(label) : Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [Icon(icon, size: 15), Text(label)]),
         );
     return Container(
       clipBehavior: Clip.antiAlias,
@@ -156,43 +161,58 @@ class _ItemLogViewState extends State<ItemLogView> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.darkLine))),
-          // 운동장 띠를 넓게 펼치면 한 줄에 다 못 넣는다. 그때만 다음 줄로 넘긴다
+          // 넓으면 한 줄(이름·탭은 왼쪽, 찾기·버튼은 오른쪽), 좁으면 두 줄로 나누고 도구는 그대로 오른쪽에 둔다
           child: LayoutBuilder(builder: (context, box) {
-            final wrap = box.maxWidth < 520;
-            Widget flexible(Widget child) => wrap ? child : Flexible(child: child);
-            Widget search(Widget child) => wrap ? child : Expanded(child: Align(alignment: Alignment.centerRight, child: child));
-            final tools = <Widget>[
-              // 좁으면 항목 이름이 줄어든다(탭·검색 칸이 먼저 자리를 차지한다)
-              flexible(
-                Text.rich(TextSpan(children: [
-                  TextSpan(text: '${s.id} 로그', style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white)),
-                  TextSpan(text: s is ProcessService ? '  · 실시간' : '', style: const TextStyle(color: Color(0xFF8A909C))),
-                ]), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5)),
-              ),
-              if (!wrap) const SizedBox(width: 10),
-              tab('전체', 0),
-              if (s is ProcessService) ...[tab('stdout', 1), tab('stderr', 2)],
-              // 좁은 창에서는 검색 칸이 줄어든다(최대 200).
-              search(
-                SizedBox(
-                  width: 200,
-                  height: 32,
-                  child: TextField(
-                    onChanged: (v) => setState(() => _query = v),
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
-                    decoration: const InputDecoration(
-                      hintText: '로그에서 찾기',
-                      hintStyle: TextStyle(color: Color(0xFF8A909C), fontSize: 13),
-                      prefixIcon: Icon(Icons.search, size: 16, color: Color(0xFF8A909C)),
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(vertical: 8),
-                      enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Color(0xFF3A3E48)), borderRadius: BorderRadius.all(Radius.circular(6))),
-                      focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: C.primary), borderRadius: BorderRadius.all(Radius.circular(6))),
-                    ),
-                  ),
+            final name = Text.rich(
+              TextSpan(children: [
+                TextSpan(text: '${s.id} 로그', style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white)),
+                TextSpan(text: s is ProcessService ? '  · 실시간' : '', style: const TextStyle(color: Color(0xFF8A909C))),
+              ]),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13.5),
+            );
+            final tabs = [tab('전체', 0), if (s is ProcessService) ...[tab('stdout', 1), tab('stderr', 2)]];
+            final search = SizedBox(
+              width: 200,
+              height: 32,
+              child: TextField(
+                onChanged: (v) => setState(() => _query = v),
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: const InputDecoration(
+                  hintText: '로그에서 찾기',
+                  hintStyle: TextStyle(color: Color(0xFF8A909C), fontSize: 13),
+                  prefixIcon: Icon(Icons.search, size: 16, color: Color(0xFF8A909C)),
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(vertical: 8),
+                  enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Color(0xFF3A3E48)), borderRadius: BorderRadius.all(Radius.circular(6))),
+                  focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: C.primary), borderRadius: BorderRadius.all(Radius.circular(6))),
                 ),
               ),
-              darkButton('자동 스크롤', () => setState(() => _autoScroll = !_autoScroll), on: _autoScroll),
+            );
+            final buttons = [
+              // 켜짐·꺼짐을 색만이 아니라 글자와 체크 모양으로 보인다
+              darkButton(
+                _autoScroll ? '자동 스크롤 켜짐' : '자동 스크롤 꺼짐',
+                () {
+                  setState(() => _autoScroll = !_autoScroll);
+                  _scrollToEnd();
+                },
+                on: _autoScroll,
+                icon: _autoScroll ? Icons.check_box : Icons.check_box_outline_blank,
+              ),
+              darkButton(
+                '화면 지우기',
+                visible.isEmpty
+                    ? null
+                    : () => setState(() {
+                          if (s is ComposeService) {
+                            _lines = [];
+                          } else {
+                            _clearedAt = _lines.last;
+                          }
+                        }),
+              ),
               darkButton(
                 '복사',
                 visible.isEmpty
@@ -203,7 +223,19 @@ class _ItemLogViewState extends State<ItemLogView> {
                       },
               ),
             ];
-            return wrap ? Wrap(spacing: 6, runSpacing: 6, children: tools) : Row(spacing: 6, children: tools);
+            if (box.maxWidth >= 760) {
+              return Row(spacing: 6, children: [
+                Flexible(child: name),
+                const SizedBox(width: 10),
+                ...tabs,
+                Expanded(child: Align(alignment: Alignment.centerRight, child: search)),
+                ...buttons,
+              ]);
+            }
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
+              Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [name, const SizedBox(width: 4), ...tabs]),
+              Wrap(alignment: WrapAlignment.end, spacing: 6, runSpacing: 6, children: [search, ...buttons]),
+            ]);
           }),
         ),
         SizedBox(

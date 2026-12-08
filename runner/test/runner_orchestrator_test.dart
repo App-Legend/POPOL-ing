@@ -513,11 +513,39 @@ void main() {
 
       expect(summary.items.firstWhere((r) => r.item == b).outcome, ItemOutcome.skipped);
       expect(summary.items.firstWhere((r) => r.item == b).reason, contains('시작 취소'));
+      expect(summary.items.map((r) => r.stoppedByUser), [true, true], reason: '내가 멈춘 것은 건너뜀이 아니라 중지(#274)');
       expect(o.stateOf(b), ItemState.stopped, reason: '대기 중으로 남지 않는다');
       expect(o.stateOf(a), ItemState.stopped, reason: '시작하던 항목도 멈춘다. 실패로 남지 않는다');
       expect(o.stateOf(a).isFailure, isFalse);
       expect(await count('sleep 41'), 0);
       expect(await count('sleep 42'), 0);
+    });
+
+    test('앞 항목을 직접 멈추면 뒤 항목은 실패가 아니라 중지 때문이라고 알린다(#274)', () async {
+      final o = twoItems(const ProcessService(id: 'a', command: ['sleep', '41'], ready: LogReady(pattern: 'never', timeout: _s5)));
+      final running = o.runAll('demo');
+      await Future<void>.delayed(_ms300);
+      await o.stop(a);
+      final summary = await running.timeout(const Duration(seconds: 1));
+
+      final first = summary.items.firstWhere((r) => r.item == a);
+      expect(first.stoppedByUser, isTrue);
+      expect(first.reason, '켜는 중에 중지를 눌러서 멈췄어요.');
+      final next = summary.items.firstWhere((r) => r.item == b);
+      expect(next.reason, 'a 항목을 중지해서 시작하지 않았어요.');
+      expect(next.stoppedByUser, isFalse, reason: '직접 멈춘 항목이 아니라 건너뜀');
+      expect(await o.lastRun('demo'), isNull, reason: '직접 멈춘 실행은 남기지 않는다');
+    });
+
+    test('켜는 중에 전체 종료를 누르면 누른 버튼 이름으로 알린다(#274)', () async {
+      final o = twoItems(const ProcessService(id: 'a', command: ['sleep', '41'], ready: LogReady(pattern: 'never', timeout: _s5)));
+      final running = o.runAll('demo');
+      await Future<void>.delayed(_ms300);
+      await o.stopAll('demo');
+      final summary = await running.timeout(const Duration(seconds: 1));
+
+      expect(summary.items.firstWhere((r) => r.item == a).reason, '켜는 중에 전체 종료를 눌러서 멈췄어요.');
+      expect(summary.items.map((r) => r.stoppedByUser), [true, true]);
     });
 
     test('시작 취소해도 전체 실행 전에 이미 떠 있던 항목은 그대로 둔다', () async {
@@ -1205,6 +1233,50 @@ void main() {
       await o.stop(db);
       await Future<void>.delayed(_ms300);
       expect(o.stateOf(db), ItemState.stopped);
+    });
+  });
+
+  group('로그 조건인데 명령이 실패하고 자식이 남은 경우', () {
+    test('남은 자식을 기다리지 않고 바로 시작 실패', () async {
+      const svc = ProcessService(
+          id: 'build', command: ['sh', '-c', 'sleep 30 >/dev/null 2>&1 & echo BUILD FAILED; exit 1'], ready: LogReady(pattern: 'never', timeout: Duration(seconds: 20)));
+      const item = ItemRef(projectId: 'demo', serviceId: 'build');
+      final o = orchestrator(demo(tempProject(), extra: [svc]));
+      addTearDown(() => o.stop(item));
+      final watch = Stopwatch()..start();
+      final r = await o.start(item);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+      expect(r.outcome, ItemOutcome.failed);
+      expect(r.exitCode, 1);
+      expect(o.stateOf(item), ItemState.startFailed);
+    });
+  });
+
+  group('명령·폴더가 같은 항목 여러 개 (#280)', () {
+    test('각각 띄우고, 서로를 터미널에서 켠 것으로 보지 않으며, 전체 종료가 끝난다', () async {
+      // 이슈의 `node gen.js` 처럼 스크립트 파일을 띄운다. `sh -c`·exec 는 명령줄 모양이 달라 재현되지 않는다
+      const command = ['sh', 'loop.sh'];
+      final folder = tempProject();
+      File('$folder/loop.sh').writeAsStringSync('echo ready\nsleep 31\n');
+      final project = Project(
+        id: 'demo',
+        name: 'demo',
+        folderPath: folder,
+        registeredAt: DateTime(2026, 12, 7),
+        config: const ProjectConfig(services: [ProcessService(id: 'a', command: command), ProcessService(id: 'b', command: command)]),
+      );
+      final o = orchestrator(project);
+      addTearDown(() => o.stopAll('demo'));
+      expect((await o.start(const ItemRef(projectId: 'demo', serviceId: 'a'))).outcome, ItemOutcome.ok);
+      await Future<void>.delayed(const Duration(milliseconds: 700)); // a 의 프로세스가 뜬 뒤에야 b 가 그것을 찾는다
+      expect((await o.start(const ItemRef(projectId: 'demo', serviceId: 'b'))).outcome, ItemOutcome.ok);
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await o.checkExternal('demo');
+      expect(o.liveProcesses.map((p) => p.item.serviceId), unorderedEquals(['a', 'b']));
+      expect(o.externalPid(const ItemRef(projectId: 'demo', serviceId: 'b')), isNull);
+
+      expect((await o.stopAll('demo').timeout(const Duration(seconds: 15))).succeeded, isTrue);
+      expect(o.liveProcesses, isEmpty);
     });
   });
 

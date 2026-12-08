@@ -153,6 +153,7 @@ Map<String, dynamic> _summaryToJson(RunSummary s) => {
             if (r.reason != null) 'reason': r.reason,
             if (r.exitCode != null) 'exitCode': r.exitCode,
             if (r.forced) 'forced': true,
+            if (r.stoppedByUser) 'stoppedByUser': true,
           },
       ],
     };
@@ -174,6 +175,7 @@ RunSummary _summaryFromJson(Map<String, dynamic> j) => RunSummary(
             reason: r['reason'] as String?,
             exitCode: r['exitCode'] as int?,
             forced: r['forced'] as bool? ?? false,
+            stoppedByUser: r['stoppedByUser'] as bool? ?? false,
           ),
       ],
     );
