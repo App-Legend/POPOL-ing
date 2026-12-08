@@ -6,6 +6,11 @@ on:
   push:
     branches: [dev, main]
 
+# 같은 PR 에 다시 push 하면 이전 실행은 취소한다. dev·main push 는 run_id 가 달라 취소되지 않는다.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   FLUTTER_VERSION: 3.47.6
 
@@ -35,18 +40,15 @@ jobs:
         working-directory: compose
         run: flutter test
 
-  # 지원하는 OS 에서 테스트하고 앱을 만든다.
+  # 지원하는 OS 에서 테스트하고 앱을 만든다. 시간을 줄이려고 테스트 두 묶음과 빌드를 동시에 돌린다.
   test-build:
-    name: ${{ matrix.target }} 테스트 · 빌드
+    name: ${{ matrix.target }} ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            target: macos
-          - os: windows-latest
-            target: windows
-    runs-on: ${{ matrix.os }}
+        target: [macos, windows]
+        part: [테스트 1, 테스트 2, 빌드]
+    runs-on: ${{ matrix.target }}-latest
     defaults:
       run:
         shell: bash
@@ -57,20 +59,25 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       # 한 패키지가 실패해도 끝까지 돌려 실패를 한 번에 보여 준다.
+      # 묶음 1 은 아래 목록, 묶음 2 는 나머지 전부라서 새 패키지도 자동으로 들어온다.
       - name: 패키지별 test
+        if: matrix.part != '빌드'
+        env:
+          PART: ${{ matrix.part }}
         run: |
           failed=
           for pub in */pubspec.yaml; do
             dir=${pub%/pubspec.yaml}
             [ "$dir" != compose ] && [ -d "$dir/test" ] || continue
+            case $dir in runner|checks|core) part='테스트 1' ;; *) part='테스트 2' ;; esac
+            [ "$part" = "$PART" ] || continue
             echo "::group::$dir"
             (cd "$dir" && flutter pub get && flutter test) || failed="$failed $dir"
             echo "::endgroup::"
           done
           [ -z "$failed" ] || { echo "::error::테스트 실패:$failed"; exit 1; }
-      # 테스트가 실패해도 빌드 결과는 따로 본다.
       - name: 빌드
-        if: ${{ !cancelled() }}
+        if: matrix.part == '빌드'
         working-directory: app
         run: |
           flutter pub get
