@@ -299,6 +299,32 @@ void main() {
       ]);
     });
 
+    test('웹 페이지만 있는 폴더는 index.html·style.css 도 보낸다 (#287)', () async {
+      final dir = await folder('p');
+      await write(dir, {'index.html': '<p>\n', 'style.css': 'p {}\n', 'script.js': 'a();\n', 'vendor.min.css': 'p{}\n'});
+      final files = (await scanOf(dir)).filesToSend;
+      expect(files.map((f) => (f.path, f.reason)), [
+        ('index.html', ScanFileReason.entry),
+        ('script.js', ScanFileReason.large),
+        ('style.css', ScanFileReason.large),
+      ]);
+    });
+
+    test('웹 파일은 코드가 쓰고 남은 자리에만 들어간다 (#287)', () async {
+      final dir = await folder('p');
+      final long = List.filled(300, 'p {}').join('\n');
+      await write(dir, {
+        'package.json': '{}\n',
+        'index.html': '<p>\n',
+        'src/index.css': long,
+        'src/main.tsx': 'a\n',
+        'src/App.tsx': 'b\n',
+        'src/api.ts': 'c\n',
+      });
+      final files = (await scanOf(dir)).filesToSend;
+      expect(files.map((f) => f.path), ['package.json', 'src/App.tsx', 'src/main.tsx', 'index.html', 'src/api.ts']);
+    });
+
     test('시작 파일이 없으면 남은 자리를 설정 파일과 큰 코드 파일로 채운다', () async {
       final dir = await folder('p');
       await write(dir, {
