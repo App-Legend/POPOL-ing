@@ -54,6 +54,13 @@ FailureGuide failureGuide(ItemResult result) {
   final logs = [for (final line in cause.evidence) redactSecrets(line).text];
   String code(int? exitCode) => exitCode == null ? '' : ' (종료 코드 $exitCode)';
   return switch (cause) {
+    // #278: flutter run 은 기기가 여럿이면 어느 것으로 켤지 몰라 끝난다. 명령에 -d 와 기기 이름이 있어야 한다.
+    CommandFailed() when logs.any(_moreThanOneDevice.hasMatch) => FailureGuide(
+        what: '실행할 기기가 여러 개라 $id 항목을 어느 기기로 켤지 몰라서 끝났어요.',
+        evidence: logs,
+        tryThis: '설정 탭에서 명령 뒤에 -d 와 기기 이름(예: ${_deviceIds(logs)})을 한 칸씩 띄워 더한 뒤 [다시 켜기]를 눌러 주세요.',
+        actions: const [(GuideAction.start, '다시 켜기')],
+      ),
     CommandFailed(:final exitCode) => FailureGuide(
         what: '$id 명령이 준비되기 전에 끝났어요${code(exitCode)}.',
         evidence: logs,
@@ -125,6 +132,18 @@ FailureGuide failureGuide(ItemResult result) {
         actions: const [(GuideAction.start, '다시 시작')],
       ),
   };
+}
+
+/// `flutter run` 이 연결된 기기가 여러 개라 끝났을 때 찍는 줄(#278).
+final _moreThanOneDevice = RegExp('More than one device connected');
+
+/// 근거의 `flutter devices` 목록 줄(`이름 • 기기 이름 • 종류 • 설명`)에서 기기 이름을 많아야 셋. 없으면 흔한 예.
+String _deviceIds(List<String> lines) {
+  final ids = [
+    for (final line in lines)
+      if (RegExp(r'^.+?\s•\s(\S+)\s+•').firstMatch(line) case final m?) m.group(1)!,
+  ];
+  return ids.isEmpty ? 'chrome, windows' : ids.take(3).join(', ');
 }
 
 /// 실패 안내 카드(#89, 기획서 §8). 로그 탭의 "○○이 실패한 이유" 칸에서 AI 원인 분석보다 먼저 보인다.
