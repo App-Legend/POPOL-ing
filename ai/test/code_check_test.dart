@@ -272,6 +272,40 @@ void main() {
       expect(result.results[1].reason, '600줄 넘는 파일 1개');
     });
 
+    test('보낸 것 줄: 코드 파일·README·실행 정보·커밋·가린 비밀값, 저장했다 읽어도 같다', () {
+      final p = prepareCodeCheck(
+        const [CodeCheckFile('a.js', 'x')],
+        const {},
+        readme: const CodeCheckFile('README.md', '# 앱'),
+        runInfo: const RunInfo(items: ['a: node a.js']),
+        commits: const [CommitInfo('c1', 't', ['a.js'])],
+      );
+      final r = parseCodeCheck('{"answers":[]}', projectId: 'p', at: DateTime(2026, 12, 8), model: 'm', sent: p)!;
+      expect(r.sentLabel, '코드 파일 1개 · README · 실행 정보 · 커밋 1개 · 가린 비밀값 0개');
+      expect(CodeCheckResult.fromJson(r.toJson()).sentLabel, r.sentLabel);
+    });
+
+    test('예전 결과는 README·실행 정보·커밋 없이 읽는다', () {
+      final old = CodeCheckResult.fromJson(const {
+        'projectId': 'p',
+        'at': '2026-12-01T10:00:00.000',
+        'model': 'm',
+        'files': ['a.js'],
+        'hiddenSecrets': 1,
+        'results': [
+          {'criterion': 'config', 'level': 'good', 'reason': 'a'},
+          {'criterion': 'quality', 'level': 'good', 'reason': 'b'},
+          {'criterion': 'release', 'level': 'good', 'reason': 'c'},
+        ],
+      });
+      expect(old.sentLabel, '코드 파일 1개 · 가린 비밀값 1개');
+    });
+
+    test('기준마다 확인 못 한 질문 수를 센다', () {
+      final r = parseCodeCheck(reply, projectId: 'p', at: DateTime(2026, 12, 8), model: 'm', sent: sent())!;
+      expect([for (final c in r.results) c.uncheckedCount], [3, 4, 2], reason: 'sqlConcat 있음·plainPassword 없음 / swallowedError 있음 / 답 없음');
+    });
+
     test('질문 답도 저장했다가 그대로 읽는다', () {
       final all = read('{"id":"inconsistentApi","answer":"yes","reason":"오류인데 200 을 돌려줘요.","evidence":["routes/users.js:30"]}')!;
       final r = judgeCriterion(CheckCriterion.quality, answers: all);

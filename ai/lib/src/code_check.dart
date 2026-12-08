@@ -176,6 +176,9 @@ class CriterionResult {
   /// 이 기준 질문들의 답([CheckQuestion] 순서, 12/08). 예전 결과에는 없다.
   final List<QuestionResult> answers;
 
+  /// 보낸 것 중에 볼 곳이 없어 `확인 못 함`인 질문 수. 화면에는 개수만 보여 준다(기획서 §2).
+  int get uncheckedCount => answers.where((a) => a.answer == QuestionAnswer.unchecked).length;
+
   Map<String, Object?> toJson() => {
         'criterion': criterion.name,
         'level': level.name,
@@ -209,13 +212,16 @@ class CodeCheckResult {
     required this.files,
     required this.hiddenSecrets,
     required this.results,
+    this.readme,
+    this.hasRunInfo = false,
+    this.commitCount = 0,
   });
 
   final String projectId;
   final DateTime at;
   final String model;
 
-  /// 보낸 파일 경로.
+  /// 보낸 코드 파일 경로.
   final List<String> files;
 
   /// 보낼 때 가린 비밀값 줄 수.
@@ -224,7 +230,21 @@ class CodeCheckResult {
   /// 기준마다 하나, [CheckCriterion] 순서.
   final List<CriterionResult> results;
 
+  /// 함께 보낸 README 경로·앱이 아는 실행 정보·커밋 수(12/08). 예전 결과에는 없다.
+  final String? readme;
+  final bool hasRunInfo;
+  final int commitCount;
+
   int count(CheckLevel level) => results.where((r) => r.level == level).length;
+
+  /// 결과 화면 "보낸 것" 줄. 예: `코드 파일 5개 · README · 실행 정보 · 커밋 30개 · 가린 비밀값 2개`
+  String get sentLabel => [
+        '코드 파일 ${files.length}개',
+        if (readme != null) 'README',
+        if (hasRunInfo) '실행 정보',
+        if (commitCount > 0) '커밋 $commitCount개',
+        '가린 비밀값 $hiddenSecrets개',
+      ].join(' · ');
 
   /// 가장 급한 한 줄: 위험 → 주의 → 좋음 순으로 처음 것의 이유.
   String get mostUrgent => ([...results]..sort((a, b) => a.level.index.compareTo(b.level.index))).first.reason;
@@ -239,6 +259,9 @@ class CodeCheckResult {
         'files': files,
         'hiddenSecrets': hiddenSecrets,
         'results': [for (final r in results) r.toJson()],
+        if (readme != null) 'readme': readme,
+        if (hasRunInfo) 'runInfo': true,
+        if (commitCount > 0) 'commits': commitCount,
       };
 
   factory CodeCheckResult.fromJson(Map<String, Object?> j) => CodeCheckResult(
@@ -247,6 +270,9 @@ class CodeCheckResult {
         model: _string(j['model']),
         files: [for (final f in (j['files'] as List?) ?? const []) if (f is String) f],
         hiddenSecrets: j['hiddenSecrets'] is int ? j['hiddenSecrets']! as int : 0,
+        readme: _optional(j['readme']),
+        hasRunInfo: j['runInfo'] == true,
+        commitCount: j['commits'] is int ? j['commits']! as int : 0,
         results: _allCriteria([
           for (final r in (j['results'] as List?) ?? const [])
             if (_known(_map(r)['criterion'])) CriterionResult.fromJson(_map(r)),
@@ -327,7 +353,18 @@ const maxCheckCommits = 30;
 
 /// 보내기 직전 모양: 비밀값처럼 보이는 줄을 `●●●` 로 바꾼 글과 바꾼 곳.
 class PreparedCheck {
-  const PreparedCheck({required this.prompt, required this.files, required this.hiddenAt, this.readme, this.commits = const [], this.findings = const {}});
+  const PreparedCheck({
+    required this.prompt,
+    required this.files,
+    required this.hiddenAt,
+    this.readme,
+    this.hasRunInfo = false,
+    this.commits = const [],
+    this.findings = const {},
+  });
+
+  /// 앱이 아는 실행 정보를 함께 보냈는가.
+  final bool hasRunInfo;
 
   final String prompt;
 
@@ -414,6 +451,7 @@ PreparedCheck prepareCodeCheck(
     readme: readme?.path,
     commits: [for (final c in sentCommits) c.hash],
     findings: findings,
+    hasRunInfo: runInfo != null,
   );
 }
 
@@ -444,6 +482,9 @@ CodeCheckResult? parseCodeCheck(String reply, {required String projectId, requir
     files: sent.files,
     hiddenSecrets: sent.hiddenAt.length,
     results: [for (final c in CheckCriterion.values) judgeCriterion(c, findings: sent.findings[c] ?? const [], answers: answers)],
+    readme: sent.readme,
+    hasRunInfo: sent.hasRunInfo,
+    commitCount: sent.commits.length,
   );
 }
 

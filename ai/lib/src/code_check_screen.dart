@@ -57,8 +57,8 @@ enum _Filter {
   final String label;
 }
 
-const _notSent = '.env처럼 비밀값만 담은 파일, API 키, node_modules·build 폴더, 고르지 않은 나머지 파일';
-const _sendNote = '보낼 파일은 앱이 규칙으로 최대 5개까지 골라요. 비밀값처럼 보이는 줄은 ●●●로 바꿔 보내요.';
+const _notSent = '.env처럼 비밀값만 담은 파일, API 키, node_modules·build 폴더, 고르지 않은 나머지 파일, 도구 설치 경로, 커밋 작성자 이름·이메일';
+const _sendNote = '코드 파일은 앱이 규칙으로 최대 5개까지 골라요. README·앱이 아는 실행 정보·최근 커밋 제목(30개까지)도 함께 보내요. 비밀값처럼 보이는 줄은 ●●●로 바꿔 보내요.';
 const _working = '보통 20초 안에 끝나요. 그동안 다른 일을 해도 돼요.';
 const _caution = '점수는 매기지 않아요. AI 결과는 틀릴 수 있어요. 근거를 확인한 뒤 판단해 주세요.';
 
@@ -279,7 +279,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
         ]),
       ),
       if (r != null) ...[
-        Text('보낸 것: 고른 파일 ${r.files.length}개 · 가린 비밀값 ${r.hiddenSecrets}개 · ${r.model} · ${_when(r.at)}', style: mono.copyWith(fontSize: 12, color: C.text2)),
+        Text('보낸 것: ${r.sentLabel} · ${r.model} · ${_when(r.at)}', style: mono.copyWith(fontSize: 12, color: C.text2)),
         const Text(_caution, style: muted),
       ],
       if (widget.source == null)
@@ -332,9 +332,24 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           onDone: _saved,
         );
 
-  /// 기준 하나: 상태(글자로)·이유·고칠 방법·"앱이 확인" 줄·근거.
+  /// 기준 하나: 상태(글자로)·이유·고칠 방법·`있음`인 질문 줄·"앱이 확인" 줄·근거·확인 못 한 질문 수(기획서 §2, 12/08).
+  ///
+  /// 이유가 `있음` 질문에서 왔으면 그 질문 줄에만 쓰고 머리에는 다시 쓰지 않는다. 질문 답이 없는 예전 결과는 이유·고칠 방법·근거를 그대로 보인다.
   Widget _criterion(CheckCriterion c, CriterionResult? r, List<AppFinding> findings) {
     const small = TextStyle(fontSize: 13, color: C.text2, height: 1.5);
+    final evidenceStyle = mono.copyWith(fontSize: 12, color: C.text2);
+    final found = [for (final a in r?.answers ?? const <QuestionResult>[]) if (a.answer == QuestionAnswer.found) a];
+    final fromAnswer = r != null && found.any((a) => (a.reason ?? a.question.text) == r.reason);
+    Widget answer(QuestionResult a) => Column(
+          key: ValueKey('answer-${a.question.name}'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 2,
+          children: [
+            Text(a.reason ?? a.question.text, style: const TextStyle(fontSize: 14, height: 1.5)),
+            if (a.fix case final fix?) Text('고칠 방법 · $fix', style: small),
+            Text('근거 · ${a.evidence.join(', ')}', style: evidenceStyle),
+          ],
+        );
     final (label, tone) = switch (r?.level) {
       null => ('검사 전', C.idle),
       CheckLevel.danger => ('위험', C.bad),
@@ -350,10 +365,14 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           Expanded(child: Text(c.label, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700))),
           StatusChip(label, tone),
         ]),
-        if (r != null) Text(r.reason, style: const TextStyle(fontSize: 14, height: 1.5)),
-        if (r?.fix case final fix?) Text('고칠 방법 · $fix', style: small),
+        if (r != null && !fromAnswer) ...[
+          Text(r.reason, style: const TextStyle(fontSize: 14, height: 1.5)),
+          if (r.fix case final fix?) Text('고칠 방법 · $fix', style: small),
+        ],
+        for (final a in found) answer(a),
         Text(findings.isEmpty ? '앱이 확인 · 아직 규칙 검사 결과가 없어요' : '앱이 확인 · ${findings.map((f) => f.text).join(' · ')}', style: small),
-        if (r != null && r.evidence.isNotEmpty) Text('근거 · ${r.evidence.join(', ')}', style: mono.copyWith(fontSize: 12, color: C.text2)),
+        if (r != null && !fromAnswer && r.evidence.isNotEmpty) Text('근거 · ${r.evidence.join(', ')}', style: evidenceStyle),
+        if (r != null && r.uncheckedCount > 0) Text('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 ${r.uncheckedCount}개', style: small),
       ]),
     );
   }

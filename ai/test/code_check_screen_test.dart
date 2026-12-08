@@ -148,6 +148,7 @@ void main() {
     expect(preview, contains('[가린 비밀값 1곳] api/config.js:2'));
     expect(preview, isNot(contains('sk-live-abcdefghijklmnop')));
     expect(find.textContaining('보내지 않는 것: .env처럼 비밀값만 담은 파일'), findsOneWidget);
+    expect(find.textContaining('도구 설치 경로, 커밋 작성자'), findsOneWidget);
     expect(client.sent, isEmpty);
 
     await tester.tap(btn('보내기'));
@@ -157,9 +158,59 @@ void main() {
     expect(find.text('주의'), findsOneWidget);
     expect(find.text('좋음'), findsOneWidget);
     expect(find.text('삭제 API 에 로그인 확인이 없어요.'), findsWidgets);
-    expect(find.text('보낸 것: 고른 파일 2개 · 가린 비밀값 1개 · gemini-flash-latest · 11/28 15:04'), findsOneWidget);
+    expect(find.text('보낸 것: 코드 파일 2개 · README · 커밋 1개 · 가린 비밀값 1개 · gemini-flash-latest · 11/28 15:04'), findsOneWidget);
     expect(find.textContaining('점수는 매기지 않아요'), findsOneWidget);
     expect((await store.load())['my-team-project']!.countsLabel, '위험 1 · 주의 1 · 좋음 1');
+  });
+
+  testWidgets('12/08 있음인 질문마다 이유·고칠 방법·근거, 확인 못 한 질문은 개수만', (tester) async {
+    final store = CodeCheckStore.memory();
+    final sent = prepareCodeCheck(const [CodeCheckFile('api/config.js', 'x'), CodeCheckFile('api/server.js', 'y')], const {});
+    await store.save(parseCodeCheck(reply, projectId: 'my-team-project', at: now, model: 'm', sent: sent)!);
+    await open(tester, source: FakeSource(), store: store);
+    final config = find.byKey(const ValueKey('criterion-config'));
+    Finder inConfig(String text) => find.descendant(of: config, matching: find.text(text));
+    expect(inConfig('삭제 API 에 로그인 확인이 없어요.'), findsOneWidget, reason: '이유를 기준 머리와 질문 줄에 두 번 쓰지 않는다');
+    expect(inConfig('고칠 방법 · 삭제 API 에도 로그인 확인을 넣어 주세요.'), findsOneWidget);
+    expect(inConfig('근거 · api/config.js:1'), findsOneWidget);
+    expect(inConfig('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 4개'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('criterion-release')), matching: find.text('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 2개')),
+      findsOneWidget,
+      reason: '좋음이어도 못 본 질문이 있으면 알린다',
+    );
+  });
+
+  testWidgets('12/08 앱이 확인한 줄 때문에 주의면 그 줄이 이유로 보인다', (tester) async {
+    final store = CodeCheckStore.memory();
+    final sent = prepareCodeCheck(const [CodeCheckFile('api/config.js', 'x')], const {
+      CheckCriterion.config: [AppFinding('.gitignore 에 .env 없음', CheckLevel.caution)],
+    });
+    await store.save(parseCodeCheck('{"answers":[]}', projectId: 'my-team-project', at: now, model: 'm', sent: sent)!);
+    await open(tester, source: FakeSource(), store: store);
+    expect(find.descendant(of: find.byKey(const ValueKey('criterion-config')), matching: find.text('.gitignore 에 .env 없음')), findsOneWidget);
+  });
+
+  testWidgets('예전 결과(질문 답 없이 저장된 것)는 이유·고칠 방법·근거를 그대로 보인다', (tester) async {
+    final store = CodeCheckStore.memory();
+    await store.save(CodeCheckResult.fromJson(const {
+      'projectId': 'my-team-project',
+      'at': '2026-12-01T10:00:00.000',
+      'model': 'm',
+      'files': ['a.js'],
+      'hiddenSecrets': 0,
+      'results': [
+        {'criterion': 'config', 'level': 'danger', 'reason': '.env 가 .gitignore 에 없어요.', 'fix': '.gitignore 에 .env 를 넣어 주세요.', 'evidence': ['.gitignore:1']},
+        {'criterion': 'quality', 'level': 'good', 'reason': 'b'},
+        {'criterion': 'release', 'level': 'good', 'reason': 'c'},
+      ],
+    }));
+    await open(tester, source: FakeSource(), store: store);
+    final config = find.byKey(const ValueKey('criterion-config'));
+    expect(find.descendant(of: config, matching: find.text('고칠 방법 · .gitignore 에 .env 를 넣어 주세요.')), findsOneWidget);
+    expect(find.descendant(of: config, matching: find.text('근거 · .gitignore:1')), findsOneWidget);
+    expect(find.textContaining('확인 못 한 질문'), findsNothing, reason: '예전 결과에는 질문 답이 없다');
+    expect(find.text('보낸 것: 코드 파일 1개 · 가린 비밀값 0개 · m · 12/1 10:00'), findsOneWidget);
   });
 
   testWidgets('#222 [검사 기록 지우기]는 지울 것을 보여 주고, [취소]면 그대로, [기록 지우기]면 처음 상태로', (tester) async {
