@@ -1196,10 +1196,25 @@ void main() {
       expect(find.text('지금 보는 프로젝트'), findsNothing);
     });
 
+    testWidgets('다른 탭에서 [전체 실행]하면 실행이 끝나기 전에 로그 탭으로 바뀐다 (#289)', (tester) async {
+      final runner = _SlowRunAll(projects);
+      await pumpScreen(tester, dashboard(runner, tabs: [ProjectTab(id: 'x', label: '다른 탭', order: 1, build: (_, _) => const Text('다른 탭 내용'))]));
+      await tester.tap(find.text('다른 탭'));
+      await tester.pumpAndSettle();
+      await tester.tap(tip('전체 실행'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('다른 탭 내용'), findsNothing);
+      expect(find.text('실행 흐름'), findsOneWidget);
+      runner.gate.complete();
+      await tester.pumpAndSettle();
+    });
+
     group('pull 뒤 바뀐 명령 확인 창 (#103)', () {
       final commit = FileCommit(shortHash: '4d6153a', author: '윤서', committedAt: DateTime(2026, 12, 1, 9, 5), subject: 'web 실행 명령 바꿈');
 
-      DashboardScreen screen(_SyncProjects repo, Orchestrator runner) => DashboardScreen(
+      DashboardScreen screen(_SyncProjects repo, Orchestrator runner, {List<ProjectTab> tabs = const []}) => DashboardScreen(
+            tabs: tabs,
             projectId: 'my-team-project',
             projects: repo,
             runner: runner,
@@ -1241,14 +1256,17 @@ void main() {
       testWidgets('이미 명령 확인이 필요하면(Git 탭에서 받은 뒤) 실행하기 전에 묻고, [취소]면 실행하지 않는다', (tester) async {
         final repo = _SyncProjects();
         final runner = _PullChangesCommands(repo);
-        await pumpScreen(tester, screen(repo, runner));
+        await pumpScreen(tester, screen(repo, runner, tabs: [ProjectTab(id: 'x', label: '다른 탭', order: 1, build: (_, _) => const Text('다른 탭 내용'))]));
         repo.changed = await repo.webChanged();
+        await tester.tap(find.text('다른 탭'));
+        await tester.pumpAndSettle();
         await tester.tap(tip('전체 실행'));
         await tester.pumpAndSettle();
         expect(find.text('최신 코드에서 실행 명령이 바뀌었어요'), findsOneWidget);
         await tester.tap(find.text('취소'));
         await tester.pumpAndSettle();
         expect(runner.runs, 0, reason: '아무것도 실행하지 않는다');
+        expect(find.text('다른 탭 내용'), findsOneWidget, reason: '[취소]면 탭을 바꾸지 않는다 (#289)');
       });
     });
 

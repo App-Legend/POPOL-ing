@@ -24,9 +24,11 @@ class RunnerRunFlow implements RunFlow {
   /// 같은 프로젝트를 잊는다(목록에서 뺄 때). 다시 등록하면 처음부터 확인받는다.
   void forget(String projectId) => _confirmed.remove(projectId);
 
+  /// [onStart]: [취소]하지 않아 실행을 시작할 때 부른다(실행은 모든 항목 결과가 정해져야 끝난다, #289).
   @override
-  Future<RunSummary?> runAll(BuildContext context, String projectId) async {
+  Future<RunSummary?> runAll(BuildContext context, String projectId, {VoidCallback? onStart}) async {
     if (await _askCommands(context, projectId) == false) return null;
+    onStart?.call();
     var s = await runner().runAll(projectId);
     // 실행 전에 받은 코드에서 명령이 바뀌어 아무것도 띄우지 않았으면, 묻고 확인하면 다시 실행한다(#103)
     if (s.items.every((r) => r.outcome == ItemOutcome.skipped) && context.mounted && await _askCommands(context, projectId) == true) {
