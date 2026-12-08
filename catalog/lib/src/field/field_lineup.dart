@@ -1,9 +1,10 @@
 import '../catalog_view.dart';
+import 'field_art.dart';
 import 'field_panel.dart';
 
 /// 운동장에 누구를 어디에 세울지. 화면과 떼어 두어 따로 시험한다.
 class FieldLineup {
-  const FieldLineup({required this.lanes, required this.running, required this.fallen, this.bench, this.benchProjectId, this.waiting});
+  const FieldLineup({required this.lanes, required this.running, required this.fallen, this.bench, this.benchProjectId, this.waiting, this.waitingCount = 0});
 
   /// 레인에 선 프로젝트: 넘어짐(실패)이 먼저, 그다음 실행 중. 많아야 [fieldLaneCount] 개이고,
   /// 넘치면 마지막 레인이 "외 n개" 묶음([FieldRunner.crowd])이다.
@@ -11,6 +12,9 @@ class FieldLineup {
 
   /// 레인에 서지 않는 프로젝트(중지·실행 방법 없음·명령 확인 필요·설정 오류): 이름표 두 줄. 예: `출발 대기 3`, `중지 2 · 방법 없음 1`
   final (String, String)? waiting;
+
+  /// 출발 대기 프로젝트 수. 잔디에 선수를 이만큼(많아야 둘) 세운다.
+  final int waitingCount;
 
   /// 벤치에서 조는 프로젝트(오래됨): 이름과 상태 글자.
   final (String, String)? bench;
@@ -22,11 +26,9 @@ class FieldLineup {
   final int running;
   final int fallen;
 
-  String get score => '달리는 중 $running · 넘어짐 $fallen';
+  /// 전광판 둘째 줄. 예: `3 실행 · 1 실패 · 2 대기`
+  String get score => '$running 실행 · $fallen 실패 · $waitingCount 대기';
 }
-
-/// 운동장 레인 수.
-const fieldLaneCount = 6;
 
 /// 프로젝트 목록으로 운동장 배치를 만든다.
 ///
@@ -62,6 +64,7 @@ FieldLineup fieldLineup(List<CatalogEntry> entries, DateTime now) {
     bench: bench,
     benchProjectId: stale.firstOrNull?.project.id,
     waiting: idleCount == 0 ? null : ('출발 대기 $idleCount', idle.join(' · ')),
+    waitingCount: idleCount,
     running: active.where((l) => l.pose == FieldPose.run).length,
     fallen: active.where((l) => l.pose == FieldPose.fallen).length,
   );
