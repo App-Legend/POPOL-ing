@@ -215,7 +215,8 @@ class _FailureGuideCardState extends State<FailureGuideCard> {
       Text(guide.what, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: C.text)),
       if (guide.evidence.isNotEmpty) ...[
         const Text('근거', style: label),
-        for (final line in guide.evidence) Text(line, style: mono.copyWith(fontSize: 12, color: C.text2)),
+        // 한 덩어리여야 여러 줄을 긁어 복사해도 줄바꿈이 남는다
+        Text(guide.evidence.join('\n'), style: mono.copyWith(fontSize: 12, height: 1.8, color: C.text2)),
       ],
       const Text('이렇게 해 보세요', style: label),
       Text(guide.tryThis, style: body),

@@ -250,7 +250,7 @@ void main() {
         rebuilt.add(item);
         return ItemResult(item: item, outcome: ItemOutcome.ok);
       });
-      expect(find.text('ERROR: x'), findsOneWidget);
+      expect(find.textContaining('ERROR: x'), findsOneWidget);
       await tester.tap(btn('다시 빌드하고 시작'));
       await tester.pumpAndSettle();
       expect(rebuilt, [web]);
@@ -260,7 +260,7 @@ void main() {
     testWidgets('#180 다시 빌드할 곳이 없으면 버튼을 두지 않는다', (tester) async {
       await show(tester, const ImageBuildFailed(evidence: ['ERROR: x']), RecordingRunner());
       expect(btn('다시 빌드하고 시작'), findsNothing);
-      expect(find.text('ERROR: x'), findsOneWidget, reason: '근거는 그대로 보인다');
+      expect(find.textContaining('ERROR: x'), findsOneWidget, reason: '근거는 그대로 보인다');
     });
 
     testWidgets('[다시 켜기]는 그 항목만 시작한다', (tester) async {
