@@ -1208,6 +1208,50 @@ void main() {
     });
   });
 
+  group('로그 조건인데 명령이 실패하고 자식이 남은 경우', () {
+    test('남은 자식을 기다리지 않고 바로 시작 실패', () async {
+      const svc = ProcessService(
+          id: 'build', command: ['sh', '-c', 'sleep 30 >/dev/null 2>&1 & echo BUILD FAILED; exit 1'], ready: LogReady(pattern: 'never', timeout: Duration(seconds: 20)));
+      const item = ItemRef(projectId: 'demo', serviceId: 'build');
+      final o = orchestrator(demo(tempProject(), extra: [svc]));
+      addTearDown(() => o.stop(item));
+      final watch = Stopwatch()..start();
+      final r = await o.start(item);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+      expect(r.outcome, ItemOutcome.failed);
+      expect(r.exitCode, 1);
+      expect(o.stateOf(item), ItemState.startFailed);
+    });
+  });
+
+  group('명령·폴더가 같은 항목 여러 개 (#280)', () {
+    test('각각 띄우고, 서로를 터미널에서 켠 것으로 보지 않으며, 전체 종료가 끝난다', () async {
+      // 이슈의 `node gen.js` 처럼 스크립트 파일을 띄운다. `sh -c`·exec 는 명령줄 모양이 달라 재현되지 않는다
+      const command = ['sh', 'loop.sh'];
+      final folder = tempProject();
+      File('$folder/loop.sh').writeAsStringSync('echo ready\nsleep 31\n');
+      final project = Project(
+        id: 'demo',
+        name: 'demo',
+        folderPath: folder,
+        registeredAt: DateTime(2026, 12, 7),
+        config: const ProjectConfig(services: [ProcessService(id: 'a', command: command), ProcessService(id: 'b', command: command)]),
+      );
+      final o = orchestrator(project);
+      addTearDown(() => o.stopAll('demo'));
+      expect((await o.start(const ItemRef(projectId: 'demo', serviceId: 'a'))).outcome, ItemOutcome.ok);
+      await Future<void>.delayed(const Duration(milliseconds: 700)); // a 의 프로세스가 뜬 뒤에야 b 가 그것을 찾는다
+      expect((await o.start(const ItemRef(projectId: 'demo', serviceId: 'b'))).outcome, ItemOutcome.ok);
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await o.checkExternal('demo');
+      expect(o.liveProcesses.map((p) => p.item.serviceId), unorderedEquals(['a', 'b']));
+      expect(o.externalPid(const ItemRef(projectId: 'demo', serviceId: 'b')), isNull);
+
+      expect((await o.stopAll('demo').timeout(const Duration(seconds: 15))).succeeded, isTrue);
+      expect(o.liveProcesses, isEmpty);
+    });
+  });
+
   group('앱 종료 (FR-12)', () {
     const api = ItemRef(projectId: 'demo', serviceId: 'api');
     const db = ItemRef(projectId: 'demo', serviceId: 'db');
