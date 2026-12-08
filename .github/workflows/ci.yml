@@ -40,14 +40,15 @@ jobs:
         working-directory: compose
         run: flutter test
 
-  # 지원하는 OS 에서 테스트하고 앱을 만든다. 시간을 줄이려고 테스트 두 묶음과 빌드를 동시에 돌린다.
+  # 지원하는 OS 에서 테스트하고 앱을 만든다. 시간을 줄이려고 두 묶음으로 나눠 동시에 돌린다.
+  # 맥은 동시에 5개까지라, 실행 2건이 겹쳐도 기다리지 않게 2개로만 나눈다.
   test-build:
-    name: ${{ matrix.target }} ${{ matrix.part }}
+    name: ${{ matrix.target }} 테스트 ${{ matrix.part }}${{ matrix.part == 2 && ' · 빌드' || '' }}
     strategy:
       fail-fast: false
       matrix:
         target: [macos, windows]
-        part: [테스트 1, 테스트 2, 빌드]
+        part: [1, 2]
     runs-on: ${{ matrix.target }}-latest
     defaults:
       run:
@@ -61,7 +62,6 @@ jobs:
       # 한 패키지가 실패해도 끝까지 돌려 실패를 한 번에 보여 준다.
       # 묶음 1 은 아래 목록, 묶음 2 는 나머지 전부라서 새 패키지도 자동으로 들어온다.
       - name: 패키지별 test
-        if: matrix.part != '빌드'
         env:
           PART: ${{ matrix.part }}
         run: |
@@ -69,15 +69,16 @@ jobs:
           for pub in */pubspec.yaml; do
             dir=${pub%/pubspec.yaml}
             [ "$dir" != compose ] && [ -d "$dir/test" ] || continue
-            case $dir in runner|checks|core) part='테스트 1' ;; *) part='테스트 2' ;; esac
+            case $dir in runner|checks|core) part=1 ;; *) part=2 ;; esac
             [ "$part" = "$PART" ] || continue
             echo "::group::$dir"
             (cd "$dir" && flutter pub get && flutter test) || failed="$failed $dir"
             echo "::endgroup::"
           done
           [ -z "$failed" ] || { echo "::error::테스트 실패:$failed"; exit 1; }
+      # 테스트가 실패해도 빌드 결과는 따로 본다.
       - name: 빌드
-        if: matrix.part == '빌드'
+        if: ${{ !cancelled() && matrix.part == 2 }}
         working-directory: app
         run: |
           flutter pub get
