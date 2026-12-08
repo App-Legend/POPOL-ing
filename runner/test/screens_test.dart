@@ -1252,6 +1252,27 @@ void main() {
       });
     });
 
+    testWidgets('웹 화면이 있는 켜진 항목 카드에만 [열기]가 보이고 누르면 브라우저로 연다', (tester) async {
+      final opened = <Uri>[];
+      await pumpScreen(
+        tester,
+        DashboardScreen(
+          projectId: 'my-team-project',
+          projects: projects,
+          runner: FakeOrchestrator(projects),
+          ports: FakePortProbe(),
+          runtime: FakeRuntimeQuery(),
+          webPage: (port) async => port == 5173,
+          openUrl: (url) async => opened.add(url),
+        ),
+      );
+      expect(find.text('열기'), findsNothing, reason: '켜기 전');
+      await tester.tap(tip('전체 실행'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('열기'));
+      expect(opened, [Uri.parse('http://localhost:5173')]);
+    });
+
     testWidgets('포트 주인이 내 다른 항목이면 그 항목 중지 버튼을 보여 준다 (AT-17)', (tester) async {
       final runner = _PortBusyOrchestrator(projects);
       await pumpScreen(
