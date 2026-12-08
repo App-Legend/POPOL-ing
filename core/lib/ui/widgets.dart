@@ -126,26 +126,8 @@ class AppShell extends StatelessWidget {
     final style = titleBar;
     final body = _body();
     if (style == null) return body;
-    return _TitleBarHost(style: style, logo: _titleLogo(), child: body);
+    return _TitleBarHost(style: style, child: body);
   }
-
-  /// 제목 줄 왼쪽의 로고. 왼쪽 메뉴와 같이 [showMenu] 인 화면에만 두고, 확인 창이 떠 있으면 누를 수 없다.
-  Widget _titleLogo() => ValueListenableBuilder(
-        valueListenable: observer.current,
-        builder: (_, route, _) => !showMenu(route)
-            ? const SizedBox.shrink()
-            : ValueListenableBuilder(
-                valueListenable: observer.popups,
-                builder: (_, popups, logo) => IgnorePointer(ignoring: popups.isNotEmpty, child: logo),
-                child: InkWell(
-                  onTap: () => navigatorKey.currentState?.popUntil((r) => r.isFirst),
-                  child: const Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
-                    Logo(size: 18),
-                    Text('포폴링', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white)),
-                  ]),
-                ),
-              ),
-      );
 
   Widget _body() => ValueListenableBuilder(
         valueListenable: observer.current,
@@ -172,10 +154,9 @@ class AppShell extends StatelessWidget {
 
 /// 제목 줄 아이콘 자리를 앱이 다시 그려져도 잃지 않게 들고 있다.
 class _TitleBarHost extends StatefulWidget {
-  const _TitleBarHost({required this.style, required this.logo, required this.child});
+  const _TitleBarHost({required this.style, required this.child});
 
   final TitleBarStyle style;
-  final Widget logo;
   final Widget child;
 
   @override
@@ -192,17 +173,16 @@ class _TitleBarHostState extends State<_TitleBarHost> {
         action: _action,
         panel: _panel,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _TitleBar(style: widget.style, logo: widget.logo),
+          _TitleBar(style: widget.style),
           Expanded(child: widget.child),
         ]),
       );
 }
 
 class _TitleBar extends StatelessWidget {
-  const _TitleBar({required this.style, required this.logo});
+  const _TitleBar({required this.style});
 
   final TitleBarStyle style;
-  final Widget logo;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -211,14 +191,7 @@ class _TitleBar extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onPanStart: style.onDrag == null ? null : (_) => style.onDrag!(),
           onDoubleTap: style.onDoubleTap,
-          child: SizedBox(
-            key: const ValueKey('title-bar'),
-            height: style.height,
-            child: Row(children: [
-              SizedBox(width: style.inset + 20), // 20: 왼쪽 메뉴 아이콘과 같은 자리
-              logo,
-            ]),
-          ),
+          child: SizedBox(key: const ValueKey('title-bar'), height: style.height, width: double.infinity),
         ),
       );
 }
@@ -257,18 +230,16 @@ class _SideMenu extends StatelessWidget {
       color: C.nav,
       child: Container(
       width: 224,
-      // 로고가 제목 줄로 간 때는 위를 6으로: '카테고리 · 개발' 글자의 위아래 간격이 14로 같아진다.
-      padding: EdgeInsets.fromLTRB(10, TitleBarScope.of(context) == null ? 14 : 6, 10, 14),
+      padding: const EdgeInsets.fromLTRB(10, 14, 10, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        // 제목 줄이 있으면 로고는 거기에 있다.
-        if (TitleBarScope.of(context) == null)
-          InkWell(
-            onTap: () => nav().popUntil((r) => r.isFirst),
-            child: const Padding(
-              padding: EdgeInsets.fromLTRB(12, 2, 12, 10),
-              child: Row(children: [Logo(size: 18), SizedBox(width: 8), Text('포폴링', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: Colors.white))]),
-            ),
+        // 로고는 제목 줄이 아니라 사이드바 맨 위, 왼쪽 정렬로 둔다.
+        InkWell(
+          onTap: () => nav().popUntil((r) => r.isFirst),
+          child: const Padding(
+            padding: EdgeInsets.fromLTRB(12, 2, 12, 10),
+            child: Row(children: [Logo(size: 18), SizedBox(width: 8), Text('포폴링', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: Colors.white))]),
           ),
+        ),
         InkWell(
           onTap: () => goWith(nav(), '/'),
           borderRadius: BorderRadius.circular(8),

@@ -390,50 +390,6 @@ void main() {
     expect(find.text('둘째 화면'), findsOneWidget);
   });
 
-  testWidgets('AppShell: 제목 줄이 있으면 로고는 왼쪽 메뉴 대신 제목 줄에 두고, 확인 창이 뜨면 눌리지 않는다', (tester) async {
-    tester.view.physicalSize = const Size(1280, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final key = GlobalKey<NavigatorState>();
-    final observer = ShellObserver();
-    await tester.pumpWidget(MaterialApp(
-      theme: buildTheme(),
-      navigatorKey: key,
-      navigatorObservers: [observer],
-      builder: (_, child) => ShellScope(
-        status: const SizedBox(),
-        child: AppShell(navigatorKey: key, observer: observer, showMenu: (r) => r != null && r != '/', titleBar: const TitleBarStyle(inset: 70), child: child!),
-      ),
-      routes: {
-        '/': (c) => TextButton(onPressed: () => Navigator.pushNamed(c, '/home'), child: const Text('카테고리')),
-        '/home': (c) => AppPage(crumbs: const [('홈', null)], children: [
-              TextButton(onPressed: () => showDialog<void>(context: c, builder: (_) => const AlertDialog(content: Text('확인 창'))), child: const Text('창 열기')),
-            ]),
-      },
-    ));
-    await tester.pumpAndSettle();
-    expect(find.text('포폴링'), findsNothing, reason: '카테고리 화면에는 로고가 없다');
-
-    await tester.tap(find.text('카테고리'));
-    await tester.pumpAndSettle();
-    final logo = find.descendant(of: find.byKey(const ValueKey('title-bar')), matching: find.text('포폴링'));
-    expect(logo, findsOneWidget);
-    expect(find.text('포폴링'), findsOneWidget, reason: '왼쪽 메뉴에는 로고가 없다');
-    expect(tester.getTopLeft(logo).dx, greaterThan(70), reason: '창 단추 자리를 비운다');
-
-    await tester.tap(find.text('창 열기'));
-    await tester.pumpAndSettle();
-    await tester.tap(logo, warnIfMissed: false);
-    await tester.pumpAndSettle();
-    expect(find.text('확인 창'), findsOneWidget);
-
-    Navigator.pop(key.currentContext!);
-    await tester.pumpAndSettle();
-    await tester.tap(logo);
-    await tester.pumpAndSettle();
-    expect(find.text('카테고리'), findsOneWidget);
-  });
-
   testWidgets('AppShell: 화면이 바뀌어도 왼쪽 메뉴는 하나 그대로 있고, 메뉴 안에서도 화면을 연다', (tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
