@@ -79,6 +79,20 @@ class _CountingQa extends FakeQaRunner {
 }
 
 /// [gate] 를 열 때까지 전체 실행이 기다린다.
+/// 전체 실행에서 db 는 직접 멈췄고 나머지는 성공. 진짜 실행기처럼 `RunSucceeded` 는 보내지 않는다.
+class _StoppedRunAll extends FakeOrchestrator {
+  _StoppedRunAll(super.projects);
+
+  @override
+  Future<RunSummary> runAll(String projectId) async => RunSummary(projectId: projectId, startedAt: DateTime(2026), finishedAt: DateTime(2026), items: [
+        for (final id in const ['db', 'api', 'web', 'ai'])
+          ItemResult(
+              item: ItemRef(projectId: projectId, serviceId: id),
+              outcome: id == 'db' ? ItemOutcome.skipped : ItemOutcome.ok,
+              stoppedByUser: id == 'db'),
+      ]);
+}
+
 class _SlowRunAll extends FakeOrchestrator {
   _SlowRunAll(super.projects);
 
@@ -692,6 +706,13 @@ void main() {
       expect(find.text('일부 실패 · 2/4'), findsOneWidget);
       expect(find.text('성공 2 · 실패 1 · 건너뜀 1'), findsOneWidget);
       expect(find.text('건너뜀'), findsOneWidget);
+    });
+
+    testWidgets('직접 멈춘 항목은 건너뜀이 아니라 중지로 보여 준다(#274)', (tester) async {
+      await pumpScreen(tester, dashboard(_StoppedRunAll(projects)));
+      await tester.tap(tip('전체 실행'));
+      expect(find.text('중지'), findsWidgets);
+      expect(find.textContaining('건너뜀'), findsNothing);
     });
 
     testWidgets('shows tabs in order', (tester) async {

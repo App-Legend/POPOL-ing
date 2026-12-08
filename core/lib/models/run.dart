@@ -75,6 +75,7 @@ class ItemResult {
     this.exitCode,
     this.forced = false,
     this.cause,
+    this.stoppedByUser = false,
   });
 
   final ItemRef item;
@@ -88,6 +89,9 @@ class ItemResult {
 
   /// 종료 신호 뒤 `stopTimeout` 안에 멈추지 않아 강제 종료했다(전체 종료 결과에 표시).
   final bool forced;
+
+  /// 사용자가 [중지]·[전체 종료]·[시작 취소]를 눌러서 안 켜졌다. [outcome] 은 [ItemOutcome.skipped] 이고, 화면은 `건너뜀` 대신 `중지`로 보인다.
+  final bool stoppedByUser;
 
   /// 실패 원인(실패 안내 카드용). 실패가 아니거나 원인을 모르면 null. 화면 문장은 [reason] 을 쓴다.
   final FailureCause? cause;

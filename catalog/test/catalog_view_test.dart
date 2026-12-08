@@ -131,6 +131,14 @@ void runProblemTests() {
     expect(runProblemText(s, stopping: false), '시작하지 못한 항목: api · 건너뜀: web');
   });
 
+  test('직접 멈춘 항목은 건너뜀이 아니라 중지로 요약한다(#274)', () {
+    final s = RunSummary(projectId: 'p', startedAt: DateTime(2026), finishedAt: DateTime(2026), items: const [
+      ItemResult(item: ItemRef(projectId: 'p', serviceId: 'api'), outcome: ItemOutcome.skipped, stoppedByUser: true),
+      ItemResult(item: ItemRef(projectId: 'p', serviceId: 'web'), outcome: ItemOutcome.skipped),
+    ]);
+    expect(runProblemText(s, stopping: false), '중지: api · 건너뜀: web');
+  });
+
   test('전체 종료에서 실패한 항목은 멈추지 못한 항목', () {
     final s = summary({'web': ItemOutcome.failed, 'api': ItemOutcome.failed, 'db': ItemOutcome.ok});
     expect(runProblemText(s, stopping: true), '멈추지 못한 항목: web, api');
