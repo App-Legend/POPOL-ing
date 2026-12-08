@@ -115,6 +115,23 @@ void main() {
     expect(find.textContaining('4d6153a · 실행 설정 추가 · 팀원 · 12/7 09:05'), findsOneWidget);
   });
 
+  testWidgets('명령이 많아도 목록만 스크롤되고 확인 버튼은 누를 수 있다 (#279)', (tester) async {
+    final many = [for (var i = 0; i < 20; i++) ProcessService(id: 'svc$i', command: ['npm', 'run', 'dev'], cwd: './svc$i')];
+    await pump(tester, config: ProjectConfig(services: many));
+    await pickAndRegister(tester);
+    expect(find.text('이 폴더의 명령을 확인해 주세요'), findsOneWidget);
+
+    final dialog = tester.getRect(find.byType(Dialog));
+    expect(dialog.bottom, lessThanOrEqualTo(1000), reason: '창이 화면 밖으로 나가면 아래 버튼을 누를 수 없다');
+    final button = tester.getRect(find.widgetWithText(FilledButton, '확인하고 등록'));
+    expect(button.bottom, lessThanOrEqualTo(dialog.bottom), reason: '버튼이 창 밖으로 밀리면 안 된다');
+    expect(tester.takeException(), isNull, reason: '넘침 오류가 없어야 한다');
+
+    await tester.tap(find.text('확인하고 등록'));
+    await tester.pumpAndSettle();
+    expect(await repo.listProjects(), hasLength(1), reason: '버튼을 실제로 눌러 등록까지 되어야 한다');
+  });
+
   testWidgets('확인하고 등록하면 등록하고 개발 홈으로 간다', (tester) async {
     await pump(tester, config: const ProjectConfig(services: [_web]));
     await pickAndRegister(tester);
