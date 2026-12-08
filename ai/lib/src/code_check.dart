@@ -129,8 +129,11 @@ QuestionResult _answerOf(CheckQuestion q, Map<String, Object?>? j, Set<String> f
   final answer = QuestionAnswer.values.where((a) => a.wire == j?['answer']).firstOrNull;
   if (j == null || answer == null) return unchecked;
   if (answer != QuestionAnswer.found) return QuestionResult(question: q, answer: answer);
-  bool sent(String e) => q == CheckQuestion.vagueCommits ? commits.contains(e) : files.contains(_lineRef.firstMatch(e)?.group(1));
-  final evidence = [for (final e in _strings(j['evidence'])) if (sent(e)) e];
+  final commit = q == CheckQuestion.vagueCommits;
+  // AI 가 경로를 `./a.js`·`a\b.js` 처럼 써도 보낸 경로(`a.js`·`a/b.js`)에 맞춰 본다
+  String norm(String e) => commit ? e : e.replaceAll(r'\', '/').replaceFirst(RegExp(r'^\./'), '');
+  bool sent(String e) => commit ? commits.contains(e) : files.contains(_lineRef.firstMatch(e)?.group(1));
+  final evidence = [for (final e in _strings(j['evidence']).map(norm)) if (sent(e)) e];
   if (evidence.isEmpty) return unchecked;
   return QuestionResult(question: q, answer: answer, reason: _optional(j['reason']) ?? q.text, fix: _optional(j['fix']), evidence: evidence);
 }
@@ -260,14 +263,54 @@ class CodeCheckFile {
   final String text;
 }
 
+/// 앱이 아는 실행 정보(기획서 §2 'AI가 보는 것', v1.18). README 가 실제와 맞는지 볼 때 쓴다.
+///
+/// 내 컴퓨터 경로(도구 설치 경로 등)·`.env` 값은 넣지 않는다.
+class RunInfo {
+  const RunInfo({this.items = const [], this.tools = const [], this.lastRunSucceeded, this.apis = const []});
+
+  /// 실행 항목별 이름·명령·포트. 예: `api: node server.js · 포트 3001`
+  final List<String> items;
+
+  /// 환경 점검에서 찾은 도구 이름·버전. 예: `node 20.11.0`
+  final List<String> tools;
+
+  /// 마지막 전체 실행이 성공했는가. 전체 실행을 한 번도 안 했으면 null(설정의 명령과만 비교한다).
+  final bool? lastRunSucceeded;
+
+  /// 등록 분석이 찾은 API(방식·경로). 예: `GET /products`
+  final List<String> apis;
+}
+
+/// 커밋 하나: 번호·제목(메시지 첫 줄)·바꾼 파일 이름. 본문과 작성자 이름·이메일은 담지 않는다.
+class CommitInfo {
+  const CommitInfo(this.hash, this.subject, this.files);
+
+  final String hash;
+  final String subject;
+  final List<String> files;
+}
+
+/// 코드 파일과 따로 보내는 것(v1.18): README·앱이 아는 실행 정보·최근 커밋. 없으면 빈 값.
+class CheckExtras {
+  const CheckExtras({this.readme, this.runInfo, this.commits = const []});
+
+  final CodeCheckFile? readme;
+  final RunInfo? runInfo;
+  final List<CommitInfo> commits;
+}
+
 /// 코드 점검에 쓸 재료: 보낼 파일(최대 5개)과 기준별 "앱이 확인" 줄.
 ///
 /// 진짜 구현은 C 의 `ProjectScan`(#107)을 이 모양으로 바꾸는 `ProjectScanSource`.
 abstract interface class CodeCheckSource {
   Future<List<CodeCheckFile>> filesToSend(String projectId);
 
-  /// 기준별로 앱이 규칙으로 센 것. 예: `.gitignore에 .env 있음`, `600줄 넘는 파일 2개`
-  Future<Map<CheckCriterion, List<String>>> appFindings(String projectId);
+  /// 기준별로 앱이 규칙으로 센 것과 그 줄이 정하는 상태. 예: `.gitignore에 .env 없음` → 주의
+  Future<Map<CheckCriterion, List<AppFinding>>> appFindings(String projectId);
+
+  /// 코드 파일과 따로 보낼 README·실행 정보·커밋.
+  Future<CheckExtras> extras(String projectId);
 
   /// 규칙 검사가 비밀값처럼 보인다고 짚은 줄(`경로:줄`). [prepareCodeCheck] 가 내 가리기 규칙과 합쳐 가린다.
   Future<Set<String>> hiddenLines(String projectId);
@@ -279,67 +322,129 @@ abstract interface class CodeCheckSource {
 /// 보낼 파일 수의 상한(기획서 §2).
 const maxCheckFiles = 5;
 
+/// 보낼 커밋 수의 상한(기획서 §2).
+const maxCheckCommits = 30;
+
 /// 보내기 직전 모양: 비밀값처럼 보이는 줄을 `●●●` 로 바꾼 글과 바꾼 곳.
 class PreparedCheck {
-  const PreparedCheck({required this.prompt, required this.files, required this.hiddenAt});
+  const PreparedCheck({required this.prompt, required this.files, required this.hiddenAt, this.readme, this.commits = const [], this.findings = const {}});
 
   final String prompt;
+
+  /// 보낸 코드 파일 경로(README 는 [readme]).
   final List<String> files;
 
-  /// 가린 곳의 `경로:줄`.
+  /// 가린 곳. 파일은 `경로:줄`, 실행 정보는 `실행 정보:줄`, 커밋은 `커밋:번호`.
   final List<String> hiddenAt;
+
+  /// 보낸 README 경로. 안 보냈으면 null.
+  final String? readme;
+
+  /// 보낸 커밋 번호.
+  final List<String> commits;
+
+  /// 함께 보낸 "앱이 확인" 줄. 답을 읽을 때 기준 상태에 넣는다.
+  final Map<CheckCriterion, List<AppFinding>> findings;
 }
 
-/// 파일과 "앱이 확인" 줄로 보낼 글을 만든다. 비밀값처럼 보이는 줄은 통째로 `●●●` 로 바꾼다.
+/// 파일·"앱이 확인" 줄·README·실행 정보·커밋으로 보낼 글을 만든다. 비밀값처럼 보이는 줄은 통째로 `●●●` 로 바꾼다.
 ///
 /// 가리는 줄: 내 가리기 규칙([redactSecrets])에 걸리거나, 규칙 검사가 짚은 [hideLines](`경로:줄`)에 있는 줄. 둘 중 하나라도 걸리면 가린다.
+/// 코드 파일은 [maxCheckFiles] 개, 커밋은 [maxCheckCommits] 개까지. README 는 코드 파일과 따로 센다.
 PreparedCheck prepareCodeCheck(
   List<CodeCheckFile> files,
-  Map<CheckCriterion, List<String>> findings, {
+  Map<CheckCriterion, List<AppFinding>> findings, {
+  CodeCheckFile? readme,
+  RunInfo? runInfo,
+  List<CommitInfo> commits = const [],
   Iterable<String> secrets = const [],
   Set<String> hideLines = const {},
 }) {
   final picked = files.take(maxCheckFiles).toList();
+  final sentCommits = commits.take(maxCheckCommits).toList();
   final hiddenAt = <String>[];
   final out = StringBuffer();
+  bool secret(String line) => redactSecrets(line, secrets: secrets).count > 0;
   for (final c in CheckCriterion.values) {
-    final lines = findings[c] ?? const <String>[];
-    if (lines.isNotEmpty) out.writeln('[앱이 확인 · ${c.name}] ${lines.join(' / ')}');
+    final lines = findings[c] ?? const <AppFinding>[];
+    if (lines.isNotEmpty) out.writeln('[앱이 확인 · ${c.name}] ${lines.map((f) => f.text).join(' / ')}');
   }
-  for (final f in picked) {
+  for (final f in [...picked, ?readme]) {
     out.writeln('=== ${f.path} ===');
     for (final (i, line) in f.text.split('\n').indexed) {
-      if (hideLines.contains('${f.path}:${i + 1}') || redactSecrets(line, secrets: secrets).count > 0) {
-        hiddenAt.add('${f.path}:${i + 1}');
+      final at = '${f.path}:${i + 1}';
+      if (hideLines.contains(at) || secret(line)) {
+        hiddenAt.add(at);
         out.writeln('${i + 1}: ●●●');
       } else {
         out.writeln('${i + 1}: $line');
       }
     }
   }
-  return PreparedCheck(prompt: out.toString(), files: [for (final f in picked) f.path], hiddenAt: hiddenAt);
+  if (runInfo != null) {
+    out.writeln('[실행 정보]');
+    final lines = [
+      for (final s in runInfo.items) '실행 항목 · $s',
+      for (final t in runInfo.tools) '도구 · $t',
+      '마지막 전체 실행 · ${switch (runInfo.lastRunSucceeded) { true => '성공', false => '실패', null => '기록 없음' }}',
+      for (final a in runInfo.apis) 'API · $a',
+    ];
+    for (final (i, line) in lines.indexed) {
+      if (secret(line)) {
+        hiddenAt.add('실행 정보:${i + 1}');
+        out.writeln('●●●');
+      } else {
+        out.writeln(line);
+      }
+    }
+  }
+  for (final c in sentCommits) {
+    final line = '[커밋] ${c.hash} ${c.subject} · 파일 ${c.files.join(', ')}';
+    if (secret(line)) {
+      hiddenAt.add('커밋:${c.hash}');
+      out.writeln('[커밋] ${c.hash} ●●●');
+    } else {
+      out.writeln(line);
+    }
+  }
+  return PreparedCheck(
+    prompt: out.toString(),
+    files: [for (final f in picked) f.path],
+    hiddenAt: hiddenAt,
+    readme: readme?.path,
+    commits: [for (final c in sentCommits) c.hash],
+    findings: findings,
+  );
 }
 
-/// AI 에 주는 지시. 답은 JSON 하나로만 받는다.
-const codeCheckSystem = '너는 개인 프로젝트를 살펴보는 코드 점검 도우미다. 받은 파일과 [앱이 확인] 줄만 근거로, '
-    '기준 3개(config: 설정·환경 및 비밀값, quality: 코드 품질·성능(유지보수성, 리소스 사용과 데이터 흐름까지), '
-    'release: 문서·테스트·릴리스 준비도)마다 level 을 good·caution·danger 중 하나로 고른다. 점수는 매기지 않는다. '
-    '●●● 는 가린 비밀값이니 내용을 짐작하지 않는다. 한국어 존댓말로 짧게 쓴다. '
-    '답은 다른 글 없이 JSON 하나: {"criteria":[{"id":"config","level":"caution","reason":"한 줄 이유","fix":"고칠 방법","evidence":["경로:줄"]}, ...]}';
+/// AI 에 주는 지시. 상태는 고르게 하지 않고 질문마다 예/아니요만 받는다(상태는 [judgeCriterion] 이 규칙으로 정한다). 답은 JSON 하나로만 받는다.
+final codeCheckSystem = [
+  '너는 개인 프로젝트를 살펴보는 코드 점검 도우미다. 받은 코드 파일·README·[실행 정보]·[커밋] 줄만 근거로 아래 질문마다 답한다.',
+  '질문:',
+  for (final q in CheckQuestion.values) '- ${q.name}: ${q.text}',
+  '답(answer)은 yes(있음)·no(없음)·unknown(보낸 것에 볼 곳이 없어 판단할 수 없음) 중 하나다. 짐작으로 yes 를 고르지 않는다.',
+  'yes 이면 reason(한 줄 이유)·fix(고칠 방법)·evidence(근거)를 꼭 쓴다. evidence 는 보낸 파일의 "경로:줄"(README 도 같다)이고, '
+      'vagueCommits 만 [커밋] 줄의 커밋 번호다. 보내지 않은 파일은 근거로 쓰지 않는다.',
+  'readmeMismatch 는 README 의 실행 명령·포트·필요한 도구·기능을 [실행 정보]와 비교한다. README 가 없으면 unknown 이다.',
+  'vagueCommits 는 [커밋] 줄의 제목과 바꾼 파일을 보고 판단한다. [커밋] 줄이 없으면 unknown 이다.',
+  '[앱이 확인] 줄은 앱이 규칙으로 센 것이라 다시 판단하지 않는다. ●●● 는 가린 비밀값이니 내용을 짐작하지 않는다. 점수는 매기지 않는다. 한국어 존댓말로 짧게 쓴다.',
+  '답은 다른 글 없이 JSON 하나: {"answers":[{"id":"sqlConcat","answer":"yes","reason":"한 줄 이유","fix":"고칠 방법","evidence":["경로:줄"]},{"id":"plainPassword","answer":"no"}, ...]}',
+].join('\n');
 
-/// AI 답을 읽는다. 기준 3개가 다 있어야 하고, 못 읽으면 null. 모르는 기준(예: 예전 `performance`)은 뺀다.
+/// AI 답을 읽어 기준 3개의 결과를 규칙으로 정한다([parseQuestionAnswers] → [judgeCriterion]). `answers` 가 없으면 null.
+///
+/// 근거로 받는 것은 [sent] 로 보낸 코드 파일·README·커밋뿐이고, 함께 보낸 "앱이 확인" 줄도 상태에 넣는다.
 CodeCheckResult? parseCodeCheck(String reply, {required String projectId, required DateTime at, required String model, required PreparedCheck sent}) {
-  final json = replyJson(reply);
-  if (json == null) return null;
-  try {
-    final items = [
-      for (final c in (json['criteria'] as List?) ?? const [])
-        if (_known(_map(c)['id'])) CriterionResult.fromJson({..._map(c), 'criterion': _map(c)['id']}),
-    ];
-    return CodeCheckResult(projectId: projectId, at: at, model: model, files: sent.files, hiddenSecrets: sent.hiddenAt.length, results: _allCriteria(items));
-  } on Object {
-    return null;
-  }
+  final answers = parseQuestionAnswers(reply, sentFiles: [...sent.files, ?sent.readme], sentCommits: sent.commits);
+  if (answers == null) return null;
+  return CodeCheckResult(
+    projectId: projectId,
+    at: at,
+    model: model,
+    files: sent.files,
+    hiddenSecrets: sent.hiddenAt.length,
+    results: [for (final c in CheckCriterion.values) judgeCriterion(c, findings: sent.findings[c] ?? const [], answers: answers)],
+  );
 }
 
 /// 프로젝트마다 마지막 코드 점검 하나(`ai-checks.json`). 분석 기록(최근 100개)에 밀려 지워지지 않게 따로 둔다.

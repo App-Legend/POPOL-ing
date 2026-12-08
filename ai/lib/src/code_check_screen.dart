@@ -70,7 +70,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
   late final StreamSubscription<List<Project>> _sub;
 
   /// 고른 프로젝트의 "앱이 확인" 줄.
-  Future<Map<CheckCriterion, List<String>>>? _findings;
+  Future<Map<CheckCriterion, List<AppFinding>>>? _findings;
 
   /// 고른 프로젝트에서 보낼 파일. 하나도 없으면 [AI 검사 시작] 대신 안내를 보여 준다.
   Future<List<CodeCheckFile>>? _files;
@@ -105,22 +105,28 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
     _selected = id;
     // 고를 때마다 새로 훑는다(그사이 파일이 바뀌었을 수 있어서). 보여 준 줄·보낼 파일은 같은 한 번의 결과다.
     if (id != null) widget.source?.forget(id);
-    _findings = id == null ? null : widget.source?.appFindings(id).catchError((Object _) => <CheckCriterion, List<String>>{});
+    _findings = id == null ? null : widget.source?.appFindings(id).catchError((Object _) => <CheckCriterion, List<AppFinding>>{});
     _files = id == null ? null : widget.source?.filesToSend(id).catchError((Object _) => <CodeCheckFile>[]);
   }
 
   Future<String> _content(String projectId) async {
     final source = widget.source!;
+    final extras = await source.extras(projectId).catchError((Object _) => const CheckExtras());
     final prepared = prepareCodeCheck(
       await source.filesToSend(projectId),
-      await (_findings ?? Future.value(const <CheckCriterion, List<String>>{})),
+      await (_findings ?? Future.value(const <CheckCriterion, List<AppFinding>>{})),
+      readme: extras.readme,
+      runInfo: extras.runInfo,
+      commits: extras.commits,
       secrets: [?await widget.keys.read()],
       hideLines: await source.hiddenLines(projectId),
     );
     _sent = prepared;
-    // 확인 창 미리보기 맨 위에 보낼 파일과 가린 곳을 보여 준다(기획서 §9 "AI 검사 보내기 확인").
+    // 확인 창 미리보기 맨 위에 보낼 것과 가린 곳을 보여 준다(기획서 §9 "AI 검사 보내기 확인").
     return [
       '[보낼 파일 ${prepared.files.length}개] ${prepared.files.join(', ')}',
+      '[README] ${prepared.readme ?? '없음'}',
+      '[커밋 ${prepared.commits.length}개]',
       '[가린 비밀값 ${prepared.hiddenAt.length}곳] ${prepared.hiddenAt.isEmpty ? '없음' : prepared.hiddenAt.join(', ')}',
       prepared.prompt,
     ].join('\n');
@@ -265,7 +271,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
         Text(r.countsLabel, style: const TextStyle(fontSize: 13, color: C.text2)),
       ] else
         const Text('검사 기록 없음 · 검사 전', style: TextStyle(fontSize: 14, color: C.text2)),
-      FutureBuilder<Map<CheckCriterion, List<String>>>(
+      FutureBuilder<Map<CheckCriterion, List<AppFinding>>>(
         future: _findings,
         builder: (context, snap) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
           for (final c in CheckCriterion.values)
@@ -327,7 +333,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
         );
 
   /// 기준 하나: 상태(글자로)·이유·고칠 방법·"앱이 확인" 줄·근거.
-  Widget _criterion(CheckCriterion c, CriterionResult? r, List<String> findings) {
+  Widget _criterion(CheckCriterion c, CriterionResult? r, List<AppFinding> findings) {
     const small = TextStyle(fontSize: 13, color: C.text2, height: 1.5);
     final (label, tone) = switch (r?.level) {
       null => ('검사 전', C.idle),
@@ -346,7 +352,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
         ]),
         if (r != null) Text(r.reason, style: const TextStyle(fontSize: 14, height: 1.5)),
         if (r?.fix case final fix?) Text('고칠 방법 · $fix', style: small),
-        Text(findings.isEmpty ? '앱이 확인 · 아직 규칙 검사 결과가 없어요' : '앱이 확인 · ${findings.join(' · ')}', style: small),
+        Text(findings.isEmpty ? '앱이 확인 · 아직 규칙 검사 결과가 없어요' : '앱이 확인 · ${findings.map((f) => f.text).join(' · ')}', style: small),
         if (r != null && r.evidence.isNotEmpty) Text('근거 · ${r.evidence.join(', ')}', style: mono.copyWith(fontSize: 12, color: C.text2)),
       ]),
     );

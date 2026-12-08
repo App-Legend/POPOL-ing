@@ -7,10 +7,9 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/ui.dart';
 
-const reply = '{"criteria":['
-    '{"id":"config","level":"danger","reason":".env 가 .gitignore 에 없어요.","fix":".gitignore 에 .env 를 넣어 주세요.","evidence":[".gitignore:1"]},'
-    '{"id":"quality","level":"caution","reason":"한 파일이 900줄이에요.","fix":"기능별로 나눠 주세요."},'
-    '{"id":"release","level":"good","reason":"README 에 실행 방법과 테스트가 있어요."}'
+const reply = '{"answers":['
+    '{"id":"missingAuth","answer":"yes","reason":"삭제 API 에 로그인 확인이 없어요.","fix":"삭제 API 에도 로그인 확인을 넣어 주세요.","evidence":["api/config.js:1"]},'
+    '{"id":"swallowedError","answer":"yes","reason":"catch 가 비어 있어요.","evidence":["api/server.js:1"]}'
     ']}';
 
 final now = DateTime(2026, 11, 28, 15, 4);
@@ -21,7 +20,7 @@ Finder btn(String label) => find.ancestor(of: find.text(label), matching: find.b
 class FakeSource implements CodeCheckSource {
   FakeSource({
     this.files = const [
-      CodeCheckFile('README.md', '# my-team-project'),
+      CodeCheckFile('api/server.js', 'app.listen(8080);'),
       CodeCheckFile('api/config.js', 'const port = 8080;\nconst SECRET_KEY = "sk-live-abcdefghijklmnop";'),
     ],
     this.hidden = const {},
@@ -34,10 +33,16 @@ class FakeSource implements CodeCheckSource {
   Future<List<CodeCheckFile>> filesToSend(String projectId) async => files;
 
   @override
-  Future<Map<CheckCriterion, List<String>>> appFindings(String projectId) async => const {
-        CheckCriterion.config: ['.gitignore 에 .env 없음'],
-        CheckCriterion.release: ['테스트 파일 0개'],
+  Future<Map<CheckCriterion, List<AppFinding>>> appFindings(String projectId) async => const {
+        CheckCriterion.config: [AppFinding('.gitignore 에 .env 없음', CheckLevel.caution)],
+        CheckCriterion.release: [AppFinding('테스트 파일 3개', CheckLevel.good)],
       };
+
+  @override
+  Future<CheckExtras> extras(String projectId) async => const CheckExtras(
+        readme: CodeCheckFile('README.md', '# my-team-project'),
+        commits: [CommitInfo('a1b2c3d', '첫 화면 만들기', ['web/index.html'])],
+      );
 
   @override
   Future<Set<String>> hiddenLines(String projectId) async => hidden;
@@ -126,7 +131,7 @@ void main() {
   testWidgets('검사 전에도 앱이 확인 줄이 보인다', (tester) async {
     await open(tester, source: FakeSource());
     expect(find.text('앱이 확인 · .gitignore 에 .env 없음'), findsOneWidget);
-    expect(find.text('앱이 확인 · 테스트 파일 0개'), findsOneWidget);
+    expect(find.text('앱이 확인 · 테스트 파일 3개'), findsOneWidget);
   });
 
   testWidgets('AT-33: 확인 창에 보낼 파일과 가린 비밀값, [보내기] 전 요청 0건, 결과는 글자 상태로', (tester) async {
@@ -137,7 +142,9 @@ void main() {
     await tester.pumpAndSettle();
 
     final preview = tester.widget<SelectableText>(find.byKey(const Key('send-preview'))).data!;
-    expect(preview, contains('[보낼 파일 2개] README.md, api/config.js'));
+    expect(preview, contains('[보낼 파일 2개] api/server.js, api/config.js'));
+    expect(preview, contains('[README] README.md'));
+    expect(preview, contains('[커밋 1개]'));
     expect(preview, contains('[가린 비밀값 1곳] api/config.js:2'));
     expect(preview, isNot(contains('sk-live-abcdefghijklmnop')));
     expect(find.textContaining('보내지 않는 것: .env처럼 비밀값만 담은 파일'), findsOneWidget);
@@ -149,7 +156,7 @@ void main() {
     expect(find.text('위험'), findsOneWidget);
     expect(find.text('주의'), findsOneWidget);
     expect(find.text('좋음'), findsOneWidget);
-    expect(find.text('.env 가 .gitignore 에 없어요.'), findsWidgets);
+    expect(find.text('삭제 API 에 로그인 확인이 없어요.'), findsWidgets);
     expect(find.text('보낸 것: 고른 파일 2개 · 가린 비밀값 1개 · gemini-flash-latest · 11/28 15:04'), findsOneWidget);
     expect(find.textContaining('점수는 매기지 않아요'), findsOneWidget);
     expect((await store.load())['my-team-project']!.countsLabel, '위험 1 · 주의 1 · 좋음 1');
@@ -157,7 +164,7 @@ void main() {
 
   testWidgets('#222 [검사 기록 지우기]는 지울 것을 보여 주고, [취소]면 그대로, [기록 지우기]면 처음 상태로', (tester) async {
     final store = CodeCheckStore.memory();
-    final sent = prepareCodeCheck(const [CodeCheckFile('README.md', '# x')], const {});
+    final sent = prepareCodeCheck(const [CodeCheckFile('api/config.js', 'x'), CodeCheckFile('api/server.js', 'y')], const {});
     await store.save(parseCodeCheck(reply, projectId: 'my-team-project', at: now, model: 'm', sent: sent)!);
     final history = MemoryHistory([historyRecord('my-team-project'), historyRecord('my-team-project'), historyRecord('shop-clone')]);
     await open(tester, source: FakeSource(), store: store, history: history);
@@ -193,11 +200,11 @@ void main() {
   });
 
   testWidgets('규칙 검사가 짚은 줄도 확인 창에서 가려 보낸다', (tester) async {
-    await open(tester, source: FakeSource(hidden: const {'README.md:1'}));
+    await open(tester, source: FakeSource(hidden: const {'api/server.js:1'}));
     await tester.tap(btn('AI 검사 시작'));
     await tester.pumpAndSettle();
     final preview = tester.widget<SelectableText>(find.byKey(const Key('send-preview'))).data!;
-    expect(preview, contains('[가린 비밀값 2곳] README.md:1, api/config.js:2'));
+    expect(preview, contains('[가린 비밀값 2곳] api/server.js:1, api/config.js:2'));
   });
 
   testWidgets('보낼 파일이 없으면 [AI 검사 시작] 대신 안내', (tester) async {
@@ -208,7 +215,7 @@ void main() {
 
   testWidgets('저장해 둔 결과를 처음부터 보이고, 검사함 필터로 거른다', (tester) async {
     final store = CodeCheckStore.memory();
-    final sent = prepareCodeCheck(const [CodeCheckFile('README.md', '# x')], const {});
+    final sent = prepareCodeCheck(const [CodeCheckFile('api/config.js', 'x'), CodeCheckFile('api/server.js', 'y')], const {});
     await store.save(parseCodeCheck(reply, projectId: 'shop-clone', at: now, model: 'm', sent: sent)!);
     await open(tester, source: FakeSource(), store: store);
     expect(find.text('11/28 15:04 · 위험 1 · 주의 1 · 좋음 1'), findsOneWidget);

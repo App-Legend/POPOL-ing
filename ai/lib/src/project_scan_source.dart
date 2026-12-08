@@ -25,24 +25,36 @@ class ProjectScanSource implements CodeCheckSource {
   @override
   Future<Set<String>> hiddenLines(String projectId) async => {for (final s in (await _report(projectId))?.secretLines ?? const <SecretLine>[]) '$s'};
 
+  /// 기준별 "앱이 확인" 줄과 그 상태(기획서 §2 상태 규칙, v1.18).
+  ///
+  /// 비밀값처럼 보이는 줄·git 이 추적 중인 `.env` 는 위험, `.gitignore`에 `.env` 없음·큰 파일·README 실행 방법/테스트/CI 없음은 주의.
   @override
-  Future<Map<CheckCriterion, List<String>>> appFindings(String projectId) async {
+  Future<Map<CheckCriterion, List<AppFinding>>> appFindings(String projectId) async {
     final r = await _report(projectId);
     if (r == null) return {};
-    String count(int n, String what, String unit) => n == 0 ? '$what 없음' : '$what $n$unit';
-    String has(bool yes, String what) => '$what ${yes ? '있음' : '없음'}';
+    AppFinding count(int n, String what, String unit, CheckLevel ifAny) =>
+        n == 0 ? AppFinding('$what 없음', CheckLevel.good) : AppFinding('$what $n$unit', ifAny);
+    AppFinding has(bool yes, String what) => AppFinding('$what ${yes ? '있음' : '없음'}', yes ? CheckLevel.good : CheckLevel.caution);
     return {
       CheckCriterion.config: [
-        count(r.secretLines.length, '비밀값처럼 보이는 줄', '곳'),
+        count(r.secretLines.length, '비밀값처럼 보이는 줄', '곳', CheckLevel.danger),
         has(r.gitignoreHasEnv, '.gitignore에 .env'),
-        if (r.trackedEnvFiles.isNotEmpty) 'git에 올라가고 있는 .env 파일 ${r.trackedEnvFiles.length}개',
+        if (r.trackedEnvFiles.isNotEmpty) AppFinding('git에 올라가고 있는 .env 파일 ${r.trackedEnvFiles.length}개', CheckLevel.danger),
       ],
       CheckCriterion.quality: [
-        count(r.longFiles.length, '600줄 넘는 파일', '개'),
-        count(r.largeFiles.length, '10MB 넘는 파일', '개'),
-        if (r.truncated) '파일이 많아 2만 개까지만 봤어요',
+        count(r.longFiles.length, '600줄 넘는 파일', '개', CheckLevel.caution),
+        count(r.largeFiles.length, '10MB 넘는 파일', '개', CheckLevel.caution),
+        if (r.truncated) const AppFinding('파일이 많아 2만 개까지만 봤어요', CheckLevel.good),
       ],
-      CheckCriterion.release: [has(r.readmeHasRunSteps, 'README 실행 방법'), '테스트 파일 ${r.testFileCount}개', has(r.hasCi, 'CI 설정')],
+      CheckCriterion.release: [
+        has(r.readmeHasRunSteps, 'README 실행 방법'),
+        AppFinding('테스트 파일 ${r.testFileCount}개', r.testFileCount == 0 ? CheckLevel.caution : CheckLevel.good),
+        has(r.hasCi, 'CI 설정'),
+      ],
     };
   }
+
+  /// README·실행 정보·커밋은 규칙 검사(ScanReport)에 아직 칸이 없어 빈 값이다. C 와 정한 뒤 잇는다.
+  @override
+  Future<CheckExtras> extras(String projectId) async => const CheckExtras();
 }
