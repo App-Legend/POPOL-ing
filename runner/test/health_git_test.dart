@@ -90,6 +90,17 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('창으로 돌아오면 Git 탭의 브랜치를 다시 읽는다(#268)', (tester) async {
+    final git = _Git(const GitStatus(branch: 'dev', changed: 0));
+    await _pump(tester, GitTab(projectId: _id, projects: projects, git: git));
+    expect(find.textContaining('test-268', findRichText: true), findsNothing);
+    git.s = const GitStatus(branch: 'test-268', changed: 0);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('test-268', findRichText: true), findsWidgets);
+  });
+
   testWidgets('git tab behind', (tester) async {
     await _pump(tester, GitTab(projectId: _id, projects: projects, git: _Git(const GitStatus(branch: 'dev', changed: 2, upstream: 'origin/dev', behind: 3))));
     expect(find.textContaining('3커밋 뒤처짐', findRichText: true), findsOneWidget);

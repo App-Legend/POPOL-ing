@@ -54,8 +54,13 @@ class _GitTabState extends State<GitTab> {
   /// PR·CI 패널에 다시 읽으라고 알리는 신호.
   final _refreshCi = ValueNotifier<int>(0);
 
+  /// 터미널·편집기에 다녀오면 브랜치·커밋을 다시 읽는다(원격 접속 없이, #268).
+  late final AppLifecycleListener _lifecycle;
+  var _read = 0;
+
   @override
   void dispose() {
+    _lifecycle.dispose();
     _refreshCi.dispose();
     super.dispose();
   }
@@ -64,10 +69,12 @@ class _GitTabState extends State<GitTab> {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _load);
     _load();
   }
 
   Future<void> _load() async {
+    final read = ++_read;
     try {
       final p = await widget.projects.getProject(widget.projectId);
       final (s, h, incoming, incomingFiles, fetchedAt) = await (
@@ -77,7 +84,7 @@ class _GitTabState extends State<GitTab> {
         widget.git.incomingFiles(p.folderPath),
         widget.git.fetchedAt(p.folderPath),
       ).wait;
-      if (mounted) {
+      if (mounted && read == _read) { // 늦게 끝난 옛 확인이 새 결과를 덮지 않게
         setState(() {
           _status = s;
           _history = h;
