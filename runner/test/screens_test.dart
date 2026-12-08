@@ -267,8 +267,13 @@ class _FakeGit extends GitAdapter {
   GitStatus? current;
   final GitStatus? remote;
 
+  void Function()? onStatus;
+
   @override
-  Future<GitStatus?> status(String folder) async => current;
+  Future<GitStatus?> status(String folder) async {
+    onStatus?.call();
+    return current;
+  }
 
   @override
   Future<bool> fetch(String folder) async {
@@ -692,6 +697,27 @@ void main() {
       expect(find.text('일부 실패 · 2/4'), findsOneWidget);
       expect(find.text('성공 2 · 실패 1 · 건너뜀 1'), findsOneWidget);
       expect(find.text('건너뜀'), findsOneWidget);
+    });
+
+    testWidgets('창으로 돌아오면 밖에서 켠 것과 Git 을 다시 보고 지난 건너뜀 표시를 지운다(#268)', (tester) async {
+      final checked = <String>[];
+      final git = _FakeGit(null);
+      var reads = 0;
+      final runner = FakeOrchestrator(projects, failing: {const ItemRef(projectId: 'my-team-project', serviceId: 'api')});
+      await pumpScreen(tester, dashboard(runner, git: git..onStatus = () => reads++, checkExternal: (id) async => checked.add(id)));
+      await tester.tap(tip('전체 실행'));
+      await tester.pumpAndSettle();
+      expect(find.text('건너뜀'), findsOneWidget);
+      final before = reads;
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      expect(checked, hasLength(2));
+      expect(reads, greaterThan(before));
+      expect(find.text('건너뜀'), findsNothing);
+      expect(find.text('성공 2 · 실패 1 · 건너뜀 1'), findsOneWidget, reason: '마지막 실행 결과 자체는 남는다');
     });
 
     testWidgets('shows tabs in order', (tester) async {

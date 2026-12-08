@@ -201,25 +201,52 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
 
   /// 포트 없는 프로세스 항목 중 꺼져 있는 것이 포폴링 밖에서 켜져 있는지 다시 본다. 프로젝트 화면을 열 때·새로고침 때 부른다.
   /// 켜져 있으면 `준비 완료`(이미 켜져 있음)로, 그사이 꺼졌으면 `중지`로 돌린다. 예외를 던지지 않는다.
-  Future<void> checkExternal(String projectId) async {
+  Future<void> checkExternal(String projectId) {
+    // 창을 오가거나 F5 를 연달아 눌러도 겹쳐 돌지 않는다. 확인 중에 온 요청은 끝난 뒤 한 번 더 본다
+    if (_checking[projectId] case final running?) {
+      _checkAgain.add(projectId);
+      return running;
+    }
+    return _checking[projectId] = () async {
+      try {
+        do {
+          await _checkExternalOnce(projectId);
+        } while (_checkAgain.remove(projectId));
+      } finally {
+        _checking.remove(projectId);
+      }
+    }();
+  }
+
+  /// 안 켜져 있는 상태. 앞 항목 때문에 건너뛴 것도 밖에서 켰을 수 있다.
+  static bool _isOff(ItemState s) => s == ItemState.stopped || s == ItemState.skipped;
+
+  final _checking = <String, Future<void>>{};
+  final _checkAgain = <String>{};
+
+  Future<void> _checkExternalOnce(String projectId) async {
     try {
       final project = await _project(projectId, checkConfig: false);
+      final composes = <Future<void>>[]; // Docker 확인은 느려서 한꺼번에 한다
       for (final s in project.config?.services ?? const <ServiceConfig>[]) {
         if (s is ComposeService) {
-          await _checkOutsideCompose(project, s);
+          composes.add(_checkOutsideCompose(project, s));
           continue;
         }
         if (s is! ProcessService || s.ports.isNotEmpty) continue;
         final item = _ref(project, s);
-        final external = externalPid(item) != null;
-        if (!external && (stateOf(item) != ItemState.stopped || _running.containsKey(item) || _starting.containsKey(item))) continue;
+        bool idle() => externalPid(item) != null || (_isOff(stateOf(item)) && !_running.containsKey(item) && !_starting.containsKey(item));
+        if (!idle()) continue;
         final pid = await _findOutside(project, s);
+        if (!idle()) continue; // 확인하는 사이 시작했으면 건드리지 않는다(창으로 돌아오며 바로 [시작]을 누른 경우)
+        final external = externalPid(item) != null;
         if (pid != null) {
           if (_externalPids[item] != pid || !external) _markExternal(item, pid);
         } else if (external) {
           _set(item, ItemState.stopped);
         }
       }
+      await Future.wait(composes);
     } on Object {
       return;
     }
@@ -228,7 +255,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   /// 꺼져 있거나 밖에서 켠 것으로 알던 Docker 항목을 다시 본다. 확인하지 못해도 다른 항목은 계속 본다.
   Future<void> _checkOutsideCompose(Project project, ComposeService s) async {
     final item = _ref(project, s);
-    bool idle() => outsideCompose(item) || (stateOf(item) == ItemState.stopped && !_starting.containsKey(item));
+    bool idle() => outsideCompose(item) || (_isOff(stateOf(item)) && !_starting.containsKey(item));
     if (!idle()) return;
     var found = const <ContainerStatus>[];
     try {

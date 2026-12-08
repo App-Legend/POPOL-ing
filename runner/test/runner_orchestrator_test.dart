@@ -366,6 +366,20 @@ void main() {
     expect(o.outsideProcesses, isEmpty);
   });
 
+  test('checkExternal: 확인 중에 또 부르면 겹쳐 돌지 않고 끝난 뒤 한 번 더 본다(#268)', () async {
+    final project = Project(
+        id: 'demo',
+        name: 'demo',
+        folderPath: tempProject(),
+        registeredAt: DateTime(2026, 12, 8),
+        config: const ProjectConfig(services: [ProcessService(id: 'x', command: ['sleep', '46'])]));
+    final launcher = _SlowFind();
+    final o = orchestrator(project, processes: launcher);
+    await Future.wait([o.checkExternal('demo'), o.checkExternal('demo'), o.checkExternal('demo')]);
+    expect(launcher.calls, 2);
+    expect(launcher.mostAtOnce, 1);
+  });
+
   test('endOutside: 다시 찾아 PID 가 같을 때만 정상 종료 신호를 보내고, 꺼지면 중지로 둔다', () async {
     final project = demo(tempProject(), extra: [const ProcessService(id: 'x', command: ['sleep', '45'])]);
     final launcher = _AttachOnly(const Gone(), running: 779, endsOn: {false});
@@ -1595,6 +1609,22 @@ class _AttachOnly implements ProcessLauncher {
   Future<RunningProcess> start(List<String> command,
           {required String workingDirectory, Map<String, String> environment = const {}, required LogTarget log}) =>
       throw UnimplementedError();
+}
+
+/// 터미널에서 켠 것을 천천히 찾는 실행기.
+class _SlowFind extends _AttachOnly {
+  _SlowFind() : super(const Gone());
+
+  var calls = 0, _now = 0, mostAtOnce = 0;
+
+  @override
+  Future<int?> findRunning(List<String> command, {required String workingDirectory}) async {
+    calls++;
+    if (++_now > mostAtOnce) mostAtOnce = _now;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    _now--;
+    return running;
+  }
 }
 
 /// 다시 붙은 것처럼 보이는 프로세스. [finish] 를 부르면 끝난다.

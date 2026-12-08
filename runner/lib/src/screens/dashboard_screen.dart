@@ -108,7 +108,7 @@ class DashboardScreen extends StatefulWidget {
   /// 터미널 등에서 켜 둔 Docker 항목인지(#265). 켜고 끄는 버튼을 두지 않는다.
   final bool Function(ItemRef item)? outsideCompose;
 
-  /// 포트 없는 항목이 포폴링 밖에서 켜져 있는지 다시 본다. 화면을 열 때와 새로고침(F5) 때 부른다.
+  /// 포트 없는 항목이 포폴링 밖에서 켜져 있는지 다시 본다. 화면을 열 때와 새로고침(F5)·창 복귀 때 부른다.
   final Future<void> Function(String projectId)? checkExternal;
 
   /// 모바일 앱의 기기 목록과 선택. 없으면 드롭다운을 두지 않는다.
@@ -191,20 +191,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   String get _id => widget.projectId;
 
+  var _gitRead = 0;
+
   /// 지금 아는 상태를 먼저 보여 주고, [fetch] 면 원격을 확인한 뒤 다시 보여 준다.
   Future<void> _loadGit(String folder, {bool fetch = false}) async {
     Future<void> show() async {
+      final read = ++_gitRead;
       final status = await widget.git?.status(folder);
-      if (mounted) setState(() => _git = status);
+      if (mounted && read == _gitRead) setState(() => _git = status); // 늦게 끝난 옛 확인이 새 결과를 덮지 않게
     }
 
     await show();
     if (fetch && _git != null && await widget.git!.fetch(folder)) await show();
   }
 
+  /// 다른 창(터미널·Docker Desktop·편집기)에 다녀오면 다시 본다(#268).
+  late final AppLifecycleListener _lifecycle;
+
+  /// 다시 확인할 때 이미 본 실행 결과. 그 결과의 `건너뜀`은 카드에 덮지 않는다.
+  RunSummary? _skipSeen;
+
+  /// 밖에서 켜고 끈 항목과 Git 상태(원격 접속 없이)를 다시 읽는다. 창 복귀와 새로고침(F5) 때.
+  void _refresh() {
+    setState(() => _skipSeen = _summary);
+    unawaited(widget.checkExternal?.call(_id));
+    if (_project case final p?) unawaited(_loadGit(p.folderPath));
+  }
+
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _refresh);
     widget.usage?.viewing = _viewing; // 제목 줄 사용량 카드가 이 프로젝트를 맨 위에 둔다
     _projectSub = widget.projects.watchProjects().listen((all) {
       final p = all.where((p) => p.id == _id).firstOrNull;
@@ -246,6 +263,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _eventSub.cancel();
     _usagePanel?.removeListener(_onUsagePanel);
     _recheck.dispose();
+    _lifecycle.dispose();
     if (widget.deviceList != null) _devices?.dispose();
     // 다른 프로젝트 화면이 그새 자기를 넣었으면 건드리지 않는다
     if (widget.usage case final usage? when usage.viewing == _viewing) usage.viewing = null;
@@ -530,7 +548,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
 
     void recheck() {
-      unawaited(widget.checkExternal?.call(_id));
+      _refresh();
       if (widget.qa == null) return;
       if (_tab == 0) {
         _recheck.value++;
@@ -1015,8 +1033,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // Docker 꺼짐은 아무것도 시작하지 않았으니 `중지` 그대로 두고, 왜 못 켰는지만 카드 아래 덧붙인다(AT-08)
     final blocked = _dockerDown && !isUp(state) ? _summary?.items.where((r) => r.item == item).firstOrNull?.reason : null;
     // 지난 결과의 `건너뜀`은 `중지`에만 덮는다. 다시 실행하는 동안의 `대기 중`을 가리면 안 된다
+    // 다시 확인한 뒤에는 지난 `건너뜀`을 `중지`로 보인다. 실행 중에 새로 건너뛴 것은 그대로 둔다
+    final seen = _skipSeen != null && identical(_summary, _skipSeen) && !_busy.contains('all');
     final skipped = blocked == null &&
         state == ItemState.stopped &&
+        !seen &&
         (_summary?.items.any((r) => r.item == item && r.outcome == ItemOutcome.skipped) ?? false);
     final external = _external(s);
     final Widget action = switch (s) {
@@ -1062,7 +1083,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             else if (state == ItemState.unknown)
               Tooltip(message: '포폴링이 띄운 프로그램인지 확인할 수 없어 끄지 않았어요. 위 안내를 봐 주세요.', child: _dotLabel(stateChip(state)))
             else
-              _dotLabel(skipped ? const StatusChip('건너뜀', C.idle) : stateChip(state)),
+              _dotLabel(skipped ? const StatusChip('건너뜀', C.idle) : stateChip(seen && state == ItemState.skipped ? ItemState.stopped : state)),
             if (blocked != null) Text(blocked, style: TextStyle(fontSize: 12.5, color: C.warn.$2)),
             // "이미지 만드는 중"·"api 와 함께 켜졌어요"(#178)
             if (s is! RemoteService && !external && isUp(state) && _reasons[item] != null)
