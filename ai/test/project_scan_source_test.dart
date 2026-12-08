@@ -55,7 +55,7 @@ void main() {
     expect(f[CheckCriterion.release], ['README 실행 방법 있음', '테스트 파일 12개', 'CI 설정 없음']);
   });
 
-  test('v1.18 줄마다 상태를 붙인다: 비밀값·추적 중인 .env 는 위험, 나머지 문제는 주의', () async {
+  test('12/08 줄마다 상태를 붙인다: 비밀값·추적 중인 .env 는 위험, 나머지 문제는 주의', () async {
     final bad = levels(await ProjectScanSource(_Scan(ScanReport(
       projectId: 'p',
       scannedAt: at,

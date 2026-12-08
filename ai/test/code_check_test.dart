@@ -33,7 +33,7 @@ void main() {
     expect(p.prompt, contains('[앱이 확인 · config] .gitignore 에 .env 없음'));
   });
 
-  test('#223 기준은 3개, v1.18 기준 1 이름은 설정·보안(저장 id 는 그대로)', () {
+  test('#223 기준은 3개, 12/08 기준 1 이름은 설정·보안(저장 id 는 그대로)', () {
     expect([for (final c in CheckCriterion.values) c.label], ['설정·보안', '코드 품질·성능', '문서·테스트·릴리스 준비도']);
     expect([for (final c in CheckCriterion.values) c.name], ['config', 'quality', 'release']);
     expect(codeCheckSystem, isNot(contains('performance')));
@@ -100,7 +100,7 @@ void main() {
     expect(loaded['p']!.results.map((r) => r.reason), ['a', 'b', 'd']);
   });
 
-  group('v1.18 AI 질문으로 나눈 검사', () {
+  group('12/08 AI 질문으로 나눈 검사', () {
     const files = ['routes/users.js', 'README.md'];
     const commits = ['a1b2c3d'];
     List<QuestionResult>? read(String answers) => parseQuestionAnswers('{"answers":[$answers]}', sentFiles: files, sentCommits: commits);

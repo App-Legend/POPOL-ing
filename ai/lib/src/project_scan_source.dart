@@ -25,7 +25,7 @@ class ProjectScanSource implements CodeCheckSource {
   @override
   Future<Set<String>> hiddenLines(String projectId) async => {for (final s in (await _report(projectId))?.secretLines ?? const <SecretLine>[]) '$s'};
 
-  /// 기준별 "앱이 확인" 줄과 그 상태(기획서 §2 상태 규칙, v1.18).
+  /// 기준별 "앱이 확인" 줄과 그 상태(기획서 §2 상태 규칙, 12/08).
   ///
   /// 비밀값처럼 보이는 줄·git 이 추적 중인 `.env` 는 위험, `.gitignore`에 `.env` 없음·큰 파일·README 실행 방법/테스트/CI 없음은 주의.
   @override

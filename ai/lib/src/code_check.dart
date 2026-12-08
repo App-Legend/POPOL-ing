@@ -7,7 +7,7 @@ import 'reply_json.dart';
 /// AI-04 코드 점검의 기준 3개(기획서 §2 '코드 점검').
 ///
 /// 코드 품질과 성능은 나눠도 같은 파일을 보고 비슷한 말을 해서 하나로 합쳤다(#223, 사용자 피드백).
-/// 예전 `performance` 결과는 읽을 때 뺀다. 기준 1 은 보안 질문이 들어가 이름만 `설정·보안`으로 바꿨다(v1.18, 저장 id 는 그대로).
+/// 예전 `performance` 결과는 읽을 때 뺀다. 기준 1 은 보안 질문이 들어가 이름만 `설정·보안`으로 바꿨다(12/08, 저장 id 는 그대로).
 enum CheckCriterion {
   config('설정·보안'),
   quality('코드 품질·성능'),
@@ -29,7 +29,7 @@ enum CheckLevel {
   final String label;
 }
 
-/// AI 에게 묻는 예/아니요 질문(기획서 §2 '코드 점검' 표, v1.18).
+/// AI 에게 묻는 예/아니요 질문(기획서 §2 '코드 점검' 표, 12/08).
 ///
 /// 셀 수 있거나 파일 이름·글자 모양으로 아는 것은 앱이 확인하고([AppFinding]), 여기에는 코드 뜻을 읽어야 아는 것만 둔다.
 enum CheckQuestion {
@@ -173,7 +173,7 @@ class CriterionResult {
   /// 근거(보낸 파일의 `경로:줄`).
   final List<String> evidence;
 
-  /// 이 기준 질문들의 답([CheckQuestion] 순서, v1.18). 예전 결과에는 없다.
+  /// 이 기준 질문들의 답([CheckQuestion] 순서, 12/08). 예전 결과에는 없다.
   final List<QuestionResult> answers;
 
   Map<String, Object?> toJson() => {
@@ -263,7 +263,7 @@ class CodeCheckFile {
   final String text;
 }
 
-/// 앱이 아는 실행 정보(기획서 §2 'AI가 보는 것', v1.18). README 가 실제와 맞는지 볼 때 쓴다.
+/// 앱이 아는 실행 정보(기획서 §2 'AI가 보는 것', 12/08). README 가 실제와 맞는지 볼 때 쓴다.
 ///
 /// 내 컴퓨터 경로(도구 설치 경로 등)·`.env` 값은 넣지 않는다.
 class RunInfo {
@@ -291,7 +291,7 @@ class CommitInfo {
   final List<String> files;
 }
 
-/// 코드 파일과 따로 보내는 것(v1.18): README·앱이 아는 실행 정보·최근 커밋. 없으면 빈 값.
+/// 코드 파일과 따로 보내는 것(12/08): README·앱이 아는 실행 정보·최근 커밋. 없으면 빈 값.
 class CheckExtras {
   const CheckExtras({this.readme, this.runInfo, this.commits = const []});
 
