@@ -64,7 +64,7 @@ void main() {
       final [r] = await checker.check([const CliRequirement('node')]);
       expect(r.status, EnvStatus.checkFailed);
       expect(r.message, contains('답하지 않'));
-      expect(r.message, contains('[다시 점검]'));
+      expect(r.message, contains('[환경 다시 점검]'));
     });
 
     test('Docker 가 시간 안에 답이 없으면 꺼짐이 아니라 켜지는 중일 수 있다고 알린다', () async {
