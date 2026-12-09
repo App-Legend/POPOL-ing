@@ -1,5 +1,4 @@
 import 'package:popoling_core/models.dart';
-import 'package:yaml/yaml.dart';
 
 import 'folder_reader.dart';
 
@@ -38,8 +37,8 @@ Future<Dependencies> partDependencies(FolderReader r, String part) async {
       if (pkg[key] case final Map m) names.addAll(m.keys.cast<String>());
     }
   }
-  if (await r.yaml(inPart(part, 'pubspec.yaml')) case final YamlMap y) {
-    if (y['dependencies'] case final YamlMap d) names.addAll(d.keys.cast<String>());
+  if (await r.yaml(inPart(part, 'pubspec.yaml')) case final Map y) {
+    if (y['dependencies'] case final Map d) names.addAll(d.keys.cast<String>());
   }
   if (await r.text(inPart(part, 'requirements.txt')) case final String t) {
     for (final line in t.split('\n')) {
