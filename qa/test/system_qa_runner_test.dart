@@ -143,6 +143,76 @@ void main() {
     });
   });
 
+  group('주소의 \${이름}을 .env 값으로(#312, FR-18)', () {
+    const secret = 'sk-live-9f8e7d';
+    late Directory folder;
+    setUp(() => folder = Directory('${temp.path}${Platform.pathSeparator}shop')..createSync());
+
+    (SystemQaRunner, _RecordingHttp) setup({required bool ok, String? reason}) {
+      final repo = FakeProjectRepository(projects: [
+        Project(
+          id: 'shop',
+          name: 'shop',
+          folderPath: folder.path,
+          registeredAt: DateTime(2026, 11, 1),
+          config: const ProjectConfig(checks: [CheckConfig(name: '외부 API', url: r'https://api.example.com/health?x=${API_TOKEN}')]),
+        ),
+      ]);
+      final http = _RecordingHttp(ok: ok, reason: reason);
+      return (runnerWith(projects: repo, http: http), http);
+    }
+
+    test('요청에는 .env 값을 쓰고, 결과·이력에는 \${이름}만 남긴다', () async {
+      File('${folder.path}${Platform.pathSeparator}.env').writeAsStringSync('API_TOKEN=$secret\n');
+      final (runner, http) = setup(ok: true);
+      final run = await runner.runChecks('shop');
+
+      expect(http.urls, ['https://api.example.com/health?x=$secret']);
+      expect(run.results.single.status, QaStatus.passed);
+      expect(run.results.single.target, r'GET https://api.example.com/health?x=${API_TOKEN}');
+      expect(historyFile.readAsStringSync(), isNot(contains(secret)));
+      expect(historyFile.readAsStringSync(), contains(r'${API_TOKEN}'));
+    });
+
+    test('실패 이유에 값이 들어 있어도 \${이름}으로 바꿔 남긴다', () async {
+      File('${folder.path}${Platform.pathSeparator}.env').writeAsStringSync('API_TOKEN=$secret\n');
+      final (runner, _) = setup(ok: false, reason: '서버가 $secret 를 거절함');
+      final run = await runner.runChecks('shop');
+
+      expect(run.results.single.status, QaStatus.failed);
+      expect(run.results.single.failureReason, r'서버가 ${API_TOKEN} 를 거절함');
+      expect(historyFile.readAsStringSync(), isNot(contains(secret)));
+    });
+
+    test('.env 에 이름이 없으면 요청을 보내지 않고 어떤 이름이 빠졌는지 알려 준다', () async {
+      File('${folder.path}${Platform.pathSeparator}.env').writeAsStringSync('OTHER=값\nAPI_TOKEN=\n');
+      final (runner, http) = setup(ok: true);
+      final run = await runner.runChecks('shop');
+
+      expect(http.urls, isEmpty);
+      expect(run.results.single.status, QaStatus.failed);
+      expect(run.results.single.failureReason, contains('API_TOKEN'));
+      expect(run.results.single.failureReason, isNot(contains('other-secret-1')));
+      expect(run.results.single.target, r'GET https://api.example.com/health?x=${API_TOKEN}');
+    });
+
+    test('.env 파일이 없어도 같은 안내를 한다', () async {
+      final (runner, http) = setup(ok: true);
+      final run = await runner.runChecks('shop');
+
+      expect(http.urls, isEmpty);
+      expect(run.results.single.failureReason, contains('API_TOKEN'));
+    });
+
+    test('\${이름}이 없는 주소는 그대로 보낸다', () async {
+      final http = _RecordingHttp(ok: true);
+      final (repo, id) = projectWith([const CheckConfig(name: 'web', url: 'http://localhost:5173/a?b=1')]);
+      await runnerWith(projects: repo, http: http).runChecks(id);
+
+      expect(http.urls, ['http://localhost:5173/a?b=1']);
+    });
+  });
+
   group('이력', () {
     test('앱을 다시 켜도(새 runner·새 저장소) 이력이 그대로 남는다', () async {
       final first = runnerWith(http: FakeHttpProbe(responses: {'http://localhost:8080/actuator/health': 500}));
@@ -238,5 +308,26 @@ class _TimeoutRecorder extends FakePortProbe {
   Future<ProbeResult> connect(int port, {String? host, Duration timeout = PortProbe.defaultTimeout}) {
     timeouts.add(timeout);
     return super.connect(port, host: host, timeout: timeout);
+  }
+}
+
+/// 보낸 주소를 기록한다. 대상(target)에는 받은 주소를 그대로 적어 값이 새는지 볼 수 있게 한다.
+class _RecordingHttp implements HttpProbe {
+  _RecordingHttp({required this.ok, this.reason});
+
+  final bool ok;
+  final String? reason;
+  final urls = <String>[];
+
+  @override
+  Future<ProbeResult> get(String url, {int? expectStatus, Duration timeout = HttpProbe.defaultTimeout}) async {
+    urls.add(url);
+    return ProbeResult(
+      target: 'GET $url',
+      ok: ok,
+      statusCode: ok ? 200 : 500,
+      elapsed: const Duration(milliseconds: 5),
+      failureReason: ok ? null : reason,
+    );
   }
 }
