@@ -498,7 +498,7 @@ void main() {
       await tester.pump();
       expect(find.text('자동 스크롤 꺼짐'), findsOneWidget);
 
-      await tester.drag(find.textContaining('줄', findRichText: true).first, const Offset(0, -2000));
+      await tester.drag(find.descendant(of: find.byType(SelectionArea), matching: find.byType(Scrollable)).first, const Offset(0, -2000));
       await tester.pump();
       expect(find.text('자동 스크롤 켜짐'), findsOneWidget);
     });
