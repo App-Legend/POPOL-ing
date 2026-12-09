@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
@@ -9,6 +11,11 @@ import '../log/log_line.dart';
 import '../log/log_store.dart';
 import 'item_status.dart';
 import 'log_tab.dart';
+
+/// 오류로 보이는 로그 줄(#219). stderr 가 아니라 단어로 가른다: flutter·npm·Docker 는 오류도 stdout 에 찍는 경우가 많다.
+// shortcut: "0 errors" 같은 줄도 걸린다. 오탐이 거슬리면 제외 규칙을 더한다.
+bool isErrorLine(String text) => _errorWord.hasMatch(text);
+final _errorWord = RegExp(r'\b(error|exception|fatal|panic|failed|traceback)\b', caseSensitive: false);
 
 /// 프로젝트 화면 로그 탭의 항목 로그(목업 v2). 항목이 바뀌면 `key` 로 새로 만든다.
 ///
@@ -31,6 +38,9 @@ const _maxLines = 5000;
 
 class _ItemLogViewState extends State<ItemLogView> {
   var _lines = <LogLine>[];
+
+  /// Docker 항목을 다시 구독하기 직전의 줄. 새 컨테이너가 아직 아무것도 안 찍었으면(포트 충돌처럼 시작 전에 실패) 이걸 보여 줘서 로그가 갑자기 비지 않게 한다.
+  var _stale = <LogLine>[];
   var _filter = 0; // 0 전체, 1 stdout, 2 stderr
   var _query = '';
   var _autoScroll = true;
@@ -94,7 +104,10 @@ class _ItemLogViewState extends State<ItemLogView> {
     final launcher = widget.launcher;
     if (launcher == null) return;
     _composeSub?.cancel();
-    setState(() => _lines = []);
+    setState(() {
+      if (_lines.isNotEmpty) _stale = _lines;
+      _lines = [];
+    });
     _composeSub = launcher.logs(_item.projectId, s).listen((l) {
       if (!mounted) return;
       setState(() {
@@ -114,9 +127,12 @@ class _ItemLogViewState extends State<ItemLogView> {
     });
   }
 
+  /// 새 줄이 있으면 새 줄, 없으면 다시 구독하기 전의 줄.
+  List<LogLine> get _shown => _lines.isEmpty ? _stale : _lines;
+
   List<LogLine> get _visible => [
         // 지운 줄이 최근 줄 밖으로 밀려났으면(-1) 남은 줄은 모두 새 줄이다
-        for (final l in _clearedAt == null ? _lines : _lines.skip(_lines.lastIndexOf(_clearedAt!) + 1))
+        for (final l in _clearedAt == null ? _shown : _shown.skip(_shown.lastIndexOf(_clearedAt!) + 1))
           if ((_filter == 0 || l.stream == (_filter == 1 ? 'out' : 'err') || l.stream == '포폴링') &&
               (_query.isEmpty || l.text.toLowerCase().contains(_query.toLowerCase())))
             l,
@@ -128,6 +144,54 @@ class _ItemLogViewState extends State<ItemLogView> {
     return TextSpan(children: [...s.children!.take(s.children!.length - 1)]);
   }
 
+  /// 스크롤바 옆 눈금 띠(VS Code 의 오른쪽 눈금처럼). 빨간 눈금은 로그 전체에서 오류 줄의 위치, 밝은 막대는 지금 보고 있는 범위다.
+  /// 누르면 그 위치가 화면 가운데 오게 간다. 오류가 없어도 지금 위치는 보인다. [ticks] 는 오류 줄의 위치(0~1, 전체 높이 대비).
+  Widget _errorRail(List<double> ticks) => SizedBox(
+        width: 12,
+        child: LayoutBuilder(
+          builder: (_, box) => GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (d) {
+              if (!_scroll.hasClients) return;
+              final pos = _scroll.position;
+              // 옮기면 곧바로 맨 아래로 되돌아가지 않게 자동 스크롤을 끈다.
+              setState(() => _autoScroll = false);
+              final total = pos.maxScrollExtent + pos.viewportDimension;
+              _scroll.jumpTo((d.localPosition.dy / box.maxHeight * total - pos.viewportDimension / 2).clamp(0.0, pos.maxScrollExtent));
+            },
+            child: CustomPaint(size: Size(12, box.maxHeight), painter: _LogRailPainter(ticks, _scroll)),
+          ),
+        ),
+      );
+
+  final _cellWidths = <String, double>{};
+
+  /// 로그 글꼴로 글자 [ch] 한 칸의 너비. 모노스페이스라 'M' 한 칸이 영문·숫자 한 글자 너비다.
+  double _cell(String ch) => _cellWidths[ch] ??=
+      (TextPainter(text: TextSpan(text: ch, style: mono.copyWith(fontSize: 12.5)), textDirection: TextDirection.ltr)..layout()).width;
+
+  /// 오류 줄의 위치(0~1). 줄이 길어 여러 줄로 접히는 것까지 헤아려 줄마다 높이를 어림한다.
+  // shortcut: 접히는 줄 수는 글자 폭으로 어림한다(단어 단위로 접히면 실제는 조금 더 높다). 어긋남이 거슬리면 줄 높이를 직접 재서 모은다.
+  List<double> _errorTicks(List<LogLine> lines, double width) {
+    const lineHeight = 12.5 * 1.8, pad = 14.0;
+    final ascii = _cell('M');
+    final wide = _cell('가') / ascii; // 한글·한자는 영문보다 넓다
+    final cols = math.max(1, (width / ascii).floor());
+    var offset = pad;
+    final centers = <double>[];
+    for (final l in lines) {
+      var units = (l.time.length + 2 + (l.stream == 'out' ? 0 : l.stream.length + 2)).toDouble();
+      for (final c in l.text.codeUnits) {
+        units += c < 0x2E80 ? 1 : wide;
+      }
+      final h = math.max(1, (units / cols).ceil()) * lineHeight;
+      if (isErrorLine(l.text)) centers.add(offset + h / 2);
+      offset += h;
+    }
+    final total = offset + pad;
+    return [for (final c in centers) c / total];
+  }
+
   @override
   Widget build(BuildContext context) => _logBox(widget.service);
 
@@ -136,7 +200,7 @@ class _ItemLogViewState extends State<ItemLogView> {
     final visible = _visible;
     final empty = switch (s) {
       RemoteService() => '원격 항목은 포폴링이 띄우지 않아 로그가 없어요.',
-      _ when _lines.isEmpty => '아직 로그가 없어요. 항목을 시작하면 여기에 출력이 보여요.',
+      _ when _shown.isEmpty => '아직 로그가 없어요. 항목을 시작하면 여기에 출력이 보여요.',
       _ when _clearedAt != null && _query.isEmpty && _filter == 0 => '화면에서 지움 · 새 출력부터 표시',
       _ => '검색 결과가 없어요.',
     };
@@ -208,6 +272,7 @@ class _ItemLogViewState extends State<ItemLogView> {
                     : () => setState(() {
                           if (s is ComposeService) {
                             _lines = [];
+                            _stale = [];
                           } else {
                             _clearedAt = _lines.last;
                           }
@@ -243,19 +308,68 @@ class _ItemLogViewState extends State<ItemLogView> {
           child: visible.isEmpty
               ? Center(child: Text(empty, style: const TextStyle(color: Color(0xFF8A909C))))
               // 보이는 줄만 그린다. 5,000줄을 통째로 그리면 로그가 쏟아질 때 1초마다 앱이 CPU 를 많이 썼다(#47).
-              : SelectionArea(
-                  child: DefaultTextStyle(
-                    style: mono.copyWith(fontSize: 12.5, height: 1.8, color: C.logText),
-                    child: ListView.builder(
-                      controller: _scroll,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                      itemCount: visible.length,
-                      itemBuilder: (_, i) => Text.rich(_lineSpan(visible[i])),
+              : LayoutBuilder(builder: (_, box) => Row(children: [
+                  Expanded(
+                    child: SelectionArea(
+                      child: DefaultTextStyle(
+                        style: mono.copyWith(fontSize: 12.5, height: 1.8, color: C.logText),
+                        child: ListView.builder(
+                          controller: _scroll,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          itemCount: visible.length,
+                          itemBuilder: (_, i) {
+                            final line = Text.rich(_lineSpan(visible[i]));
+                            if (!isErrorLine(visible[i].text)) return Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: line);
+                            // 오류 줄: 줄 전체를 빨간 띠로 칠하고 왼쪽에 진한 막대를 둔다(가로를 꽉 채우려고 여백은 줄마다 준다).
+                            return Container(
+                              padding: const EdgeInsets.only(left: 13, right: 16),
+                              decoration: const BoxDecoration(
+                                color: Color(0x40FF5A5A),
+                                border: Border(left: BorderSide(color: Color(0xFFFF6B6B), width: 3)),
+                              ),
+                              child: DefaultTextStyle.merge(style: const TextStyle(color: Color(0xFFFFC9C9)), child: line),
+                            );
+                          },
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  // 글이 들어가는 너비 = 전체 - 눈금 띠(12) - 좌우 여백(32)
+                  _errorRail(_errorTicks(visible, box.maxWidth - 12 - 32)),
+                ])),
         ),
       ]),
     );
   }
+}
+
+class _LogRailPainter extends CustomPainter {
+  // 스크롤이 움직일 때마다 다시 그리도록 컨트롤러를 repaint 로 넘긴다.
+  _LogRailPainter(this.ticks, this.scroll) : super(repaint: scroll);
+
+  /// 오류 줄의 위치(0~1).
+  final List<double> ticks;
+  final ScrollController scroll;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 지금 보는 범위: 전체 길이 대비 화면이 차지하는 비율. 오류 눈금과 같은 비율로 그려야 눈금이 막대 안에 들어올 때 지금 화면에 보인다.
+    if (scroll.hasClients && scroll.position.hasContentDimensions) {
+      final pos = scroll.position;
+      final total = pos.maxScrollExtent + pos.viewportDimension;
+      final h = (pos.viewportDimension / total * size.height).clamp(12.0, size.height);
+      final top = (pos.pixels / total * size.height).clamp(0.0, size.height - h);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(0, top, size.width, h), const Radius.circular(3)),
+        Paint()..color = const Color(0x55FFFFFF),
+      );
+    }
+    final paint = Paint()..color = const Color(0xFFFF6B6B);
+    for (final t in ticks) {
+      canvas.drawRect(Rect.fromLTWH(2, (t * size.height - 1.5).clamp(0.0, size.height - 3), size.width - 4, 3), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LogRailPainter old) => !listEquals(old.ticks, ticks) || old.scroll != scroll;
 }

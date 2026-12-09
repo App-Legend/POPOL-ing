@@ -243,10 +243,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     }, onError: (Object e) => setState(() => _loadError = errorText(e)));
     _eventSub = widget.runner.events.listen((e) {
-      if (e case ItemStateChanged(:final item, :final state, :final reason) when item.projectId == _id) {
+      if (e case ItemStateChanged(:final item, :final state, :final reason, :final cause) when item.projectId == _id) {
         setState(() {
           _reasons[item] = reason;
-          if (state.isFailure) _picked = item.serviceId;
+          // 시작 단계에서 실패한 항목은 볼 로그가 없어, 로그 칸을 그 항목으로 바꾸면 보던 로그가 빈 화면으로 바뀐다. 실패 안내 카드는 따로 따라간다([_failedService]).
+          final service = _services.where((s) => s.id == item.serviceId).firstOrNull;
+          if (state.isFailure && (service == null || !_neverStarted(service, cause))) _picked = item.serviceId;
         });
         if (state == ItemState.portBusy) unawaited(_findOwner(item));
         if (state.isFailure) unawaited(_findLogFile(item));
@@ -284,15 +286,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   List<ServiceConfig> get _services => _project?.config?.services ?? const [];
 
+  /// 지금 실패했거나, 마지막 전체 실행에서 실패했고 아직 안 뜬 항목.
+  bool _isFailing(ServiceConfig s) {
+    final item = _ref(s);
+    if (widget.runner.stateOf(item).isFailure) return true;
+    final failedLast = _summary?.items.any((r) => r.outcome == ItemOutcome.failed && r.item == item) ?? false;
+    return failedLast && !isUp(widget.runner.stateOf(item));
+  }
+
   /// 먼저 볼 실패한 항목. 지금 실패한 항목이 없으면 마지막 전체 실행에서 실패했고 아직 안 뜬 항목.
   String? _failedOf(List<ServiceConfig> services) {
-    final lastFailed = {
-      for (final r in _summary?.items ?? const <ItemResult>[])
-        if (r.outcome == ItemOutcome.failed) r.item.serviceId,
-    };
     bool failed(ServiceConfig s) => widget.runner.stateOf(_ref(s)).isFailure;
-    bool failedLast(ServiceConfig s) => lastFailed.contains(s.id) && !isUp(widget.runner.stateOf(_ref(s)));
-    return (services.where(failed).firstOrNull ?? services.where(failedLast).firstOrNull)?.id;
+    return (services.where(failed).firstOrNull ?? services.where(_isFailing).firstOrNull)?.id;
   }
 
   ItemRef _ref(ServiceConfig s) => ItemRef(projectId: _id, serviceId: s.id);
@@ -1184,12 +1189,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
     ]);
   }
 
+  List<ServiceConfig> get _logged => [for (final s in _services) if (s is! RemoteService) s];
+
+  /// 실패 안내 카드를 보일 항목: 고른 카드 → 실패한 항목.
+  /// 고른 카드가 그 자체로 실패 중이면 그 카드, 아니면 실패한 항목. 로그 칸이 다른 항목에 머물러도 실패 안내 카드는 실패를 따라간다.
+  ServiceConfig? get _failedService {
+    final logged = _logged;
+    final picked = logged.where((s) => s.id == _picked).firstOrNull;
+    if (picked != null && _isFailing(picked)) return picked;
+    return logged.where((s) => s.id == _failedOf(logged)).firstOrNull ?? picked;
+  }
+
+  /// 시작 단계에서 실패해 볼 만한 로그가 없는 항목. 자동으로 이 항목 로그로 바꾸면 보던 로그가 갑자기 빈 화면으로 바뀐다.
+  /// 프로세스는 포트 사용 중·도구 없음·.env 없음일 때. Docker 는 컨테이너가 새로 만들어지거나 못 만들어져 로그가 없으니,
+  /// 떠 있다가 멈췄거나([Crashed]) 준비 시간이 지난([ReadyTimeout]) 것만 빼고 모두. 원인을 모르는 옛 기록도 시작 실패로 본다.
+  /// [cause] 는 방금 온 실패 이벤트의 원인. 없으면 실행기가 아는 원인과 마지막 실행 기록에서 찾는다.
+  bool _neverStarted(ServiceConfig s, [FailureCause? cause]) {
+    final item = _ref(s);
+    cause ??= widget.runner.causeOf(item) ?? _summary?.items.where((r) => r.item == item).firstOrNull?.cause;
+    return switch (s) {
+      ComposeService() => cause is! Crashed && cause is! ReadyTimeout,
+      _ => cause is PortBusy || cause is ToolMissing || cause is EnvFileMissing,
+    };
+  }
+
   /// 로그 탭에 보일 항목: 고른 카드 → 실패한 항목 → 첫 프로세스.
+  /// 시작도 못 한 실패 항목은 로그가 없어, 자동으로 바꾸면 보던 로그가 갑자기 비어 보인다. 그 실패는 안내 카드([_failedService])로 보인다.
   ServiceConfig? get _selectedService {
-    final logged = [for (final s in _services) if (s is! RemoteService) s];
+    final logged = _logged;
     if (logged.isEmpty) return null;
     ServiceConfig? byId(String? id) => logged.where((s) => s.id == id).firstOrNull;
-    return byId(_picked) ?? byId(_failedOf(logged)) ?? logged.whereType<ProcessService>().firstOrNull ?? logged.first;
+    final failed = byId(_failedOf(logged));
+    return byId(_picked) ?? (failed != null && !_neverStarted(failed) ? failed : null) ?? logged.whereType<ProcessService>().firstOrNull ?? logged.first;
   }
 
   Widget _logTab() {
@@ -1204,15 +1235,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ]);
     }
     final item = _ref(s);
+    final failedItem = _ref(_failedService ?? s);
     // 잘 뜬 뒤 멈춘 항목은 전체 실행 결과에 실패로 남지 않아 지금 원인으로 만든다. 지난 실패보다 지금 멈춤이 먼저다.
-    final result = switch (widget.runner.causeOf(item)) {
-      final Crashed c => ItemResult(item: item, outcome: ItemOutcome.failed, reason: _reasons[item], exitCode: c.exitCode, cause: c),
-      _ => _summary?.items.where((r) => r.item == item && r.outcome == ItemOutcome.failed).firstOrNull,
+    final result = switch (widget.runner.causeOf(failedItem)) {
+      final Crashed c => ItemResult(item: failedItem, outcome: ItemOutcome.failed, reason: _reasons[failedItem], exitCode: c.exitCode, cause: c),
+      _ => _summary?.items.where((r) => r.item == failedItem && r.outcome == ItemOutcome.failed).firstOrNull,
     };
     final failure = widget.panels.failure;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
       // shortcut: 전체 실행 기록이 없으면 카드도 없다(AI 분석이 기록을 함께 보낸다). 계약에서 run 이 선택이 되면 풀기.
-      if (failure != null && result != null && _summary != null && !isUp(widget.runner.stateOf(item))) failure(context, result, _summary!),
+      if (failure != null && result != null && _summary != null && !isUp(widget.runner.stateOf(failedItem))) failure(context, result, _summary!),
       // 빌드 실패면 실패 안내 카드(위)에 같은 [다시 빌드하고 시작]이 있다(#180).
       if ((s, widget.runner) case (ComposeService(), final ComposeRebuild control) when !(failure != null && result?.cause is ImageBuildFailed))
         _notice(C.idle, '${s.id} 코드를 고쳤으면 이미지를 다시 만들어야 새 코드가 돌아요.', [
