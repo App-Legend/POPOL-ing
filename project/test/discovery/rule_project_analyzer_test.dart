@@ -101,6 +101,24 @@ void main() {
     expect(fe.dependsOn, ['db'], reason: 'frontend 가 backend 를 부른다는 근거(proxy·API 주소)가 없다');
   });
 
+  test('루트에 Compose 가 있으면 하위 폴더의 배포용 Compose(deploy/…prod.yml)는 실행 항목으로 만들지 않는다 (#285 리뷰)', () async {
+    await writeFiles(dir, {
+      'docker-compose.yml': 'services:\n  db:\n    image: mysql:8\n    ports: ["3306:3306"]\n',
+      'deploy/docker-compose.prod.yml': 'services:\n  db:\n    image: mysql:8\n    ports: ["3306:3306"]\n  nginx:\n    image: nginx\n    ports: ["80:80"]\n',
+    });
+    final a = await analyze();
+    expect(a.services.map((s) => s.id), ['db'], reason: '같은 -p popoling-<id> 로 띄우면 두 파일의 db 가 엉킨다');
+  });
+
+  test('배포용 이름 변형(prod·production·staging)만 있으면 고르지 않는다', () async {
+    await writeFiles(dir, {
+      'docker-compose.prod.yml': 'services:\n  web:\n    image: nginx\n',
+      'compose.staging.yaml': 'services:\n  web:\n    image: nginx\n',
+    });
+    final a = await analyze();
+    expect(a.services, isEmpty);
+  });
+
   test('하위 폴더(docker/)의 Compose 는 그 파일 폴더 기준으로 build 를 풀어, 그 폴더는 로컬로 또 띄우지 않는다', () async {
     await writeFiles(dir, {
       ...({...at38Files}..remove('docker-compose.yml')),
@@ -181,6 +199,18 @@ void main() {
         'frontend/vite.config.js': "export default { server: { proxy: { '/api': { target: 'http://localhost:8080', changeOrigin: true } } } }\n",
       });
       expect(proc(await analyze(), 'frontend').dependsOn, ['db', 'backend']);
+    });
+
+    test('서버가 화면 주소를 적어 두어도(로그인 돌아올 주소 등) 서버 → 화면 선을 만들지 않고, 두 항목 다 남는다 (#285 리뷰)', () async {
+      await writeFiles(dir, {
+        ...at38Files,
+        'frontend/vite.config.ts': "export default { server: { proxy: { '/api': 'http://localhost:8080' } } }\n",
+        'backend/.env.example': 'KAKAO_API_REDIRECT_URI=http://localhost:5173/oauth\n',
+      });
+      final a = await analyze();
+      expect(a.services.map((s) => s.id), ['db', 'backend', 'frontend'], reason: '서로 기다리는 순환이 생겨 둘 다 빠지면 안 된다');
+      expect(proc(a, 'frontend').dependsOn, ['db', 'backend']);
+      expect(proc(a, 'backend').dependsOn, ['db'], reason: '부르는 포트는 화면(프론트엔드)에서만 본다');
     });
 
     test('맞는 포트가 없거나 proxy 가 아닌 주소면 더하지 않는다', () async {

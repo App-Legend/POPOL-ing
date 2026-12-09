@@ -49,12 +49,21 @@ final _composeVariant = RegExp(r'^(?:docker-)?compose\.(.+)\.ya?ml$');
 /// Compose 파일을 찾으러 들어가지 않는 하위 폴더. 예제·테스트용 Compose 를 실행 항목으로 만들지 않게.
 const _composeSkipDirs = {'example', 'examples', 'sample', 'samples', 'test', 'tests', 'fixtures', 'doc', 'docs'};
 
-/// 이 폴더·부분 폴더·하위 폴더 두 단계까지(예: `docker/`, `deploy/local/`)의 Compose 파일 상대 경로들. 폴더마다 하나:
+/// 배포용 이름 변형. 내 컴퓨터에서 개발할 때 띄우는 파일이 아니라 고르지 않는다.
+const _deployKinds = {'prod', 'production', 'staging', 'stage', 'release', 'deploy'};
+
+/// 이 폴더·부분 폴더의 Compose 파일 상대 경로들. 둘 다 없을 때만 하위 폴더 두 단계까지(예: `docker/`, `deploy/local/`) 찾는다.
+/// 루트에 있는데 `deploy/` 같은 하위 폴더 것까지 읽으면, 모든 Compose 를 같은 `-p popoling-<프로젝트ID>` 로 띄워서
+/// 두 파일의 같은 서비스(`db`)가 엉킨다(#285 리뷰). 폴더마다 하나:
 /// - 표준 이름이 있으면 Docker 가 읽는 첫 파일([composeFiles] 순서).
-/// - 없으면 이름 변형 중 `dev`·`local` 이 들어간 것 먼저, 그다음 이름순 첫 파일.
+/// - 없으면 이름 변형 중 `dev`·`local` 이 들어간 것 먼저, 그다음 이름순 첫 파일. 배포용 변형([_deployKinds])은 고르지 않는다.
 /// - `override` 파일은 기본 파일에 덧붙이는 조각이라 혼자 읽지 않는다.
 Future<List<String>> findComposeFiles(FolderReader r, List<ProjectPart> parts) async {
-  final dirs = <String>{'.', ...parts.map((p) => p.path)};
+  final near = [
+    for (final dir in <String>{'.', ...parts.map((p) => p.path)}) ?await _composeFileIn(r, dir),
+  ];
+  if (near.isNotEmpty) return near;
+  final dirs = <String>{};
   Future<void> walk(String dir, int depth) async {
     if (depth == 0) return;
     for (final name in await r.childDirs(dir)) {
@@ -71,6 +80,9 @@ Future<List<String>> findComposeFiles(FolderReader r, List<ProjectPart> parts) a
   ];
 }
 
+/// `prod`·`deploy.prod`·`production-eu` 처럼 배포용 낱말이 들어간 변형인가.
+bool _isDeploy(String kind) => kind.split(RegExp(r'[.\-_]')).any(_deployKinds.contains);
+
 Future<String?> _composeFileIn(FolderReader r, String dir) async {
   final byLower = {for (final n in await r.childFiles(dir)) n.toLowerCase(): n};
   for (final f in composeFiles) {
@@ -78,7 +90,7 @@ Future<String?> _composeFileIn(FolderReader r, String dir) async {
   }
   final variants = [
     for (final MapEntry(key: lower, value: name) in byLower.entries)
-      if (_composeVariant.firstMatch(lower) case final m? when m.group(1) != 'override') (name: name, kind: m.group(1)!),
+      if (_composeVariant.firstMatch(lower) case final m? when m.group(1) != 'override' && !_isDeploy(m.group(1)!)) (name: name, kind: m.group(1)!),
   ]..sort((a, b) => a.name.compareTo(b.name));
   if (variants.isEmpty) return null;
   final preferred = variants.where((v) => v.kind.contains('dev') || v.kind.contains('local'));

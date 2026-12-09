@@ -96,10 +96,14 @@ Future<List<ServiceConfig>> findServices(FolderReader r, List<ProjectPart> parts
   };
   final processes = <ServiceConfig>[];
   for (final (part, id, command, port) in planned) {
-    final calls = {
-      for (final p in await _calledPorts(r, part.path))
-        if (openedBy[p] case final target? when p != port && target != id && !waitFor.contains(target)) target,
-    };
+    // 부르는 포트는 화면(프론트엔드)에서만 본다. 서버의 .env.example 에 화면 주소(로그인 뒤 돌아올 주소 등)가 있으면
+    // 서버 → 화면 선이 생기고, 화면 → 서버와 겹쳐 순환이 되면 검증에서 두 항목이 다 빠졌다(#285 리뷰).
+    final calls = part.role != PartRole.frontend
+        ? const <String>{}
+        : {
+            for (final p in await _calledPorts(r, part.path))
+              if (openedBy[p] case final target? when p != port && target != id && !waitFor.contains(target)) target,
+          };
     processes.add(ProcessService(
       id: id,
       command: command,
