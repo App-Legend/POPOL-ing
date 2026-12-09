@@ -307,6 +307,36 @@ void main() {
     expect(a.stack, ['Node.js']);
   });
 
+  test('두 단계 아래 부분도 실행 항목이 된다: 이름은 마지막 폴더 이름, cwd 는 부분 경로 (#290)', () async {
+    await writeFiles(dir, {
+      'Frontend/hur_app/pubspec.yaml': 'dependencies:\n  flutter:\n    sdk: flutter\n',
+      'Frontend/hur_app/macos/x': '',
+      'Backend/node_server/package.json': '{"scripts":{"start":"node server.js"},"dependencies":{"express":"4"}}',
+    });
+    final a = await analyze();
+    expect(a.services.map((s) => s.id), ['node_server', 'hur_app']);
+    expect(proc(a, 'node_server').cwd, 'Backend/node_server');
+    expect(proc(a, 'hur_app').command, ['flutter', 'run']);
+  });
+
+  test('FastAPI 는 app/main.py 의 변수 이름으로 uvicorn 을 켠다(#290)', () async {
+    await writeFiles(dir, {
+      'backend/requirements.txt': 'fastapi\nuvicorn\n',
+      'backend/app/main.py': 'from fastapi import FastAPI\napi = FastAPI()\n',
+    });
+    final s = proc(await analyze(), 'backend');
+    expect(s.command, ['python', '-m', 'uvicorn', 'app.main:api']);
+    expect(s.ports, [8000]);
+  });
+
+  test('프로젝트 맨 위의 gradlew 로 backend/build.gradle 을 켠다(#290)', () async {
+    await writeFiles(dir, {
+      'gradlew': '#!/bin/sh\n',
+      'backend/build.gradle': "id 'org.springframework.boot'",
+    });
+    expect(proc(await analyze(), 'backend').command, ['../gradlew', 'bootRun']);
+  });
+
   group('#315 검증에 걸려 뺀 항목', () {
     const composeFiles = {
       'docker-compose.yml': 'services:\n'

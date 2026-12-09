@@ -98,6 +98,10 @@ class _StructurePanelState extends State<StructurePanel> {
   static String _two(int n) => n.toString().padLeft(2, '0');
   static String _when(DateTime t) => '${t.month}/${t.day} ${_two(t.hour)}:${_two(t.minute)}';
   static String _role(PartRole r) => switch (r) { PartRole.frontend => '프론트엔드', PartRole.backend => '백엔드', PartRole.app => '앱', PartRole.other => '기타' };
+  /// 실행할 부분(기타 제외)인데 그 폴더를 실행하는 항목이 없다. Docker 가 빌드하는 폴더는 폴더 이름의 Compose 항목이 있으면 있는 것으로 본다.
+  static bool _hasNoService(ProjectAnalysis a, ProjectPart p) =>
+      p.role != PartRole.other &&
+      !a.services.any((s) => s is ProcessService ? s.cwd == p.path : s is ComposeService && s.id == p.path.split('/').last);
   static String _folder(String path) => path == '.' ? '맨 위 폴더' : '$path/';
 
   @override
@@ -124,7 +128,7 @@ class _StructurePanelState extends State<StructurePanel> {
         if (widget.ai != null) _aiBusy ? const AiBusy() : Btn('AI로 더 파악하기', small: true, onPressed: () => _ai(a)),
       ],
       child: KeyValues([
-        ('구성', a.parts.isEmpty ? none : lines([for (final p in a.parts) '${_role(p.role)} · ${_folder(p.path)} · ${p.stack.join(', ')} · 근거 ${p.evidence}'])),
+        ('구성', a.parts.isEmpty ? none : lines([for (final p in a.parts) '${_role(p.role)} · ${_folder(p.path)} · ${p.stack.join(', ')} · 근거 ${p.evidence}${_hasNoService(a, p) ? ' · 실행 방법 모름' : ''}'])),
         ('DB', a.databases.isEmpty ? none : lines([for (final d in a.databases) found(d)])),
         if (skippedNote(a) case final note?) ('뺀 항목', Text(note, style: small)),
         (
