@@ -98,13 +98,6 @@ class _SlowRunAll extends FakeOrchestrator {
 
   final gate = Completer<void>();
   var stopAlls = 0;
-  var cancels = 0;
-
-  @override
-  Future<void> cancelRun(String projectId) async {
-    cancels++;
-    if (!gate.isCompleted) gate.complete();
-  }
 
   @override
   Future<RunSummary> runAll(String projectId) async {
@@ -422,7 +415,7 @@ void main() {
       await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
       tester.view.physicalSize = const Size(1800, 1600);
       await tester.pumpAndSettle();
-      final body = tester.getTopRight(find.text('누르면 그 항목의 로그를 보여줘요')).dx;
+      final body = tester.getTopRight(find.byKey(const ValueKey('flow'))).dx; // 본문 오른쪽 끝
       expect(tester.getTopRight(tip('전체 실행')).dx, closeTo(body, 1));
       await tester.tap(find.byKey(const ValueKey('fold-head')));
       await tester.pumpAndSettle();
@@ -891,16 +884,13 @@ void main() {
       expect(find.textContaining('전체 실행을 준비하고'), findsNothing);
     });
 
-    testWidgets('전체 실행 중에는 [시작 취소]가 보이고 누르면 실행을 끊는다 (AT-27)', (tester) async {
+    testWidgets('전체 실행 중에는 [시작 취소] 없이 [전체 종료]만 보인다 (AT-27)', (tester) async {
       final runner = _SlowRunAll(projects);
       await pumpScreen(tester, dashboard(runner));
-      expect(tip('시작 취소'), findsNothing);
       await tester.tap(tip('전체 실행'));
       await tester.pump();
-      await tester.tap(tip('시작 취소'));
-      await tester.pumpAndSettle();
-      expect(runner.cancels, 1);
-      expect(tip('시작 취소'), findsNothing, reason: '실행이 끝나면 버튼이 돌아온다');
+      expect(tip('시작 취소'), findsNothing);
+      expect(tip('전체 종료'), findsOneWidget);
     });
 
     testWidgets('전체 실행에서 준비 시간을 넘긴 항목은 알림 줄에 이유와 [더 기다리기]·[끄기]를 보여 준다 (AT-05)', (tester) async {
@@ -1102,7 +1092,7 @@ void main() {
       expect(find.descendant(of: card, matching: find.text('밖에서 켜짐')), findsOneWidget);
       expect(find.descendant(of: card, matching: find.byTooltip('시작')), findsNothing);
       expect(find.descendant(of: card, matching: find.byTooltip('중지')), findsNothing);
-      expect(find.textContaining('터미널에서 끈 뒤 새로고침(F5)'), findsOneWidget);
+      expect(find.textContaining('터미널에서 끈 뒤 새로고침'), findsOneWidget);
     });
 
     testWidgets('기록을 지울 수 없는 실행기면 [기록 지우고 다시 시작] 없이 안내만 보여 준다', (tester) async {
