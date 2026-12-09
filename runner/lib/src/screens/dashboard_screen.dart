@@ -468,7 +468,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _owners.remove(item);
           _reasons.remove(item); // 주인을 멈췄으니 '쓰고 있어요' 문장은 더 맞지 않다
         });
-        if (mounted) toast(context, '$owner 항목을 멈췄어요. 이제 ${item.serviceId} 항목을 시작할 수 있어요.');
+        // 멈춘 뒤 바로 시작한다. 시작이 또 포트 때문에 막히면 안내가 다시 뜬다.
+        final started = await widget.runner.start(item);
+        setState(() => _reasons[started.item] = started.reason);
+        if (widget.runner.stateOf(started.item) == ItemState.portBusy) await _findOwner(started.item);
       });
 
   /// 포트를 쓰는 외부 프로그램을 확인 창을 거쳐 끄고, 포트가 비면 이 항목을 시작한다(FR-06).
@@ -487,8 +490,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// [item] 의 포트를 쓰는 게 포폴링이 띄운 내 항목인지 외부 프로그램인지 찾는다. 누군지 모르면 이유 문장만 보여 준다.
   Future<void> _findOwner(ItemRef item) async {
     final s = _services.where((s) => s.id == item.serviceId).firstOrNull;
-    if (s is! ProcessService) return;
-    for (final port in s.ports) {
+    final ports = switch (s) {
+      ProcessService(:final ports) || ComposeService(:final ports) => ports,
+      _ => null,
+    };
+    if (ports == null) return;
+    for (final port in ports) {
       try {
         if (await widget.ports.whoUses(port) case final PortInUse usage) {
           if (await widget.runtime.ownerOf(usage) case final owner?) {
@@ -896,17 +903,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
         for (final s in _services) ?_itemNotice(s),
       ];
 
+  /// 화면을 나갔다 들어오면 이벤트로 받은 이유([_reasons])는 사라진다. 그때는 마지막 전체 실행 기록에 남은 실패 이유를 쓴다.
+  String? _lastRunReason(ItemRef item) => _summary?.items.where((r) => r.item == item && r.outcome == ItemOutcome.failed).firstOrNull?.reason;
+
   /// 항목 하나의 알림: 포트 주인이 내 다른 항목이면 [그 항목 중지], 외부 프로그램이면 [종료하고 시작], 아니면 실패 이유.
   Widget? _itemNotice(ServiceConfig s) {
     final item = _ref(s);
     final state = widget.runner.stateOf(item);
     final busy = _busy.contains(s.id) || _busy.contains('all') || _busy.contains('stopAll');
-    final reason = _reasons[item];
+    final reason = _reasons[item] ?? (state.isFailure ? _lastRunReason(item) : null);
     if (_owners[item] case final owner?) {
-      return _notice(C.port, '포트 ${owner.$1} 를 내 프로젝트 ${owner.$2} 항목이 쓰고 있어요.', [
+      return _notice(C.port, '${s.id} · 포트 ${owner.$1} · ${owner.$2.projectId} 프로젝트에서 사용 중', [
         if (owner.$2.projectId != _id)
-          Btn('${owner.$2.projectId} 로 이동', small: true, onPressed: () => Navigator.pushNamed(context, '/dashboard', arguments: owner.$2.projectId)),
-        Btn('${owner.$2} 중지', small: true, onPressed: busy ? null : () => _stopOwner(item, owner.$2)),
+          Btn('그 프로젝트로 이동', small: true, onPressed: () => Navigator.pushNamed(context, '/dashboard', arguments: owner.$2.projectId)),
+        Btn('중지하고 ${s.id} 시작', small: true, onPressed: busy ? null : () => _stopOwner(item, owner.$2)),
       ]);
     }
     if (_outsiders[item] case final usage?) {
@@ -965,6 +975,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ]);
     }
     if (state == ItemState.waiting) return null; // 카드에 `대기 중`이 있어 안내를 더하지 않는다
+    if (state == ItemState.skipped) return null; // 카드에 `건너뜀`이 있고, 이유는 위쪽 실패 알림이 이미 말한다
     if (reason != null && !isUp(state)) return _notice(state == ItemState.portBusy ? C.port : C.bad, reason, const []);
     return null;
   }
@@ -1250,13 +1261,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final failure = widget.panels.failure;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
       // shortcut: 전체 실행 기록이 없으면 카드도 없다(AI 분석이 기록을 함께 보낸다). 계약에서 run 이 선택이 되면 풀기.
-      if (failure != null && result != null && _summary != null && !isUp(widget.runner.stateOf(failedItem))) failure(context, result, _summary!),
+      // 포트 충돌은 위 알림에 [이동]·[중지하고 시작] 버튼이 있어 안내 카드를 또 보이지 않는다.
+      if (failure != null && result != null && result.cause is! PortBusy && _summary != null && !isUp(widget.runner.stateOf(failedItem))) failure(context, result, _summary!),
       // 빌드 실패면 실패 안내 카드(위)에 같은 [다시 빌드하고 시작]이 있다(#180).
       if ((s, widget.runner) case (ComposeService(), final ComposeRebuild control) when !(failure != null && result?.cause is ImageBuildFailed))
         _notice(C.idle, '${s.id} 코드를 고쳤으면 이미지를 다시 만들어야 새 코드가 돌아요.', [
           Btn('다시 빌드하고 시작', small: true, onPressed: _busy.contains(s.id) || widget.runner.stateOf(item) == ItemState.stopping ? null : () => _rebuild(control, s)),
         ]),
-      ItemLogView(key: ValueKey(item), item: item, service: s, runner: widget.runner, logs: logs, launcher: widget.launcher),
+      ItemLogView(key: ValueKey(item), item: item, service: s, runner: widget.runner, logs: logs, launcher: widget.launcher, failure: _reasons[item] ?? _lastRunReason(item)),
       ?health,
     ]);
   }

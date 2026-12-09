@@ -542,6 +542,12 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
           if (stateOf(item) == ItemState.stopped && await _composeLeftUp(project.id, s)) {
             _launched[item] = s;
             _set(item, ItemState.running);
+            // 프로세스 항목(_adopt)처럼 준비까지 확인한다. 지난 출력은 다시 볼 수 없으니 로그·없음 조건은 떠 있으면 준비로 본다
+            if (s.ready is LogReady || s.ready is NoneReady) {
+              _set(item, ItemState.ready);
+            } else {
+              unawaited(_waitTracked(item, s));
+            }
           }
         }
       }
@@ -923,6 +929,13 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
       return _fail(item, e.message, cause: const ImagePullFailed());
     } catch (e) {
       if (cancel.isCompleted) return _cancelled(item);
+      // Docker 항목이 포트 때문에 못 떴으면 글이 아니라 포트 충돌로 알린다. 그래야 포트 주인 항목으로 이동·중지하는 버튼이 뜬다.
+      // 이 항목 자신의 컨테이너는 주인으로 치지 않는다(`except`). 포트 주인을 모르면 아래의 이유 문장으로 간다.
+      if (service is ComposeService) {
+        if (await _busyPort(service.ports, except: item) case final busy? when busy.cause.owner != null) {
+          return _fail(item, busy.reason, cause: busy.cause);
+        }
+      }
       return _fail(item, switch (e) {
         PopolingException(:final message) => message,
         ProcessException(:final message) => '시작하지 못했어요: $message',
@@ -1040,7 +1053,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
       if (cancel.isCompleted) return _cancelled(item);
     }
 
-    final busy = await _busyPort(service);
+    final busy = await _busyPort(service.ports);
     if (cancel.isCompleted) return _cancelled(item);
     if (busy != null) return _fail(item, busy.reason, cause: busy.cause);
 
@@ -1202,11 +1215,11 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
 
   /// 항목이 쓸 포트를 다른 프로그램이 쓰고 있으면 그 이유. 확인할 수 없으면 null(시작은 막지 않는다).
   /// 내가 띄운 다른 항목이 쓰고 있으면 그 항목을 알려 준다(AT-17).
-  Future<({String reason, PortBusy cause})?> _busyPort(ProcessService service) async {
-    for (final port in service.ports) {
+  Future<({String reason, PortBusy cause})?> _busyPort(List<int> servicePorts, {ItemRef? except}) async {
+    for (final port in servicePorts) {
       try {
         if (await ports().whoUses(port) case final PortInUse usage) {
-          if (await runtime().ownerOf(usage) case final owner?) {
+          if (await runtime().ownerOf(usage) case final owner? when owner != except) {
             return (reason: '포트 $port 를 $owner 항목이 쓰고 있어요.', cause: PortBusy(usage, owner: owner));
           }
           final PortInUse(:processName, :pid) = usage;

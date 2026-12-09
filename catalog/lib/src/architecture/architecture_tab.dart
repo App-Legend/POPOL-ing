@@ -151,26 +151,10 @@ class _Empty extends StatelessWidget {
   }
 }
 
-/// 상태 라벨. 색만으로 구분하지 않게 글자를 함께 쓴다(기획서 §6).
+/// 상태 라벨. 항목 상태 칩(`stateChip`)을 그대로 쓰고, 항목이 여럿이면 이름을 앞에 붙인다.
 StatusChip _chip(ItemState s, String? name) {
-  final (label, tone) = switch (s) {
-    ItemState.stopped => ('중지', C.idle),
-    ItemState.starting => ('시작 중', C.warn),
-    ItemState.running => ('실행 중 · 준비 대기', C.warn),
-    ItemState.ready => ('준비 완료', C.ok),
-    ItemState.stopping => ('종료 중', C.warn),
-    ItemState.failed => ('실패', C.bad),
-    ItemState.connected => ('연결됨', C.ok),
-    ItemState.disconnected => ('연결 안 됨', C.bad),
-    ItemState.portBusy => ('포트 사용 중', C.port),
-    ItemState.unknown => ('확인 불가', C.idle),
-    ItemState.waiting => ('대기 중', C.idle),
-    ItemState.skipped => ('건너뜀', C.idle),
-    ItemState.startFailed => ('시작 실패', C.bad),
-    ItemState.readyTimeout => ('준비 시간 초과', C.bad),
-    ItemState.crashed => ('멈춤', C.bad),
-  };
-  return StatusChip(name == null ? label : '$name · $label', tone);
+  final chip = stateChip(s);
+  return name == null ? chip : StatusChip('$name · ${chip.label}', chip.tone, loading: chip.loading);
 }
 
 // 구조도 치수. 화면·서버·DB 칸은 [_colMin] 보다 좁아지지 않는다(상자 이름이 잘리지 않게).
