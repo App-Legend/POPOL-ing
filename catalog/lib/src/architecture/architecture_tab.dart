@@ -559,7 +559,8 @@ class _BoxView extends StatelessWidget {
     final diagram = context.findAncestorStateOfType<_DiagramState>()!.widget.diagram;
     final many = box.serviceIds.length > 1;
     final user = box.kind == ArchKind.user;
-    final image = box.evidence.map((e) => e.detail).whereType<String>().where((d) => d.contains(':')).firstOrNull;
+    // Compose 근거(`db: mysql:8`)에서 이미지만 부제목에 쓴다
+    final image = box.evidence.map((e) => e.detail).whereType<String>().where((d) => d.contains(':')).map((d) => composeDbDetail(d).image).firstOrNull;
     return Semantics(
       button: true,
       selected: selected,
