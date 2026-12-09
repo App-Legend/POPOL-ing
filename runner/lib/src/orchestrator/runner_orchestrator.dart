@@ -64,21 +64,25 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   /// 프로젝트마다 고른(또는 지난번에 쓴) 기기. 앱을 켜 둔 동안만 기억한다.
   final _selected = <String, MobileTarget>{};
 
-  /// 기기를 골라야 하는 모바일 앱이 있는 프로젝트인가. 폴더만 보고 바로 답한다.
-  Future<bool> hasMobile(String projectId) async {
-    if (mobile == null) return false;
+  /// 기기를 골라야 하는 모바일 앱의 작업 폴더들. 폴더만 보고 바로 답한다.
+  Future<List<String>> _mobileFolders(String projectId) async {
+    if (mobile == null) return const [];
     final project = await _project(projectId, checkConfig: false);
-    return _services(project).whereType<ProcessService>().any((s) {
-      final cwd = _inside(project.folderPath, s.cwd);
-      return cwd != null && FlutterDevices.applies(s.command, cwd);
-    });
+    return [
+      for (final s in _services(project).whereType<ProcessService>())
+        if (_inside(project.folderPath, s.cwd) case final cwd? when FlutterDevices.applies(s.command, cwd)) cwd,
+    ];
   }
+
+  /// 기기를 골라야 하는 모바일 앱이 있는 프로젝트인가.
+  Future<bool> hasMobile(String projectId) async => (await _mobileFolders(projectId)).isNotEmpty;
 
   /// 실행 버튼 옆 드롭다운에 보일 기기 목록. `flutter devices` 를 불러 몇 초 걸린다. 모바일 앱이 없으면 null.
   Future<({List<MobileTarget> targets, MobileTarget? selected})?> deviceList(String projectId) async {
     final devices = mobile;
-    if (devices == null || !await hasMobile(projectId)) return null;
-    final targets = await devices.targets();
+    final folders = await _mobileFolders(projectId);
+    if (devices == null || folders.isEmpty) return null;
+    final targets = await devices.targets(desktop: folders.any(FlutterDevices.hasDesktop), web: folders.any(FlutterDevices.hasWeb));
     return (targets: targets, selected: FlutterDevices.again(_selected[projectId], targets) ?? targets.firstOrNull);
   }
 
@@ -1095,7 +1099,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     String? note;
     if (mobile case final devices? when FlutterDevices.applies(command, cwd)) {
       _set(item, ItemState.starting, reason: '기기 확인 중');
-      final targets = await devices.targets();
+      final targets = await devices.targets(desktop: FlutterDevices.hasDesktop(cwd), web: FlutterDevices.hasWeb(cwd));
       if (cancel.isCompleted) return _cancelled(item);
       if (targets.isEmpty) return _fail(item, '연결된 휴대폰·에뮬레이터 없음 · Android Studio 에서 에뮬레이터 생성 필요');
       final target = FlutterDevices.again(_selected[project.id], targets) ?? targets.first;
