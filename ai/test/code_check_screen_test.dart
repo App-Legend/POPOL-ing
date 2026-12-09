@@ -34,8 +34,8 @@ class FakeSource implements CodeCheckSource {
 
   @override
   Future<Map<CheckCriterion, List<AppFinding>>> appFindings(String projectId) async => const {
-        CheckCriterion.config: [AppFinding('.gitignore 에 .env 없음', CheckLevel.caution)],
-        CheckCriterion.release: [AppFinding('테스트 파일 3개', CheckLevel.good)],
+        CheckCriterion.security: [AppFinding('.gitignore 에 .env 없음', CheckLevel.caution)],
+        CheckCriterion.docs: [AppFinding('테스트 파일 3개', CheckLevel.good)],
       };
 
   @override
@@ -118,20 +118,23 @@ Future<void> open(WidgetTester tester, {CodeCheckSource? source, LlmClient? clie
 }
 
 void main() {
-  testWidgets('검사 전: 기준 3개가 검사 전이고, 규칙 검사가 없으면 시작 대신 안내', (tester) async {
+  testWidgets('검사 전: 기준 6개가 검사 전이고, 규칙 검사가 없으면 시작 대신 안내', (tester) async {
     await open(tester);
     final criteria = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('criterion-'));
-    expect(find.descendant(of: criteria, matching: find.text('검사 전')), findsNWidgets(3));
-    expect(find.text('코드 품질·성능'), findsOneWidget);
+    expect(find.descendant(of: criteria, matching: find.text('검사 전')), findsNWidgets(6));
+    expect(find.text('메모리·성능'), findsOneWidget);
+    expect(find.text('프로젝트를 6가지 기준으로 살펴보고 좋음·주의·위험으로 알려 줘요.'), findsOneWidget);
     expect(find.text('검사 기록 없음 · 검사 전'), findsWidgets);
     expect(btn('AI 검사 시작'), findsNothing);
     expect(find.textContaining('규칙 검사가 아직 준비 중'), findsOneWidget);
   });
 
-  testWidgets('검사 전에도 앱이 확인 줄이 보인다', (tester) async {
+  testWidgets('검사 전에도 앱이 확인 줄이 보인다(앱이 세는 것이 없는 기준에는 그 줄이 없다)', (tester) async {
     await open(tester, source: FakeSource());
     expect(find.text('앱이 확인 · .gitignore 에 .env 없음'), findsOneWidget);
     expect(find.text('앱이 확인 · 테스트 파일 3개'), findsOneWidget);
+    expect(find.text('앱이 확인 · 아직 규칙 검사 결과가 없어요'), findsOneWidget, reason: '메모리·성능만(가짜 재료에 줄이 없음). 오류 처리·API 설계·커밋 기록은 앱이 세는 것이 없다');
+    expect(find.descendant(of: find.byKey(const ValueKey('criterion-errors')), matching: find.textContaining('앱이 확인')), findsNothing);
   });
 
   testWidgets('AT-33: 확인 창에 보낼 파일과 가린 비밀값, [보내기] 전 요청 0건, 결과는 글자 상태로', (tester) async {
@@ -157,41 +160,48 @@ void main() {
     expect(find.text('위험'), findsOneWidget);
     expect(find.text('주의'), findsOneWidget);
     expect(find.text('좋음'), findsOneWidget);
+    expect(find.text('확인 못 함'), findsNWidgets(3), reason: '메모리·성능·API 설계·커밋 기록 중 앱이 센 줄도 답도 없는 3개');
     expect(find.text('삭제 API 에 로그인 확인이 없어요.'), findsWidgets);
     expect(find.text('보낸 것: 코드 파일 2개 · README · 커밋 1개 · 가린 비밀값 1개 · gemini-flash-latest · 11/28 15:04'), findsOneWidget);
     expect(find.textContaining('점수는 매기지 않아요'), findsOneWidget);
-    expect((await store.load())['my-team-project']!.countsLabel, '위험 1 · 주의 1 · 좋음 1');
+    expect((await store.load())['my-team-project']!.countsLabel, '위험 1 · 주의 1 · 좋음 1 · 확인 못 함 3');
   });
 
   testWidgets('12/08 있음인 질문마다 이유·고칠 방법·근거, 확인 못 한 질문은 개수만', (tester) async {
     final store = CodeCheckStore.memory();
-    final sent = prepareCodeCheck(const [CodeCheckFile('api/config.js', 'x'), CodeCheckFile('api/server.js', 'y')], const {});
+    final sent = prepareCodeCheck(const [CodeCheckFile('api/config.js', 'x'), CodeCheckFile('api/server.js', 'y')], const {
+      CheckCriterion.docs: [AppFinding('테스트 파일 3개', CheckLevel.good)],
+    });
     await store.save(parseCodeCheck(reply, projectId: 'my-team-project', at: now, model: 'm', sent: sent)!);
     await open(tester, source: FakeSource(), store: store);
-    final config = find.byKey(const ValueKey('criterion-config'));
-    Finder inConfig(String text) => find.descendant(of: config, matching: find.text(text));
-    expect(inConfig('삭제 API 에 로그인 확인이 없어요.'), findsOneWidget, reason: '이유를 기준 머리와 질문 줄에 두 번 쓰지 않는다');
-    expect(inConfig('고칠 방법 · 삭제 API 에도 로그인 확인을 넣어 주세요.'), findsOneWidget);
-    expect(inConfig('근거 · api/config.js:1'), findsOneWidget);
-    expect(inConfig('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 4개'), findsOneWidget);
+    final security = find.byKey(const ValueKey('criterion-security'));
+    Finder inSecurity(String text) => find.descendant(of: security, matching: find.text(text));
+    expect(inSecurity('삭제 API 에 로그인 확인이 없어요.'), findsOneWidget, reason: '이유를 기준 머리와 질문 줄에 두 번 쓰지 않는다');
+    expect(inSecurity('고칠 방법 · 삭제 API 에도 로그인 확인을 넣어 주세요.'), findsOneWidget);
+    expect(inSecurity('근거 · api/config.js:1'), findsOneWidget);
+    expect(inSecurity('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 4개'), findsOneWidget);
     expect(
-      find.descendant(of: find.byKey(const ValueKey('criterion-release')), matching: find.text('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 2개')),
+      find.descendant(of: find.byKey(const ValueKey('criterion-docs')), matching: find.text('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 1개')),
       findsOneWidget,
       reason: '좋음이어도 못 본 질문이 있으면 알린다',
     );
+    final commits = find.byKey(const ValueKey('criterion-commits'));
+    expect(find.descendant(of: commits, matching: find.text('확인 못 함')), findsOneWidget);
+    expect(find.descendant(of: commits, matching: find.text('보낸 것에서 볼 곳이 없어 확인하지 못했어요.')), findsOneWidget);
+    expect(find.descendant(of: commits, matching: find.textContaining('확인 못 한 질문')), findsNothing, reason: '확인 못 함 상태면 개수 줄을 또 쓰지 않는다');
   });
 
   testWidgets('12/08 앱이 확인한 줄 때문에 주의면 그 줄이 이유로 보인다', (tester) async {
     final store = CodeCheckStore.memory();
     final sent = prepareCodeCheck(const [CodeCheckFile('api/config.js', 'x')], const {
-      CheckCriterion.config: [AppFinding('.gitignore 에 .env 없음', CheckLevel.caution)],
+      CheckCriterion.security: [AppFinding('.gitignore 에 .env 없음', CheckLevel.caution)],
     });
     await store.save(parseCodeCheck('{"answers":[]}', projectId: 'my-team-project', at: now, model: 'm', sent: sent)!);
     await open(tester, source: FakeSource(), store: store);
-    expect(find.descendant(of: find.byKey(const ValueKey('criterion-config')), matching: find.text('.gitignore 에 .env 없음')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('criterion-security')), matching: find.text('.gitignore 에 .env 없음')), findsOneWidget);
   });
 
-  testWidgets('예전 결과(질문 답 없이 저장된 것)는 이유·고칠 방법·근거를 그대로 보인다', (tester) async {
+  testWidgets('12/09 기준 3개로 저장된 예전 결과는 다시 검사하라고 알리고 기준은 검사 전으로 둔다', (tester) async {
     final store = CodeCheckStore.memory();
     await store.save(CodeCheckResult.fromJson(const {
       'projectId': 'my-team-project',
@@ -206,11 +216,14 @@ void main() {
       ],
     }));
     await open(tester, source: FakeSource(), store: store);
-    final config = find.byKey(const ValueKey('criterion-config'));
-    expect(find.descendant(of: config, matching: find.text('고칠 방법 · .gitignore 에 .env 를 넣어 주세요.')), findsOneWidget);
-    expect(find.descendant(of: config, matching: find.text('근거 · .gitignore:1')), findsOneWidget);
-    expect(find.textContaining('확인 못 한 질문'), findsNothing, reason: '예전 결과에는 질문 답이 없다');
-    expect(find.text('보낸 것: 코드 파일 1개 · 가린 비밀값 0개 · m · 12/1 10:00'), findsOneWidget);
+    expect(find.text('예전 방식으로 검사했어요 · 다시 검사해 주세요'), findsWidgets);
+    expect(find.text('12/1 10:00 검사'), findsOneWidget);
+    expect(find.text('12/1 10:00 · 예전 방식'), findsOneWidget, reason: '왼쪽 목록 줄');
+    final criteria = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('criterion-'));
+    expect(find.descendant(of: criteria, matching: find.text('검사 전')), findsNWidgets(6));
+    expect(find.textContaining('보낸 것:'), findsNothing);
+    expect(find.text('.env 가 .gitignore 에 없어요.'), findsNothing, reason: '예전 기준의 이유는 새 기준 칸에 맞지 않아 보이지 않는다');
+    expect(btn('다시 검사'), findsOneWidget);
   });
 
   testWidgets('#222 [검사 기록 지우기]는 지울 것을 보여 주고, [취소]면 그대로, [기록 지우기]면 처음 상태로', (tester) async {
@@ -269,7 +282,7 @@ void main() {
     final sent = prepareCodeCheck(const [CodeCheckFile('api/config.js', 'x'), CodeCheckFile('api/server.js', 'y')], const {});
     await store.save(parseCodeCheck(reply, projectId: 'shop-clone', at: now, model: 'm', sent: sent)!);
     await open(tester, source: FakeSource(), store: store);
-    expect(find.text('11/28 15:04 · 위험 1 · 주의 1 · 좋음 1'), findsOneWidget);
+    expect(find.text('11/28 15:04 · 위험 1 · 주의 1 · 확인 못 함 4'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(ChoiceChip, '검사함'));
     await tester.pumpAndSettle();

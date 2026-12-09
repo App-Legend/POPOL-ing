@@ -4,25 +4,34 @@ import 'dart:io';
 import 'redact.dart';
 import 'reply_json.dart';
 
-/// AI-04 코드 점검의 기준 3개(기획서 §2 '코드 점검').
+/// AI-04 코드 점검의 기준 6개(기획서 §2 '코드 점검').
 ///
-/// 코드 품질과 성능은 나눠도 같은 파일을 보고 비슷한 말을 해서 하나로 합쳤다(#223, 사용자 피드백).
-/// 예전 `performance` 결과는 읽을 때 뺀다. 기준 1 은 보안 질문이 들어가 이름만 `설정·보안`으로 바꿨다(12/08, 저장 id 는 그대로).
+/// 처음 4개를 #223 에서 3개로 합쳤다(넓게 물으니 같은 파일을 보고 비슷한 말을 해서). 기준마다 다른 예/아니요 질문을 묻게 되면서
+/// 같은 말을 되풀이하지 않아 다시 6개로 나눴다(12/09). 그 전에 저장한 결과는 [CodeCheckResult.legacy] 로 읽는다.
 enum CheckCriterion {
-  config('설정·보안'),
-  quality('코드 품질·성능'),
-  release('문서·테스트·릴리스 준비도');
+  security('보안', appChecks: true),
+  errors('오류 처리'),
+  memory('메모리·성능', appChecks: true),
+  api('API 설계'),
+  docs('README·테스트', appChecks: true),
+  commits('커밋 기록');
 
-  const CheckCriterion(this.label);
+  const CheckCriterion(this.label, {this.appChecks = false});
 
   final String label;
+
+  /// 앱이 규칙으로 세는 것("앱이 확인" 줄)이 있는 기준. 없는 기준은 그 줄을 보여 주지 않는다.
+  final bool appChecks;
 }
 
 /// 기준마다의 상태. 점수는 쓰지 않는다(AI 가 같은 코드에도 매번 다른 숫자를 줄 수 있어서).
 enum CheckLevel {
   danger('위험'),
   caution('주의'),
-  good('좋음');
+  good('좋음'),
+
+  /// 앱이 센 것도 없고 질문도 모두 `확인 못 함`이다. 못 본 것을 좋음으로 오해하지 않게 따로 둔다(12/09).
+  unchecked('확인 못 함');
 
   const CheckLevel(this.label);
 
@@ -33,24 +42,26 @@ enum CheckLevel {
 ///
 /// 셀 수 있거나 파일 이름·글자 모양으로 아는 것은 앱이 확인하고([AppFinding]), 여기에는 코드 뜻을 읽어야 아는 것만 둔다.
 enum CheckQuestion {
-  sqlConcat(CheckCriterion.config, CheckLevel.danger, '사용자 입력을 DB 명령(SQL)에 이어 붙이는 곳이 있나'),
-  missingAuth(CheckCriterion.config, CheckLevel.danger, '다른 API에는 있는 로그인 확인이 빠진 API가 있나'),
-  trustClientUserId(CheckCriterion.config, CheckLevel.danger, '요청에 담긴 사용자 번호(userId 등)를 확인 없이 믿어 남의 데이터를 읽거나 바꿀 수 있나'),
-  plainPassword(CheckCriterion.config, CheckLevel.danger, '비밀번호를 해시하지 않고 저장하나'),
-  rawHtml(CheckCriterion.config, CheckLevel.danger, '사용자 입력을 HTML에 그대로 넣는 곳이 있나'),
-  swallowedError(CheckCriterion.quality, CheckLevel.caution, '오류를 잡고 아무것도 하지 않는 곳이 있나'),
-  uncheckedResult(CheckCriterion.quality, CheckLevel.caution, '실패할 수 있는 결과를 확인 없이 쓰나'),
-  unclosedResource(CheckCriterion.quality, CheckLevel.caution, '열고 닫지 않는 연결·파일이 있나'),
-  callInLoop(CheckCriterion.quality, CheckLevel.caution, '반복문 안에서 DB·네트워크를 부르나'),
-  inconsistentApi(CheckCriterion.quality, CheckLevel.caution, 'API마다 응답 모양이나 오류 코드가 제각각인가(오류인데 200, 모든 오류가 500 등)'),
-  readmeMismatch(CheckCriterion.release, CheckLevel.danger, 'README의 실행 명령·포트·필요한 도구·기능이 앱이 아는 실행 정보와 다른가'),
-  vagueCommits(CheckCriterion.release, CheckLevel.caution, '커밋 제목만 보고 무엇을 바꿨는지 알 수 없는 커밋이 절반을 넘나');
+  sqlConcat(CheckCriterion.security, CheckLevel.danger, '사용자 입력을 DB 명령(SQL)에 이어 붙이는 곳이 있나'),
+  missingAuth(CheckCriterion.security, CheckLevel.danger, '다른 API에는 있는 로그인 확인이 빠진 API가 있나'),
+  trustClientUserId(CheckCriterion.security, CheckLevel.danger, '요청에 담긴 사용자 번호(userId 등)를 확인 없이 믿어 남의 데이터를 읽거나 바꿀 수 있나'),
+  plainPassword(CheckCriterion.security, CheckLevel.danger, '비밀번호를 해시하지 않고 저장하나'),
+  rawHtml(CheckCriterion.security, CheckLevel.danger, '사용자 입력을 HTML에 그대로 넣는 곳이 있나'),
+  swallowedError(CheckCriterion.errors, CheckLevel.caution, '오류를 잡고 아무것도 하지 않는 곳이 있나'),
+  uncheckedResult(CheckCriterion.errors, CheckLevel.caution, '실패할 수 있는 결과를 확인 없이 쓰나'),
+  bulkLoad(CheckCriterion.memory, CheckLevel.caution, '큰 데이터를 한 번에 메모리에 올리나(파일 전체 읽기, 페이지를 나누지 않은 DB 전체 조회 등)'),
+  unboundedGrowth(CheckCriterion.memory, CheckLevel.caution, '계속 쌓이기만 하고 비우지 않는 목록·캐시·전역 변수가 있나'),
+  unclosedResource(CheckCriterion.memory, CheckLevel.caution, '열고 닫지 않는 연결·파일·타이머·이벤트 리스너가 있나'),
+  callInLoop(CheckCriterion.memory, CheckLevel.caution, '반복문 안에서 DB·네트워크를 부르나'),
+  inconsistentApi(CheckCriterion.api, CheckLevel.caution, 'API마다 응답 모양이나 오류 코드가 제각각인가(오류인데 200, 모든 오류가 500 등)'),
+  readmeMismatch(CheckCriterion.docs, CheckLevel.danger, 'README의 실행 명령·포트·필요한 도구·기능이 앱이 아는 실행 정보와 다른가'),
+  vagueCommits(CheckCriterion.commits, CheckLevel.caution, '커밋 제목만 보고 무엇을 바꿨는지 알 수 없는 커밋이 절반을 넘나');
 
   const CheckQuestion(this.criterion, this.ifFound, this.text);
 
   final CheckCriterion criterion;
 
-  /// `있음`일 때의 기준 상태. 보안 질문과 README 질문은 위험, 나머지는 주의.
+  /// `있음`일 때의 기준 상태. 보안 질문과 README 질문은 위험, 나머지는 주의(메모리·성능은 코드 모양으로 짐작한 가능성이라 주의).
   final CheckLevel ifFound;
   final String text;
 }
@@ -152,7 +163,13 @@ CriterionResult judgeCriterion(CheckCriterion c, {List<AppFinding> findings = co
     for (final a in mine)
       if (a.answer == QuestionAnswer.found) (level: a.question.ifFound, reason: a.reason ?? a.question.text, fix: a.fix, evidence: a.evidence),
   ].where((i) => i.level != CheckLevel.good);
-  if (bad.isEmpty) return CriterionResult(criterion: c, level: CheckLevel.good, reason: '확인한 것에서는 문제를 찾지 못했어요.', answers: mine);
+  if (bad.isEmpty) {
+    // 앱이 센 줄도 없고 질문도 모두 확인 못 함이면 본 것이 없다. 좋음으로 보이지 않게 따로 둔다(12/09)
+    final saw = findings.isNotEmpty || mine.any((a) => a.answer != QuestionAnswer.unchecked);
+    return saw
+        ? CriterionResult(criterion: c, level: CheckLevel.good, reason: '확인한 것에서는 문제를 찾지 못했어요.', answers: mine)
+        : CriterionResult(criterion: c, level: CheckLevel.unchecked, reason: '보낸 것에서 볼 곳이 없어 확인하지 못했어요.', answers: mine);
+  }
   final top = bad.reduce((a, b) => b.level.index < a.level.index ? b : a);
   return CriterionResult(criterion: c, level: top.level, reason: top.reason, fix: top.fix, evidence: top.evidence, answers: mine);
 }
@@ -215,7 +232,12 @@ class CodeCheckResult {
     this.readme,
     this.hasRunInfo = false,
     this.commitCount = 0,
+    this.legacy = false,
   });
+
+  /// 기준을 6개로 나누기 전(12/09 전)에 저장한 결과. 새 기준에 맞출 수 없어 기준별 결과 없이 시각만 남기고,
+  /// "다시 검사해 주세요"로 보인다. 파일은 지우지 않고 다음 검사 때 덮어쓴다.
+  final bool legacy;
 
   final String projectId;
   final DateTime at;
@@ -246,11 +268,12 @@ class CodeCheckResult {
         '가린 비밀값 $hiddenSecrets개',
       ].join(' · ');
 
-  /// 가장 급한 한 줄: 위험 → 주의 → 좋음 순으로 처음 것의 이유.
-  String get mostUrgent => ([...results]..sort((a, b) => a.level.index.compareTo(b.level.index))).first.reason;
+  /// 가장 급한 한 줄: 위험 → 주의 → 좋음 → 확인 못 함 순으로 처음 것의 이유. 예전 결과면 다시 검사 안내.
+  String get mostUrgent =>
+      legacy ? '예전 방식으로 검사했어요 · 다시 검사해 주세요' : ([...results]..sort((a, b) => a.level.index.compareTo(b.level.index))).first.reason;
 
-  /// 상태별 개수. 예: `위험 1 · 주의 2 · 좋음 1`. 0 인 상태는 뺀다.
-  String get countsLabel => [for (final l in CheckLevel.values) if (count(l) > 0) '${l.label} ${count(l)}'].join(' · ');
+  /// 상태별 개수. 예: `위험 1 · 주의 2 · 좋음 1 · 확인 못 함 2`. 0 인 상태는 뺀다. 예전 결과면 `예전 방식`.
+  String get countsLabel => legacy ? '예전 방식' : [for (final l in CheckLevel.values) if (count(l) > 0) '${l.label} ${count(l)}'].join(' · ');
 
   Map<String, Object?> toJson() => {
         'projectId': projectId,
@@ -264,20 +287,26 @@ class CodeCheckResult {
         if (commitCount > 0) 'commits': commitCount,
       };
 
-  factory CodeCheckResult.fromJson(Map<String, Object?> j) => CodeCheckResult(
-        projectId: _string(j['projectId']),
-        at: DateTime.tryParse(_string(j['at'])) ?? (throw const FormatException('시각이 아니에요')),
-        model: _string(j['model']),
-        files: [for (final f in (j['files'] as List?) ?? const []) if (f is String) f],
-        hiddenSecrets: j['hiddenSecrets'] is int ? j['hiddenSecrets']! as int : 0,
-        readme: _optional(j['readme']),
-        hasRunInfo: j['runInfo'] == true,
-        commitCount: j['commits'] is int ? j['commits']! as int : 0,
-        results: _allCriteria([
-          for (final r in (j['results'] as List?) ?? const [])
-            if (_known(_map(r)['criterion'])) CriterionResult.fromJson(_map(r)),
-        ]),
-      );
+  /// 기준 6개가 다 있으면 그대로, 하나라도 없으면(기준 3·4개로 저장한 예전 결과) [legacy] 로 읽는다.
+  factory CodeCheckResult.fromJson(Map<String, Object?> j) {
+    final known = [
+      for (final r in (j['results'] as List?) ?? const [])
+        if (_known(_map(r)['criterion'])) CriterionResult.fromJson(_map(r)),
+    ];
+    final complete = CheckCriterion.values.every((c) => known.any((r) => r.criterion == c));
+    return CodeCheckResult(
+      projectId: _string(j['projectId']),
+      at: DateTime.tryParse(_string(j['at'])) ?? (throw const FormatException('시각이 아니에요')),
+      model: _string(j['model']),
+      files: [for (final f in (j['files'] as List?) ?? const []) if (f is String) f],
+      hiddenSecrets: j['hiddenSecrets'] is int ? j['hiddenSecrets']! as int : 0,
+      readme: _optional(j['readme']),
+      hasRunInfo: j['runInfo'] == true,
+      commitCount: j['commits'] is int ? j['commits']! as int : 0,
+      results: complete ? [for (final c in CheckCriterion.values) known.firstWhere((r) => r.criterion == c)] : const [],
+      legacy: !complete,
+    );
+  }
 }
 
 /// 보낼 파일 하나(경로와 내용). C 의 규칙 검사(`ProjectScan`, #107)가 고른다.
@@ -469,7 +498,7 @@ final codeCheckSystem = [
   '답은 다른 글 없이 JSON 하나: {"answers":[{"id":"sqlConcat","answer":"yes","reason":"한 줄 이유","fix":"고칠 방법","evidence":["경로:줄"]},{"id":"plainPassword","answer":"no"}, ...]}',
 ].join('\n');
 
-/// AI 답을 읽어 기준 3개의 결과를 규칙으로 정한다([parseQuestionAnswers] → [judgeCriterion]). `answers` 가 없으면 null.
+/// AI 답을 읽어 기준 6개의 결과를 규칙으로 정한다([parseQuestionAnswers] → [judgeCriterion]). `answers` 가 없으면 null.
 ///
 /// 근거로 받는 것은 [sent] 로 보낸 코드 파일·README·커밋뿐이고, 함께 보낸 "앱이 확인" 줄도 상태에 넣는다.
 CodeCheckResult? parseCodeCheck(String reply, {required String projectId, required DateTime at, required String model, required PreparedCheck sent}) {
@@ -554,12 +583,8 @@ class CodeCheckStore {
   }
 }
 
-/// 지금 기준 이름인가. 예전 결과·AI 답에 섞인 `performance` 는 false.
+/// 지금 기준 이름인가. 예전 결과에 섞인 `config`·`quality`·`release`·`performance` 는 false.
 bool _known(Object? name) => CheckCriterion.values.any((c) => c.name == name);
-
-List<CriterionResult> _allCriteria(List<CriterionResult> items) => [
-      for (final c in CheckCriterion.values) items.firstWhere((r) => r.criterion == c, orElse: () => throw FormatException('${c.name} 결과가 없어요')),
-    ];
 
 T _byName<T extends Enum>(List<T> values, Object? name) => values.firstWhere((v) => v.name == name, orElse: () => throw FormatException('$name 은 모르는 값이에요'));
 

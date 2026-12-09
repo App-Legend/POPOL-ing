@@ -13,7 +13,7 @@ import 'code_check.dart';
 
 /// 8. AI 검사 = 프로젝트별 코드 점검(AI-04, 목업 v2 7-1~7-5, #108).
 ///
-/// 왼쪽 프로젝트 목록에서 고르면, 기준 3개마다 `좋음`·`주의`·`위험`과 이유·고칠 방법·"앱이 확인" 줄·근거를 보여 준다.
+/// 왼쪽 프로젝트 목록에서 고르면, 기준 6개마다 `좋음`·`주의`·`위험`(볼 것이 없으면 `확인 못 함`)과 이유·고칠 방법·"앱이 확인" 줄·근거를 보여 준다.
 /// 점수는 쓰지 않는다. 결과는 [store] 에 프로젝트마다 마지막 하나만 둔다.
 class CodeCheckScreen extends StatefulWidget {
   const CodeCheckScreen({
@@ -196,7 +196,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           const Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
               Text('AI 검사', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
-              Text('프로젝트를 기준 3개로 살펴보고 좋음·주의·위험으로 알려 줘요.', style: TextStyle(fontSize: 14, color: C.text2)),
+              Text('프로젝트를 6가지 기준으로 살펴보고 좋음·주의·위험으로 알려 줘요.', style: TextStyle(fontSize: 14, color: C.text2)),
             ]),
           ),
           Flexible(child: Align(alignment: Alignment.topRight, child: ApiKeyStatus(keys: widget.keys, client: widget.client, checkKey: widget.checkKey))),
@@ -268,17 +268,18 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
       Text(p.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
       if (r != null) ...[
         Text(r.mostUrgent, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-        Text(r.countsLabel, style: const TextStyle(fontSize: 13, color: C.text2)),
+        // 예전 결과(기준 3·4개)는 새 기준에 맞출 수 없어 검사 시각만 보여 준다(12/09)
+        Text(r.legacy ? '${_when(r.at)} 검사' : r.countsLabel, style: const TextStyle(fontSize: 13, color: C.text2)),
       ] else
         const Text('검사 기록 없음 · 검사 전', style: TextStyle(fontSize: 14, color: C.text2)),
       FutureBuilder<Map<CheckCriterion, List<AppFinding>>>(
         future: _findings,
         builder: (context, snap) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
           for (final c in CheckCriterion.values)
-            _criterion(c, r?.results.firstWhere((x) => x.criterion == c), snap.data?[c] ?? const []),
+            _criterion(c, r?.results.where((x) => x.criterion == c).firstOrNull, snap.data?[c] ?? const []),
         ]),
       ),
-      if (r != null) ...[
+      if (r != null && !r.legacy) ...[
         Text('보낸 것: ${r.sentLabel} · ${r.model} · ${_when(r.at)}', style: mono.copyWith(fontSize: 12, color: C.text2)),
         const Text(_caution, style: muted),
       ],
@@ -355,6 +356,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
       CheckLevel.danger => ('위험', C.bad),
       CheckLevel.caution => ('주의', C.warn),
       CheckLevel.good => ('좋음', C.ok),
+      CheckLevel.unchecked => ('확인 못 함', C.idle),
     };
     return Container(
       key: ValueKey('criterion-${c.name}'),
@@ -370,9 +372,11 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           if (r.fix case final fix?) Text('고칠 방법 · $fix', style: small),
         ],
         for (final a in found) answer(a),
-        Text(findings.isEmpty ? '앱이 확인 · 아직 규칙 검사 결과가 없어요' : '앱이 확인 · ${findings.map((f) => f.text).join(' · ')}', style: small),
+        if (c.appChecks)
+          Text(findings.isEmpty ? '앱이 확인 · 아직 규칙 검사 결과가 없어요' : '앱이 확인 · ${findings.map((f) => f.text).join(' · ')}', style: small),
         if (r != null && !fromAnswer && r.evidence.isNotEmpty) Text('근거 · ${r.evidence.join(', ')}', style: evidenceStyle),
-        if (r != null && r.uncheckedCount > 0) Text('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 ${r.uncheckedCount}개', style: small),
+        // 확인 못 함 상태면 이유가 이미 같은 말이라 개수 줄을 또 쓰지 않는다
+        if (r != null && r.level != CheckLevel.unchecked && r.uncheckedCount > 0) Text('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 ${r.uncheckedCount}개', style: small),
       ]),
     );
   }

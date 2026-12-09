@@ -25,9 +25,10 @@ class ProjectScanSource implements CodeCheckSource {
   @override
   Future<Set<String>> hiddenLines(String projectId) async => {for (final s in (await _report(projectId))?.secretLines ?? const <SecretLine>[]) '$s'};
 
-  /// 기준별 "앱이 확인" 줄과 그 상태(기획서 §2 상태 규칙, 12/08).
+  /// 앱이 세는 것이 있는 기준([CheckCriterion.appChecks])의 "앱이 확인" 줄과 그 상태(기획서 §2 상태 규칙, 12/08·12/09).
   ///
-  /// 비밀값처럼 보이는 줄·git 이 추적 중인 `.env` 는 위험, `.gitignore`에 `.env` 없음·큰 파일·README 실행 방법/테스트/CI 없음은 주의.
+  /// 비밀값처럼 보이는 줄·git 이 추적 중인 `.env` 는 위험, `.gitignore`에 `.env` 없음·10MB 넘는 파일·README 실행 방법/테스트/CI 없음은 주의.
+  /// 600줄 넘는 파일은 세지 않는다(12/09).
   @override
   Future<Map<CheckCriterion, List<AppFinding>>> appFindings(String projectId) async {
     final r = await _report(projectId);
@@ -36,17 +37,16 @@ class ProjectScanSource implements CodeCheckSource {
         n == 0 ? AppFinding('$what 없음', CheckLevel.good) : AppFinding('$what $n$unit', ifAny);
     AppFinding has(bool yes, String what) => AppFinding('$what ${yes ? '있음' : '없음'}', yes ? CheckLevel.good : CheckLevel.caution);
     return {
-      CheckCriterion.config: [
+      CheckCriterion.security: [
         count(r.secretLines.length, '비밀값처럼 보이는 줄', '곳', CheckLevel.danger),
         has(r.gitignoreHasEnv, '.gitignore에 .env'),
         if (r.trackedEnvFiles.isNotEmpty) AppFinding('git에 올라가고 있는 .env 파일 ${r.trackedEnvFiles.length}개', CheckLevel.danger),
       ],
-      CheckCriterion.quality: [
-        count(r.longFiles.length, '600줄 넘는 파일', '개', CheckLevel.caution),
+      CheckCriterion.memory: [
         count(r.largeFiles.length, '10MB 넘는 파일', '개', CheckLevel.caution),
         if (r.truncated) const AppFinding('파일이 많아 2만 개까지만 봤어요', CheckLevel.good),
       ],
-      CheckCriterion.release: [
+      CheckCriterion.docs: [
         has(r.readmeHasRunSteps, 'README 실행 방법'),
         AppFinding('테스트 파일 ${r.testFileCount}개', r.testFileCount == 0 ? CheckLevel.caution : CheckLevel.good),
         has(r.hasCi, 'CI 설정'),

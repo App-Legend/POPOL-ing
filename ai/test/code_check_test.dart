@@ -13,6 +13,22 @@ PreparedCheck sent() => prepareCodeCheck(const [
       CodeCheckFile('src/db.js', 'const db = open();\nquery("SELECT * FROM u WHERE id=" + id);\ntry { x(); } catch (e) {}'),
     ], const {});
 
+CriterionResult of6(CodeCheckResult r, CheckCriterion c) => r.results.firstWhere((x) => x.criterion == c);
+
+/// 12/09 전에 기준 3개로 저장된 결과.
+const oldThree = {
+  'projectId': 'p',
+  'at': '2026-12-01T10:00:00.000',
+  'model': 'm',
+  'files': ['a.js'],
+  'hiddenSecrets': 1,
+  'results': [
+    {'criterion': 'config', 'level': 'good', 'reason': 'a'},
+    {'criterion': 'quality', 'level': 'good', 'reason': 'b'},
+    {'criterion': 'release', 'level': 'good', 'reason': 'c'},
+  ],
+};
+
 void main() {
   test('비밀값처럼 보이는 줄은 ●●● 로 바꾸고 경로:줄을 남긴다', () {
     final p = prepareCodeCheck(const [CodeCheckFile('src/config.js', 'const a = 1;\nconst API_KEY = "sk-live-abcdefghijklmnop";')], const {});
@@ -28,23 +44,24 @@ void main() {
 
   test('앱이 확인 줄도 함께 보낸다', () {
     final p = prepareCodeCheck(const [], const {
-      CheckCriterion.config: [AppFinding('.gitignore 에 .env 없음', CheckLevel.caution)],
+      CheckCriterion.security: [AppFinding('.gitignore 에 .env 없음', CheckLevel.caution)],
     });
-    expect(p.prompt, contains('[앱이 확인 · config] .gitignore 에 .env 없음'));
+    expect(p.prompt, contains('[앱이 확인 · security] .gitignore 에 .env 없음'));
   });
 
-  test('#223 기준은 3개, 12/08 기준 1 이름은 설정·보안(저장 id 는 그대로)', () {
-    expect([for (final c in CheckCriterion.values) c.label], ['설정·보안', '코드 품질·성능', '문서·테스트·릴리스 준비도']);
-    expect([for (final c in CheckCriterion.values) c.name], ['config', 'quality', 'release']);
+  test('12/09 기준은 6개: 보안·오류 처리·메모리·성능·API 설계·README·테스트·커밋 기록', () {
+    expect([for (final c in CheckCriterion.values) c.label], ['보안', '오류 처리', '메모리·성능', 'API 설계', 'README·테스트', '커밋 기록']);
+    expect([for (final c in CheckCriterion.values) c.name], ['security', 'errors', 'memory', 'api', 'docs', 'commits']);
+    expect(CheckLevel.unchecked.label, '확인 못 함');
     expect(codeCheckSystem, isNot(contains('performance')));
   });
 
-  test('질문 답으로 기준 3개의 상태를 정하고, 가장 급한 줄과 개수를 낸다(점수 없음)', () {
+  test('질문 답으로 기준 6개의 상태를 정하고, 가장 급한 줄과 개수를 낸다(점수 없음)', () {
     final r = parseCodeCheck(reply, projectId: 'p', at: DateTime(2026, 11, 28), model: 'm', sent: sent())!;
     expect([for (final c in r.results) c.criterion], CheckCriterion.values);
     expect(r.mostUrgent, '입력을 SQL 에 이어 붙여요.');
-    expect(r.countsLabel, '위험 1 · 주의 1 · 좋음 1');
-    expect(r.results.first.evidence, ['src/db.js:2']);
+    expect(r.countsLabel, '위험 1 · 주의 1 · 확인 못 함 4');
+    expect(of6(r, CheckCriterion.security).evidence, ['src/db.js:2']);
     expect(r.toJson().toString(), isNot(contains('score')));
   });
 
@@ -77,17 +94,27 @@ void main() {
     final again = await CodeCheckStore(() async => file).load();
     expect(again.keys, ['p']);
     expect(again['p']!.at, DateTime(2026, 11, 28));
-    expect(again['p']!.countsLabel, '위험 1 · 주의 1 · 좋음 1');
+    expect(again['p']!.countsLabel, '위험 1 · 주의 1 · 확인 못 함 4');
   });
 
   test('#223 AI 가 모르는 질문(예: 예전 performance)을 더 보내도 그 답만 빼고 읽는다', () {
     final old = reply.replaceFirst(']}', ',{"id":"performance","answer":"yes","reason":"느려요.","evidence":["src/db.js:1"]}]}');
     final r = parseCodeCheck(old, projectId: 'p', at: DateTime(2026, 12, 6), model: 'm', sent: sent())!;
-    expect(r.results, hasLength(3));
-    expect(r.countsLabel, '위험 1 · 주의 1 · 좋음 1');
+    expect(r.results, hasLength(6));
+    expect(r.countsLabel, '위험 1 · 주의 1 · 확인 못 함 4');
   });
 
-  test('#223 기준 4개로 저장된 예전 결과도 읽는다(performance 줄은 뺀다)', () async {
+  test('12/09 기준 3개로 저장된 예전 결과는 예전 방식 결과로 읽고, 다시 검사하라고 알린다', () {
+    final old = CodeCheckResult.fromJson(oldThree);
+    expect(old.legacy, isTrue);
+    expect(old.results, isEmpty);
+    expect(old.at, DateTime(2026, 12, 1, 10));
+    expect(old.mostUrgent, '예전 방식으로 검사했어요 · 다시 검사해 주세요');
+    expect(old.countsLabel, '예전 방식');
+    expect(old.sentLabel, '코드 파일 1개 · 가린 비밀값 1개');
+  });
+
+  test('#223 기준 4개로 저장된 더 예전 결과도 예전 방식 결과로 읽는다(파일은 지우지 않는다)', () async {
     final tmp = Directory.systemTemp.createTempSync('popoling_ai_checks_old_');
     addTearDown(() => tmp.deleteSync(recursive: true));
     final file = File('${tmp.path}/ai-checks.json')
@@ -97,7 +124,8 @@ void main() {
           '{"criterion":"performance","level":"danger","reason":"c"},'
           '{"criterion":"release","level":"good","reason":"d"}]}}');
     final loaded = await CodeCheckStore(() async => file).load();
-    expect(loaded['p']!.results.map((r) => r.reason), ['a', 'b', 'd']);
+    expect(loaded['p']!.legacy, isTrue);
+    expect(file.existsSync(), isTrue);
   });
 
   group('12/08 AI 질문으로 나눈 검사', () {
@@ -106,23 +134,26 @@ void main() {
     List<QuestionResult>? read(String answers) => parseQuestionAnswers('{"answers":[$answers]}', sentFiles: files, sentCommits: commits);
     QuestionResult of(List<QuestionResult> all, CheckQuestion q) => all.firstWhere((a) => a.question == q);
 
-    test('질문은 12개: 설정·보안 5, 코드 품질·성능 5, 문서·테스트·릴리스 2', () {
+    test('12/09 질문은 14개: 보안 5, 오류 처리 2, 메모리·성능 4, API 설계·README·테스트·커밋 기록 1씩', () {
       int count(CheckCriterion c) => CheckQuestion.values.where((q) => q.criterion == c).length;
-      expect(CheckQuestion.values, hasLength(12));
-      expect([count(CheckCriterion.config), count(CheckCriterion.quality), count(CheckCriterion.release)], [5, 5, 2]);
+      expect(CheckQuestion.values, hasLength(14));
+      expect([for (final c in CheckCriterion.values) count(c)], [5, 2, 4, 1, 1, 1]);
+      expect(CheckQuestion.bulkLoad.criterion, CheckCriterion.memory);
+      expect(CheckQuestion.unboundedGrowth.criterion, CheckCriterion.memory);
     });
 
-    test('있음이면 위험인 질문은 보안 5개와 README, 나머지는 주의', () {
+    test('있음이면 위험인 질문은 보안 5개와 README, 나머지는 주의(메모리·성능은 짐작이라 주의)', () {
       final danger = [for (final q in CheckQuestion.values) if (q.ifFound == CheckLevel.danger) q];
-      expect(danger, [...CheckQuestion.values.where((q) => q.criterion == CheckCriterion.config), CheckQuestion.readmeMismatch]);
+      expect(danger, [...CheckQuestion.values.where((q) => q.criterion == CheckCriterion.security), CheckQuestion.readmeMismatch]);
       expect(CheckQuestion.vagueCommits.ifFound, CheckLevel.caution);
+      expect(CheckQuestion.bulkLoad.ifFound, CheckLevel.caution);
     });
 
     test('있음·없음·확인 못 함을 읽고, 답에 없는 질문은 확인 못 함', () {
       final all = read('{"id":"sqlConcat","answer":"yes","reason":"입력을 SQL 에 이어 붙여요.","fix":"? 자리표시자를 써 주세요.","evidence":["routes/users.js:42"]},'
           '{"id":"plainPassword","answer":"no"},'
           '{"id":"rawHtml","answer":"unknown"}')!;
-      expect(all, hasLength(12));
+      expect(all, hasLength(14));
       expect(of(all, CheckQuestion.sqlConcat).answer, QuestionAnswer.found);
       expect(of(all, CheckQuestion.sqlConcat).evidence, ['routes/users.js:42']);
       expect(of(all, CheckQuestion.sqlConcat).fix, '? 자리표시자를 써 주세요.');
@@ -167,16 +198,16 @@ void main() {
 
     test('기준 상태는 앱이 확인한 것과 AI 답 중 더 나쁜 쪽, 이유는 가장 나쁜 것', () {
       final all = read('{"id":"sqlConcat","answer":"yes","reason":"입력을 SQL 에 이어 붙여요.","fix":"자리표시자를 써 주세요.","evidence":["routes/users.js:42"]}')!;
-      final r = judgeCriterion(CheckCriterion.config, findings: const [AppFinding('.gitignore에 .env 없음', CheckLevel.caution)], answers: all);
+      final r = judgeCriterion(CheckCriterion.security, findings: const [AppFinding('.gitignore에 .env 없음', CheckLevel.caution)], answers: all);
       expect(r.level, CheckLevel.danger);
       expect(r.reason, '입력을 SQL 에 이어 붙여요.');
       expect(r.fix, '자리표시자를 써 주세요.');
       expect(r.evidence, ['routes/users.js:42']);
-      expect(r.answers.map((a) => a.question), CheckQuestion.values.where((q) => q.criterion == CheckCriterion.config));
+      expect(r.answers.map((a) => a.question), CheckQuestion.values.where((q) => q.criterion == CheckCriterion.security));
     });
 
     test('앱이 확인한 것만 나쁘면 그 줄이 이유', () {
-      final r = judgeCriterion(CheckCriterion.config,
+      final r = judgeCriterion(CheckCriterion.security,
           findings: const [AppFinding('비밀값처럼 보이는 줄 2곳', CheckLevel.danger, fix: '비밀값은 .env 로 옮겨 주세요.')], answers: read('')!);
       expect(r.level, CheckLevel.danger);
       expect(r.reason, '비밀값처럼 보이는 줄 2곳');
@@ -185,18 +216,26 @@ void main() {
 
     test('README 가 실제와 다르면 위험, 다른 기준의 답은 섞지 않는다', () {
       final all = read('{"id":"readmeMismatch","answer":"yes","reason":"README 는 포트 3000, 실제는 5173 이에요.","evidence":["README.md:12"]}')!;
-      expect(judgeCriterion(CheckCriterion.release, answers: all).level, CheckLevel.danger);
-      expect(judgeCriterion(CheckCriterion.quality, answers: all).level, CheckLevel.good);
+      expect(judgeCriterion(CheckCriterion.docs, answers: all).level, CheckLevel.danger);
+      expect(judgeCriterion(CheckCriterion.errors, answers: all).level, CheckLevel.unchecked);
     });
 
-    test('아무것도 찾지 못하면 좋음', () {
-      final r = judgeCriterion(CheckCriterion.quality, findings: const [AppFinding('600줄 넘는 파일 없음', CheckLevel.good)], answers: read('')!);
+    test('앱이 확인한 것은 괜찮고 질문에서 찾은 것도 없으면 좋음', () {
+      final r = judgeCriterion(CheckCriterion.memory, findings: const [AppFinding('10MB 넘는 파일 없음', CheckLevel.good)], answers: read('')!);
       expect(r.level, CheckLevel.good);
       expect(r.reason, '확인한 것에서는 문제를 찾지 못했어요.');
       expect(r.fix, isNull);
     });
 
-    test('AI 에게는 12개 질문을 id 와 함께 예/아니요로 묻고, 상태는 고르게 하지 않는다', () {
+    test('12/09 앱이 확인한 줄도 없고 질문도 모두 확인 못 함이면 확인 못 함(좋음으로 보이지 않게)', () {
+      final r = judgeCriterion(CheckCriterion.commits, answers: read('')!);
+      expect(r.level, CheckLevel.unchecked);
+      expect(r.reason, '보낸 것에서 볼 곳이 없어 확인하지 못했어요.');
+      final no = judgeCriterion(CheckCriterion.api, answers: read('{"id":"inconsistentApi","answer":"no"}')!);
+      expect(no.level, CheckLevel.good, reason: '없음이라고 답했으면 본 것이다');
+    });
+
+    test('AI 에게는 14개 질문을 id 와 함께 예/아니요로 묻고, 상태는 고르게 하지 않는다', () {
       for (final q in CheckQuestion.values) {
         expect(codeCheckSystem, contains('${q.name}: ${q.text}'));
       }
@@ -255,7 +294,7 @@ void main() {
       final p = prepareCodeCheck(
         const [CodeCheckFile('src/app.js', 'start();')],
         const {
-          CheckCriterion.quality: [AppFinding('600줄 넘는 파일 1개', CheckLevel.caution)],
+          CheckCriterion.memory: [AppFinding('10MB 넘는 파일 1개', CheckLevel.caution)],
         },
         readme: const CodeCheckFile('README.md', '# 앱\n\n포트 3000'),
         commits: const [CommitInfo('c1', 'update', ['a.js'])],
@@ -264,12 +303,11 @@ void main() {
           '{"id":"readmeMismatch","answer":"yes","reason":"README 는 3000, 실제는 5173 이에요.","evidence":["README.md:3"]},'
           '{"id":"vagueCommits","answer":"yes","reason":"update 같은 제목이 많아요.","evidence":["c1"]}]}';
       final result = parseCodeCheck(r, projectId: 'p', at: DateTime(2026, 12, 8), model: 'm', sent: p)!;
-      final release = result.results.last;
-      expect(release.level, CheckLevel.danger);
-      expect(release.reason, 'README 는 3000, 실제는 5173 이에요.');
-      expect(release.answers.where((a) => a.answer == QuestionAnswer.found), hasLength(2));
-      expect(result.results[1].level, CheckLevel.caution);
-      expect(result.results[1].reason, '600줄 넘는 파일 1개');
+      expect(of6(result, CheckCriterion.docs).level, CheckLevel.danger);
+      expect(of6(result, CheckCriterion.docs).reason, 'README 는 3000, 실제는 5173 이에요.');
+      expect(of6(result, CheckCriterion.commits).level, CheckLevel.caution);
+      expect(of6(result, CheckCriterion.memory).level, CheckLevel.caution);
+      expect(of6(result, CheckCriterion.memory).reason, '10MB 넘는 파일 1개');
     });
 
     test('보낸 것 줄: 코드 파일·README·실행 정보·커밋·가린 비밀값, 저장했다 읽어도 같다', () {
@@ -282,38 +320,25 @@ void main() {
       );
       final r = parseCodeCheck('{"answers":[]}', projectId: 'p', at: DateTime(2026, 12, 8), model: 'm', sent: p)!;
       expect(r.sentLabel, '코드 파일 1개 · README · 실행 정보 · 커밋 1개 · 가린 비밀값 0개');
-      expect(CodeCheckResult.fromJson(r.toJson()).sentLabel, r.sentLabel);
-    });
-
-    test('예전 결과는 README·실행 정보·커밋 없이 읽는다', () {
-      final old = CodeCheckResult.fromJson(const {
-        'projectId': 'p',
-        'at': '2026-12-01T10:00:00.000',
-        'model': 'm',
-        'files': ['a.js'],
-        'hiddenSecrets': 1,
-        'results': [
-          {'criterion': 'config', 'level': 'good', 'reason': 'a'},
-          {'criterion': 'quality', 'level': 'good', 'reason': 'b'},
-          {'criterion': 'release', 'level': 'good', 'reason': 'c'},
-        ],
-      });
-      expect(old.sentLabel, '코드 파일 1개 · 가린 비밀값 1개');
+      final again = CodeCheckResult.fromJson(r.toJson());
+      expect(again.sentLabel, r.sentLabel);
+      expect(again.legacy, isFalse);
+      expect(again.results, hasLength(6));
     });
 
     test('기준마다 확인 못 한 질문 수를 센다', () {
       final r = parseCodeCheck(reply, projectId: 'p', at: DateTime(2026, 12, 8), model: 'm', sent: sent())!;
-      expect([for (final c in r.results) c.uncheckedCount], [3, 4, 2], reason: 'sqlConcat 있음·plainPassword 없음 / swallowedError 있음 / 답 없음');
+      expect([for (final c in r.results) c.uncheckedCount], [3, 1, 4, 1, 1, 1], reason: '보안: 있음·없음 하나씩 / 오류 처리: 있음 하나 / 나머지: 답 없음');
     });
 
     test('질문 답도 저장했다가 그대로 읽는다', () {
       final all = read('{"id":"inconsistentApi","answer":"yes","reason":"오류인데 200 을 돌려줘요.","evidence":["routes/users.js:30"]}')!;
-      final r = judgeCriterion(CheckCriterion.quality, answers: all);
+      final r = judgeCriterion(CheckCriterion.api, answers: all);
       final again = CriterionResult.fromJson(r.toJson());
       expect(again.level, CheckLevel.caution);
       expect(of(again.answers, CheckQuestion.inconsistentApi).answer, QuestionAnswer.found);
       expect(of(again.answers, CheckQuestion.inconsistentApi).evidence, ['routes/users.js:30']);
-      expect(again.answers, hasLength(5));
+      expect(again.answers, hasLength(1));
     });
   });
 }
