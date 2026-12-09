@@ -85,7 +85,8 @@ Future<List<ServiceConfig>> findServices(FolderReader r, List<ProjectPart> parts
     final plan = await _plan(r, part);
     if (plan == null) continue;
     final (command, port) = plan;
-    final base = part.path != '.' ? part.path : switch (part.role) { PartRole.frontend => 'web', PartRole.backend => 'api', _ => 'app' };
+    // 항목 이름은 영문·숫자·-·_ 만 쓸 수 있어 폴더 경로의 마지막 이름만 쓴다(`Backend/node_server` → `node_server`)
+    final base = part.path != '.' ? part.path.split('/').last.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '-') : switch (part.role) { PartRole.frontend => 'web', PartRole.backend => 'api', _ => 'app' };
     planned.add((part, uniqueId(base), command, port));
   }
   // 포트 → 그 포트를 여는 항목. 화면이 그 포트를 부르면(proxy·API 주소) 그 항목을 기다린다.
@@ -162,11 +163,25 @@ Future<(List<String>, int?)?> _plan(FolderReader r, ProjectPart part) async {
       return part.role == PartRole.app ? (['flutter', 'run'], null) : null;
     case 'pom.xml' || 'build.gradle' || 'build.gradle.kts':
       final port = part.stack.contains('Spring Boot') ? 8080 : null;
-      if (await r.exists(at('gradlew'))) return (['./gradlew', 'bootRun'], port);
-      if (await r.exists(at('mvnw'))) return (['./mvnw', 'spring-boot:run'], port);
+      // 래퍼는 부분 폴더에 있거나, 여러 부분을 묶는 위 폴더(프로젝트 맨 위까지)에 있다. 명령은 부분 폴더에서 실행되니 `../` 로 찾아간다
+      final segs = part.path == '.' ? const <String>[] : part.path.split('/');
+      for (var up = 0; up <= segs.length; up++) {
+        final dir = segs.length == up ? '.' : segs.sublist(0, segs.length - up).join('/');
+        final prefix = up == 0 ? './' : '../' * up;
+        if (await r.exists(inPart(dir, 'gradlew'))) return (['${prefix}gradlew', 'bootRun'], port);
+        if (await r.exists(inPart(dir, 'mvnw'))) return (['${prefix}mvnw', 'spring-boot:run'], port);
+      }
       return null;
     default: // Python
       if (await r.exists(at('manage.py'))) return (['python', 'manage.py', 'runserver'], 8000);
+      // FastAPI 는 `app = FastAPI(...)` 만 있고 서버를 켜는 줄이 없는 경우가 많다. python 으로 돌리면 바로 끝나니 uvicorn 으로 켠다.
+      if (part.stack.contains('FastAPI')) {
+        for (final (file, module) in const [('main.py', 'main'), ('app/main.py', 'app.main')]) {
+          final text = await r.text(at(file)) ?? '';
+          final variable = RegExp(r'^(\w+)\s*=\s*FastAPI\(', multiLine: true).firstMatch(text)?.group(1);
+          if (variable != null && !text.contains('uvicorn.run')) return (['python', '-m', 'uvicorn', '$module:$variable'], 8000);
+        }
+      }
       for (final f in ['main.py', 'app.py']) {
         if (await r.exists(at(f))) return (['python', f], null);
       }

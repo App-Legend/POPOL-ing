@@ -52,7 +52,11 @@ Future<Dependencies> partDependencies(FolderReader r, String part) async {
   return Dependencies(names, raw.toString());
 }
 
+/// 소스가 아닌 폴더. 한 단계 더 내려갈 때 이 이름은 건너뛴다(예제·문서 안의 package.json 을 부분으로 보지 않게).
+const _nonSourceDirs = {'docs', 'doc', 'example', 'examples', 'sample', 'samples', 'test', 'tests', 'scripts'};
+
 /// 프로젝트 루트와 바로 아래 폴더 중 표지 파일이 있는 곳을 부분으로 본다. 경로순(루트 `.` 가 먼저).
+/// 표지 파일이 없는 폴더(`Frontend`, `apps`)는 그 바로 아래까지 한 번 더 본다. 부분인 폴더 안은 더 내려가지 않는다.
 Future<List<ProjectPart>> findParts(FolderReader r) async {
   final parts = <ProjectPart>[];
   final root = await _part(r, '.');
@@ -62,7 +66,15 @@ Future<List<ProjectPart>> findParts(FolderReader r) async {
   for (final dir in await r.childDirs()) {
     if (own.contains(dir)) continue;
     final part = await _part(r, dir);
-    if (part != null) parts.add(part);
+    if (part != null) {
+      parts.add(part);
+      continue;
+    }
+    if (_nonSourceDirs.contains(dir.toLowerCase())) continue;
+    for (final sub in await r.childDirs(dir)) {
+      if (_nonSourceDirs.contains(sub.toLowerCase())) continue;
+      if (await _part(r, '$dir/$sub') case final nested?) parts.add(nested);
+    }
   }
   return parts;
 }
