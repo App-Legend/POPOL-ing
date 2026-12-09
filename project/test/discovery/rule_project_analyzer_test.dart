@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:popoling_core/contracts.dart' show ConfigValidator;
 import 'package:popoling_core/models.dart';
 import 'package:popoling_project/src/discovery/rule_project_analyzer.dart';
 import 'package:popoling_project/src/schema_config_validator.dart';
@@ -335,4 +336,81 @@ void main() {
     });
     expect(proc(await analyze(), 'backend').command, ['../gradlew', 'bootRun']);
   });
+
+  group('#315 검증에 걸려 뺀 항목', () {
+    const composeFiles = {
+      'docker-compose.yml': 'services:\n'
+          '  db:\n    image: mysql:8\n'
+          '  backend:\n    build: ./backend\n    ports: ["8080:8080"]\n    depends_on: [db]\n'
+          '  frontend:\n    build: ./frontend\n    ports: ["5173:5173"]\n    depends_on: [backend]\n',
+    };
+
+    /// 정해 둔 항목을 순환으로 걸리게 하고, 그 뒤 검증은 진짜 검증기가 한다.
+    Future<ProjectAnalysis> analyzeWith(Set<String> cyclic) =>
+        RuleProjectAnalyzer(_Flagging(cyclic), clock: () => DateTime(2026, 12, 9)).analyze(dir.path);
+
+    test('빠진 항목의 이름과 이유를 분석 결과에 남긴다', () async {
+      await writeFiles(dir, {...at38Files, ...composeFiles});
+      final a = await analyzeWith({'backend'});
+      expect(a.services.map((s) => s.id), ['db', 'frontend']);
+      expect([for (final s in a.skipped) (s.id, s.reason)], [('backend', '서로 기다리는 순환')]);
+    });
+
+    test('빠진 항목을 기다리던 의존은 함께 정리해 초안이 다시 검증에 걸리지 않는다', () async {
+      await writeFiles(dir, {...at38Files, ...composeFiles});
+      final a = await analyzeWith({'backend'});
+      expect(compose(a, 'frontend').dependsOn, isEmpty, reason: 'backend 를 기다리던 의존이 사라진다');
+      expect(compose(a, 'frontend').ports, [5173], reason: '나머지 설정은 그대로');
+      expect(const SchemaConfigValidator().validate(ProjectConfig(services: a.services)), isEmpty);
+    });
+
+    test('다른 항목을 기다리는 의존은 그대로 둔다', () async {
+      await writeFiles(dir, {...at38Files, ...composeFiles});
+      final a = await analyzeWith({'frontend'});
+      expect(a.services.map((s) => s.id), ['db', 'backend']);
+      expect(compose(a, 'backend').dependsOn, ['db']);
+    });
+
+    test('실제로 순환하는 구성도 두 항목을 빼고 이유를 남긴다', () async {
+      await writeFiles(dir, {
+        ...at38Files,
+        'docker-compose.yml': 'services:\n'
+            '  db:\n    image: mysql:8\n'
+            '  backend:\n    build: ./backend\n    depends_on: [frontend]\n'
+            '  frontend:\n    build: ./frontend\n    depends_on: [backend]\n',
+      });
+      final a = await analyze();
+      expect(a.services.map((s) => s.id), ['db']);
+      expect({for (final s in a.skipped) s.id}, {'backend', 'frontend'});
+      expect(a.skipped.every((s) => s.reason == '서로 기다리는 순환'), isTrue);
+    });
+
+    test('아무것도 안 빠졌으면 skipped 는 비어 있고, 저장하고 읽어도 같다', () async {
+      await writeFiles(dir, at38Files);
+      final a = await analyze();
+      expect(a.skipped, isEmpty);
+      expect(a.toMap().containsKey('skipped'), isFalse, reason: '빈 칸은 저장하지 않는다(예전 파일과 같은 모양)');
+      final cyc = await analyzeWith({'backend'});
+      final back = ProjectAnalysis.fromMap(cyc.toMap());
+      expect([for (final s in back.skipped) (s.id, s.reason)], [for (final s in cyc.skipped) (s.id, s.reason)]);
+    });
+  });
+}
+
+/// 정해 둔 id 의 항목을 순환으로 걸린 것처럼 알리는 검증기. 한 번만 걸고 그 뒤에는 진짜 검증기로 본다.
+class _Flagging implements ConfigValidator {
+  _Flagging(this.cyclic);
+
+  final Set<String> cyclic;
+  var _first = true;
+
+  @override
+  List<ConfigIssue> validate(ProjectConfig config) {
+    if (!_first) return const SchemaConfigValidator().validate(config);
+    _first = false;
+    return [
+      for (final (i, s) in config.services.indexed)
+        if (cyclic.contains(s.id)) ConfigIssue(path: 'services[$i].dependsOn', message: '서로 기다려요'),
+    ];
+  }
 }

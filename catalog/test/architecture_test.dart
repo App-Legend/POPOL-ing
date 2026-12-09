@@ -154,14 +154,50 @@ void main() {
       expect(d.boxes.singleWhere((b) => b.id == 'part:backend').serviceIds, ['backend']);
     });
 
-    test('원격 항목과 어디에도 맞지 않는 항목은 상자를 만들지 않는다', () {
+    test('분석이 못 알아본 실행 항목도 이름만으로 상자를 두고, 원격 항목은 클라우드 상자(역할은 짐작하지 않는다)', () {
       const config = ProjectConfig(services: [
         RemoteService(id: 'storage', ready: HttpReady(url: 'https://example.com')),
-        ProcessService(id: 'docs', command: ['npm', 'start'], cwd: 'docs'),
+        ProcessService(id: 'docs', command: ['npm', 'start'], cwd: 'docs', ports: [4000]),
       ]);
       final d = buildArchitecture(_shop, config);
-      expect(d.boxes.where((b) => b.kind != ArchKind.user).length, 4);
-      expect(d.boxes.expand((b) => b.serviceIds), isEmpty);
+      expect(d.boxes.where((b) => b.kind != ArchKind.user).length, 6, reason: '분석 상자 4개 + 못 알아본 항목 2개');
+      final docs = d.boxes.singleWhere((b) => b.id == 'svc:docs');
+      expect((docs.kind, docs.column, docs.title, docs.place), (ArchKind.part, ArchColumn.server, 'docs', ArchPlace.local));
+      expect(docs.path, 'docs');
+      expect(docs.serviceIds, ['docs']);
+      expect(docs.ports, [4000]);
+      expect(docs.evidence.single.path, 'popoling.yaml');
+      final storage = d.boxes.singleWhere((b) => b.id == 'svc:storage');
+      expect((storage.kind, storage.column, storage.place), (ArchKind.external, ArchColumn.data, ArchPlace.cloud));
+      expect(storage.evidence.single.detail, isNot(contains('example.com')), reason: '원격 주소는 상자에 담지 않는다');
+    });
+
+    test('12/09 로그 탭 실행 흐름의 항목이 구조 탭에도 같은 이름으로 모두 나온다(분석이 폴더를 못 찾은 샘플)', () {
+      const config = ProjectConfig(services: [
+        ComposeService(id: 'db', file: './docker-compose.yml'),
+        ProcessService(id: 'api', command: ['node', 'server.js'], cwd: './api', ports: [3001], dependsOn: ['db']),
+        ProcessService(id: 'web', command: ['node', 'server.js'], cwd: './web', ports: [3000], dependsOn: ['api']),
+      ]);
+      final a = ProjectAnalysis(
+        databases: const [FoundThing(name: 'PostgreSQL', evidence: [Evidence(path: 'docker-compose.yml', detail: 'db: postgres:16')])],
+        analyzedAt: _at,
+      );
+      final d = buildArchitecture(a, config);
+      expect({for (final b in d.boxes) if (b.kind != ArchKind.user) b.serviceIds.join()}, {'db', 'api', 'web'});
+      expect(d.boxes.where((b) => b.id.startsWith('svc:')).map((b) => b.title), ['api', 'web']);
+      expect(d.arrows.where((x) => x.why == ArrowWhy.dependsOn).map((x) => (x.from, x.to)), [('svc:web', 'svc:api')], reason: '부분 → 부분만, DB 로는 긋지 않는다');
+    });
+
+    test('12/09 아직 확인 전이면 등록 분석의 실행 항목 초안으로 상자를 만들되 포트·상태는 붙이지 않는다', () {
+      final a = ProjectAnalysis(
+        services: const [ProcessService(id: 'api', command: ['node', 'a.js'], cwd: 'api', ports: [3001])],
+        analyzedAt: _at,
+      );
+      final d = buildArchitecture(a, null);
+      final api = d.boxes.singleWhere((b) => b.id == 'svc:api');
+      expect(api.serviceIds, isEmpty, reason: '실행 중이라는 표시를 하지 않는다');
+      expect(api.ports, isEmpty);
+      expect(api.evidence.single.path, '등록 분석 초안');
     });
   });
 
@@ -222,14 +258,14 @@ void main() {
       expect(buildArchitecture(a, null).arrows.where((a) => a.why == ArrowWhy.evidence).map((a) => (a.from, a.to)), [('part:server', 'db:PostgreSQL')]);
     });
 
-    test('dependsOn 의 양쪽이 같은 상자거나 한쪽이 상자에 없으면 긋지 않는다', () {
+    test('dependsOn 의 양쪽이 같은 상자면 긋지 않고, 이름만으로 둔 상자와는 긋는다', () {
       const config = ProjectConfig(services: [
         ProcessService(id: 'api', command: ['a'], cwd: 'backend'),
         ProcessService(id: 'worker', command: ['b'], cwd: 'backend', dependsOn: ['api']),
         ProcessService(id: 'docs', command: ['c'], cwd: 'docs', dependsOn: ['api']),
       ]);
       final a = ProjectAnalysis(parts: [_part('backend', PartRole.backend, const [], 'backend/build.gradle')], analyzedAt: _at);
-      expect(buildArchitecture(a, config).arrows, isEmpty);
+      expect(buildArchitecture(a, config).arrows.map((x) => (x.from, x.to, x.why)), [('svc:docs', 'part:backend', ArrowWhy.dependsOn)]);
     });
   });
 
@@ -397,9 +433,12 @@ void main() {
     });
   });
 
-  test('분석 결과가 비어 있으면 상자도 화살표도 없다', () {
+  test('분석 결과가 비어 있어도 실행 항목은 상자로 나오고, 분석도 항목도 없으면 아무것도 없다', () {
     final d = buildArchitecture(ProjectAnalysis(analyzedAt: _at), _shopConfig);
-    expect(d.boxes, isEmpty);
-    expect(d.arrows, isEmpty);
+    expect(d.boxes.every((b) => b.id.startsWith('svc:')), isTrue, reason: '분석이 못 알아본 항목은 이름만으로 둔 상자');
+    expect(d.boxes.length, _shopConfig.services.length);
+    final empty = buildArchitecture(ProjectAnalysis(analyzedAt: _at), null);
+    expect(empty.boxes, isEmpty);
+    expect(empty.arrows, isEmpty);
   });
 }

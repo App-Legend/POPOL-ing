@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:popoling_core/contracts.dart' show AiProjectAnalyzer;
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/models.dart';
+import 'package:popoling_core/ui.dart' show RunnerLoader;
 import 'package:popoling_project/src/discovery/setup_controller.dart';
 import 'package:popoling_project/src/discovery/widgets/structure_panel.dart';
 
@@ -36,7 +40,7 @@ void main() {
     p = await repo.addProject('/p/shop');
   });
 
-  Future<void> pump(WidgetTester t, {FakeAiProjectAnalyzer? ai}) async {
+  Future<void> pump(WidgetTester t, {AiProjectAnalyzer? ai}) async {
     t.view.physicalSize = const Size(1280, 1200);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -55,6 +59,43 @@ void main() {
     expect(find.textContaining('AWS'), findsWidgets);
     expect(find.text('GET /api/orders'), findsOneWidget);
     expect(find.textContaining('API 2개 · 근거 backend/openapi.yaml'), findsOneWidget);
+  });
+
+  testWidgets('12/09 AI 로 더 파악하는 동안 버튼 자리에 로딩이 보이고, 끝나면 버튼이 돌아온다', (t) async {
+    await store.save(p.id, at38);
+    final ai = _SlowAi();
+    await pump(t, ai: ai);
+    await t.tap(find.text('AI로 더 파악하기'));
+    await t.pump();
+    expect(find.text('AI가 프로젝트를 읽고 있어요…'), findsOneWidget);
+    expect(find.byType(RunnerLoader), findsOneWidget);
+    expect(find.text('AI로 더 파악하기'), findsNothing, reason: '그동안 또 눌러 두 번 보내지 않게');
+    ai.gate.complete(null);
+    await t.pumpAndSettle();
+    expect(find.text('AI가 프로젝트를 읽고 있어요…'), findsNothing);
+    expect(find.text('AI로 더 파악하기'), findsOneWidget);
+    expect(ai.calls, 1);
+  });
+
+  testWidgets('#315 설정이 맞지 않아 뺀 항목이 있으면 이름과 이유를 알린다', (t) async {
+    await store.save(
+      p.id,
+      ProjectAnalysis(
+        stack: const ['Java'],
+        skipped: const [SkippedService(id: 'backend', reason: '서로 기다리는 순환'), SkippedService(id: 'frontend', reason: '서로 기다리는 순환')],
+        sources: const {AnalysisSource.rules},
+        analyzedAt: DateTime(2026, 12, 9),
+      ),
+    );
+    await pump(t);
+    expect(find.text('뺀 항목'), findsOneWidget);
+    expect(find.textContaining('자동으로 찾은 항목 중 2개는 설정이 맞지 않아 뺐어요: backend(서로 기다리는 순환), frontend(서로 기다리는 순환)'), findsOneWidget);
+  });
+
+  testWidgets('#315 뺀 항목이 없으면 "뺀 항목" 줄이 없다', (t) async {
+    await store.save(p.id, at38);
+    await pump(t);
+    expect(find.text('뺀 항목'), findsNothing);
   });
 
   testWidgets('API 가 없으면 안내 문구, ai 가 있으면 [AI로 더 파악하기]', (t) async {
@@ -80,4 +121,16 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('분석: 12/1 09:05'), findsOneWidget);
   });
+}
+
+/// 답이 올 때까지 기다리는 가짜 AI. [gate] 를 끝내면 그 결과로 돌아온다.
+class _SlowAi implements AiProjectAnalyzer {
+  final gate = Completer<ProjectAnalysis?>();
+  var calls = 0;
+
+  @override
+  Future<ProjectAnalysis?> analyze(BuildContext context, String folderPath, ProjectAnalysis base) {
+    calls++;
+    return gate.future;
+  }
 }

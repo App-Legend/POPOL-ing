@@ -59,6 +59,13 @@ void register(
       showActions: false,
     ),
     headline: (_, p) => AnalysisHeadline(project: p, store: app.read<ProjectAnalysisStore>()),
+    aiMore: (context, p) async {
+      final ai = _tryRead<AiProjectAnalyzer>(app);
+      final base = await app.read<ProjectAnalysisStore>().get(p.id);
+      if (ai == null || base == null || !context.mounted) return;
+      final r = await ai.analyze(context, p.folderPath, base);
+      if (r != null) await _setup(app).merge(p, r);
+    },
   ));
   app.route('/add-project', (_) {
     final home = homeFolder();
