@@ -225,7 +225,6 @@ class _CatalogScreenState extends State<CatalogScreen> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
               Text(projects == null ? '내 프로젝트' : '내 프로젝트  ${projects.length}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-              const Text("90일 넘게 실행하지 않은 프로젝트는 '오래됨'으로 표시돼요.", style: TextStyle(fontSize: 13.5, color: C.text2)),
             ]),
           ),
           if (projects != null && projects.isNotEmpty) Btn('프로젝트 추가', primary: true, icon: Icons.add, onPressed: _addProject),
@@ -260,9 +259,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final visible = visibleEntries(entries, query: _query, filter: _filter, sort: _sort, now: now);
     // 기술 스택 칩은 두지 않는다. 기술 이름은 검색 칸으로 찾는다(홈을 팀·개인·회사 섹션으로 보는 게 먼저라서).
     final filters = [CatalogFilter.all, CatalogFilter.running, CatalogFilter.stale];
-    final search = Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            SizedBox(
-              width: 230,
+    final searchField = SizedBox(
               height: 38,
               child: TextField(
                 key: const Key('catalog-search'),
@@ -270,8 +267,6 @@ class _CatalogScreenState extends State<CatalogScreen> {
                 onChanged: (v) => setState(() => _query = v),
                 style: const TextStyle(fontSize: 13.5),
                 decoration: const InputDecoration(
-                  hintText: '이름·설명·기술로 찾기',
-                  hintStyle: TextStyle(fontSize: 13.5, color: C.muted),
                   prefixIcon: Icon(Icons.search, size: 16, color: C.muted),
                   isDense: true,
                   filled: true,
@@ -281,11 +276,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: C.primary), borderRadius: BorderRadius.all(Radius.circular(8))),
                 ),
               ),
-            ),
-            for (final f in filters) _filterChip(f),
-          ]);
+            );
+    final chips = [for (final f in filters) _filterChip(f)];
     final sort = Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
-          const Text('정렬', style: TextStyle(fontSize: 13, color: C.muted)),
           Container(
             height: 38,
             padding: const EdgeInsets.only(left: 12, right: 6),
@@ -304,17 +297,23 @@ class _CatalogScreenState extends State<CatalogScreen> {
           _viewToggle(),
         ]);
     return [
-      // 좁은 창에서는 정렬을 아래 줄로 내린다. 옆에 두면 필터 칸이 좁아져 칩이 한 줄에 하나씩 쌓인다(#87·#99).
+      // 정렬은 늘 필터 칩과 같은 줄에 둔다(#226). 자리가 모자라면 검색칸이 먼저 줄고(최소 110), 그래도 모자라면 칩이 줄바꿈된다.
+      // 넓을 때는 정렬이 오른쪽 끝에 붙는다.
       LayoutBuilder(
-        builder: (context, box) => box.maxWidth < 640
-            ? Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [search, sort])
-            : Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [Expanded(child: search), sort]),
+        builder: (context, box) => box.maxWidth < 560
+            ? Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                searchField,
+                Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [...chips, sort]),
+              ])
+            : Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                Flexible(child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 110, maxWidth: 230), child: searchField)),
+                ...chips,
+                const Spacer(),
+                sort,
+              ]),
       ),
       if (visible.isEmpty)
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 48),
-          child: Center(child: Text('조건에 맞는 프로젝트가 없어요. 검색어나 필터를 바꿔 보세요.', style: TextStyle(fontSize: 14, color: C.muted))),
-        )
+        _emptyResult()
       else
         ..._sections(visible, now),
     ];
@@ -429,6 +428,28 @@ class _CatalogScreenState extends State<CatalogScreen> {
       labelPadding: const EdgeInsets.symmetric(horizontal: 6),
       shape: StadiumBorder(side: BorderSide(color: on ? const Color(0xFFD9E2FF) : C.border)),
       onSelected: (_) => setState(() => _filter = f),
+    );
+  }
+
+  /// 보이는 프로젝트가 없을 때. 검색어 없이 [오래됨]·[실행 중]만 눌렀으면 그 이유를 마스코트와 함께 한 줄로 알린다.
+  Widget _emptyResult() {
+    final (MascotPose, String)? why = _query.trim().isNotEmpty
+        ? null
+        : _filter == CatalogFilter.stale
+            ? (MascotPose.running, '90일 넘게 실행하지 않은 프로젝트가 없어요')
+            : _filter == CatalogFilter.running
+                ? (MascotPose.resting, '지금 실행 중인 프로젝트가 없어요')
+                : null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 48),
+      child: Center(
+        child: why == null
+            ? const Text('조건에 맞는 프로젝트가 없어요. 검색어나 필터를 바꿔 보세요.', style: TextStyle(fontSize: 14, color: C.muted))
+            : Column(spacing: 12, children: [
+                Mascot(why.$1, size: 80, plain: true),
+                Text(why.$2, style: const TextStyle(fontSize: 15, color: C.text2)),
+              ]),
+      ),
     );
   }
 

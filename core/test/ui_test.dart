@@ -278,6 +278,17 @@ void main() {
     expect(find.text('멈춤'), findsOneWidget);
   });
 
+  testWidgets('SimpleTable: 창 960의 본문 폭(631)에서도 마지막 열이 잘리지 않고 다 보인다 (#226)', (tester) async {
+    await tester.pumpWidget(_host(const SizedBox(
+      width: 631,
+      child: SimpleTable(minWidth: 600, columns: ['상태', '포트', '쓰는 항목', '지금 쓰는 곳'], rows: [
+        [Text('정상'), Text('8080'), Text('vllm'), Text('이 프로젝트의 vllm')],
+      ]),
+    )));
+    expect(tester.takeException(), isNull);
+    expect(tester.getRect(find.text('이 프로젝트의 vllm')).right, lessThanOrEqualTo(631));
+  });
+
   testWidgets('Notice: 안내 문구와 오른쪽 요소가 보인다', (tester) async {
     await tester.pumpWidget(_host(const Notice(
       bg: Color(0xFFFFF3D6),
