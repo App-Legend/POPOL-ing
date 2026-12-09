@@ -113,6 +113,41 @@ void main() {
       return result;
     }
 
+    testWidgets('#225: 보낼 파일에 .env 값이 섞여 있으면 그 줄을 가려 보내고, 숫자 같은 뻔한 값은 가리지 않는다', (tester) async {
+      final envScan = FakeProjectScan(repo, reports: {
+        'shop': ScanReport(projectId: 'shop', scannedAt: now, filesToSend: const [
+          ScanFile(path: 'api/db.js', text: 'const pw = "s3cret-from-env";\napp.listen(3000);', reason: ScanFileReason.entry),
+        ]),
+      });
+      final llm = FakeLlmClient(reply: reply);
+      final ai = GeminiProjectAnalyzer(
+        client: llm,
+        projects: repo,
+        scan: envScan,
+        clock: () => now,
+        readText: (_) async => null,
+        envSecrets: FakeProjectSecrets(repo, values: {
+          'shop': {'s3cret-from-env', '3000'},
+        }),
+      );
+      await tester.pumpWidget(MaterialApp(
+        theme: buildTheme(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(onPressed: () => ai.analyze(context, folder, base()), child: const Text('AI로 파악하기')),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('AI로 파악하기'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('보내기'));
+      await tester.pumpAndSettle();
+      expect(llm.sent, hasLength(1));
+      expect(llm.sent.single, isNot(contains('s3cret-from-env')));
+      expect(llm.sent.single, contains('[가린 비밀값 1곳] api/db.js:1'));
+      expect(llm.sent.single, contains('app.listen(3000);')); // PORT 같은 값까지 가리면 AI 가 코드를 못 읽는다
+    });
+
     testWidgets('AT-39: 확인 창에 보낼 파일·가린 곳이 먼저 보이고, [보내기] 전에는 0건', (tester) async {
       final llm = FakeLlmClient(reply: reply);
       final result = await run(tester, analyzer(llm), send: true);

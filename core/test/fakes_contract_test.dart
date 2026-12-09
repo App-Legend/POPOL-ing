@@ -79,6 +79,17 @@ void main() {
         ));
   });
 
+  group('FakeProjectSecrets', () {
+    projectSecretsContract(() async => ProjectSecretsFixture(
+          secrets: FakeProjectSecrets(FakeProjectRepository.withSamples(), values: {
+            'my-team-project': {'hunter2-db-password'},
+          }),
+          projectId: 'my-team-project',
+          values: {'hunter2-db-password'},
+          noEnvProjectId: 'popoling',
+        ));
+  });
+
   group('FakePortProbe', () {
     portProbeContract(() async => PortProbeFixture(
           probe: FakePortProbe(inUse: [const PortInUse(8080, pid: 4321, processName: 'java')]),
