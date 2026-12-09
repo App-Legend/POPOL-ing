@@ -47,7 +47,7 @@ class DockerItemLauncher implements ItemLauncher {
       case RemoteService():
         return _checkRemote(project, service);
       case ComposeService():
-        final c = await _compose(project, service);
+        final c = await _compose(project, service, refreshVolumes: true);
         final outside = await _beforeUp(c);
         if (outside.isNotEmpty) return ComposeStatus(const [], outside: outside);
         await c.run(['up', '-d', ...service.services], action: '시작하지');
@@ -100,7 +100,7 @@ class DockerItemLauncher implements ItemLauncher {
   @override
   Future<LaunchStatus> rebuildAndStart(String projectId, ComposeService service) async {
     final project = await _projects().getProject(projectId);
-    final c = await _compose(project, service);
+    final c = await _compose(project, service, refreshVolumes: true);
     final outside = await _beforeUp(c);
     if (outside.isNotEmpty) {
       final names = outside.map((o) => o.name).join(', ');
@@ -311,11 +311,11 @@ class DockerItemLauncher implements ItemLauncher {
   static const _alive = {ContainerState.running, ContainerState.restarting, ContainerState.paused};
 
   /// Docker 가 켜져 있는지 확인하고, 이 항목의 compose 명령 앞부분을 만든다.
-  Future<_Compose> _compose(Project project, ComposeService service) async {
+  Future<_Compose> _compose(Project project, ComposeService service, {bool refreshVolumes = false}) async {
     if (!await _docker.daemonRunning()) throw DockerNotRunningException();
     final file = _composeFile(project, service);
     // 터미널에서 쓰던 DB 데이터가 보이게 볼륨 이름을 터미널과 같게 맞춘다. 내용이 없으면(''/null) 덮어쓰지 않는다.
-    final override = await volumeOverrideFile(_docker, composeFile: file, folder: project.folderPath, projectId: project.id);
+    final override = await volumeOverrideFile(_docker, composeFile: file, folder: project.folderPath, projectId: project.id, refresh: refreshVolumes);
     return _Compose(_docker, project, service, file, override: override);
   }
 
