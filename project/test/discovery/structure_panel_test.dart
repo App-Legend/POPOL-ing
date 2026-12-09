@@ -77,6 +77,27 @@ void main() {
     expect(ai.calls, 1);
   });
 
+  testWidgets('#315 설정이 맞지 않아 뺀 항목이 있으면 이름과 이유를 알린다', (t) async {
+    await store.save(
+      p.id,
+      ProjectAnalysis(
+        stack: const ['Java'],
+        skipped: const [SkippedService(id: 'backend', reason: '서로 기다리는 순환'), SkippedService(id: 'frontend', reason: '서로 기다리는 순환')],
+        sources: const {AnalysisSource.rules},
+        analyzedAt: DateTime(2026, 12, 9),
+      ),
+    );
+    await pump(t);
+    expect(find.text('뺀 항목'), findsOneWidget);
+    expect(find.textContaining('자동으로 찾은 항목 중 2개는 설정이 맞지 않아 뺐어요: backend(서로 기다리는 순환), frontend(서로 기다리는 순환)'), findsOneWidget);
+  });
+
+  testWidgets('#315 뺀 항목이 없으면 "뺀 항목" 줄이 없다', (t) async {
+    await store.save(p.id, at38);
+    await pump(t);
+    expect(find.text('뺀 항목'), findsNothing);
+  });
+
   testWidgets('API 가 없으면 안내 문구, ai 가 있으면 [AI로 더 파악하기]', (t) async {
     await store.save(p.id, ProjectAnalysis(stack: const ['Node.js'], analyzedAt: DateTime(2026)));
     await pump(t, ai: FakeAiProjectAnalyzer());

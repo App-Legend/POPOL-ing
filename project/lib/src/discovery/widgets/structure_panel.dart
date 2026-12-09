@@ -5,6 +5,7 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
 import '../setup_controller.dart';
+import '../skipped_note.dart';
 import 'ai_busy.dart';
 
 /// 설정 탭 맨 위 "프로젝트 구조" 패널(FR-23). 구성·DB·외부 연결·API 를 근거와 함께 보여 준다.
@@ -125,6 +126,7 @@ class _StructurePanelState extends State<StructurePanel> {
       child: KeyValues([
         ('구성', a.parts.isEmpty ? none : lines([for (final p in a.parts) '${_role(p.role)} · ${_folder(p.path)} · ${p.stack.join(', ')} · 근거 ${p.evidence}'])),
         ('DB', a.databases.isEmpty ? none : lines([for (final d in a.databases) found(d)])),
+        if (skippedNote(a) case final note?) ('뺀 항목', Text(note, style: small)),
         (
           '외부 연결',
           a.externals.isEmpty

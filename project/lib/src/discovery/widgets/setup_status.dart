@@ -5,6 +5,7 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
 import '../setup_controller.dart';
+import '../skipped_note.dart';
 import 'ai_busy.dart';
 import 'confirm_services_dialog.dart';
 
@@ -84,6 +85,7 @@ class _SetupStatusState extends State<SetupStatus> {
             NotFound(:final analysis) => column([
                 const StatusChip('실행 방법 못 찾음', C.idle),
                 headline(analysis),
+                if (skippedNote(analysis, fix: '[직접 적기]로 고칠 수 있어요.') case final note?) Text(note, style: small),
                 // 빈 폴더로 등록한 뒤 코드를 넣으면 저장된 '못 찾음' 이 그대로라, 다시 분석하는 길이 필요하다(#217)
                 Text(
                   // index.html 은 실행할 서버가 없는 정적 웹 페이지다. 이미 코드가 있어 '나중에 넣었다면' 안내는 맞지 않다.
