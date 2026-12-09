@@ -48,6 +48,35 @@ void main() {
     expect(find.text('실행 방법 확인'), findsOneWidget);
   });
 
+  testWidgets('#315 뺀 항목이 있으면 확인 창에 이름과 이유가 보이고, 없으면 안 보인다', (t) async {
+    analyzer.byFolder[folder.path] = ProjectAnalysis(
+      stack: const ['React'],
+      services: const [ProcessService(id: 'web', command: ['npm', 'run', 'dev'], ports: [5173])],
+      skipped: const [SkippedService(id: 'api', reason: '서로 기다리는 순환')],
+      sources: const {AnalysisSource.rules},
+      analyzedAt: DateTime(2026, 12, 9),
+    );
+    await pump(t);
+    await t.pumpAndSettle();
+    await t.tap(find.text('실행 방법 확인'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('자동으로 찾은 항목 중 1개는 설정이 맞지 않아 뺐어요: api(서로 기다리는 순환)'), findsOneWidget);
+    expect(find.textContaining('규칙으로 찾았어요'), findsOneWidget);
+  });
+
+  testWidgets('#315 실행 항목이 전부 빠져 못 찾음이면 카드에 이유와 [직접 적기] 안내가 보인다', (t) async {
+    analyzer.byFolder[folder.path] = ProjectAnalysis(
+      stack: const ['React'],
+      skipped: const [SkippedService(id: 'web', reason: '이름이 같은 항목이 있음')],
+      sources: const {AnalysisSource.rules},
+      analyzedAt: DateTime(2026, 12, 9),
+    );
+    await pump(t);
+    await t.pumpAndSettle();
+    expect(find.text('실행 방법 못 찾음'), findsOneWidget);
+    expect(find.textContaining('web(이름이 같은 항목이 있음). [직접 적기]로 고칠 수 있어요.'), findsOneWidget);
+  });
+
   testWidgets('[실행 방법 확인] → 창에 명령 목록, [취소] 하면 저장 안 됨', (t) async {
     await pump(t);
     await t.pumpAndSettle();
