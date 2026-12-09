@@ -57,6 +57,33 @@ class _StructurePanelState extends State<StructurePanel> {
     if (r != null) await widget.controller.merge(widget.project, r);
   }
 
+  /// 외부 서버 하나에 [확인할 주소]를 더한다. 이름은 서비스 이름으로 미리 채운다. 저장만 하고 검사는 헬스체크 탭에서 한다.
+  Future<void> _addCheck(String service) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    void say(String m) => messenger?.showSnackBar(SnackBar(content: Text(m)));
+    final Project project;
+    try {
+      project = await widget.controller.projects.getProject(widget.project.id);
+    } catch (_) {
+      say('프로젝트를 찾지 못했어요');
+      return;
+    }
+    if (!mounted) return;
+    if (project.configIssues.isNotEmpty) {
+      say('설정 파일(popoling.yaml)에 고칠 곳이 있어 저장할 수 없어요');
+      return;
+    }
+    final config = project.config ?? const ProjectConfig();
+    final check = await showAddCheckDialog(context, suggestedName: service, takenNames: {for (final c in config.checks) c.name});
+    if (check == null) return;
+    try {
+      await widget.controller.projects.updateProject(project.copyWith(config: config.copyWith(checks: [...config.checks, check])));
+      say('${check.name} 주소를 저장했어요. 헬스체크에서 [다시 검사]를 눌러 확인해 주세요');
+    } catch (_) {
+      say('검사할 주소를 저장하지 못했어요');
+    }
+  }
+
   static String _two(int n) => n.toString().padLeft(2, '0');
   static String _when(DateTime t) => '${t.month}/${t.day} ${_two(t.hour)}:${_two(t.minute)}';
   static String _role(PartRole r) => switch (r) { PartRole.frontend => '프론트엔드', PartRole.backend => '백엔드', PartRole.app => '앱', PartRole.other => '기타' };
@@ -88,7 +115,18 @@ class _StructurePanelState extends State<StructurePanel> {
       child: KeyValues([
         ('구성', a.parts.isEmpty ? none : lines([for (final p in a.parts) '${_role(p.role)} · ${_folder(p.path)} · ${p.stack.join(', ')} · 근거 ${p.evidence}'])),
         ('DB', a.databases.isEmpty ? none : lines([for (final d in a.databases) found(d)])),
-        ('외부 연결', a.externals.isEmpty ? none : lines([for (final e in a.externals) found(e)])),
+        (
+          '외부 연결',
+          a.externals.isEmpty
+              ? none
+              : Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
+                  for (final e in a.externals)
+                    Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 10, runSpacing: 4, children: [
+                      Text(found(e), style: small),
+                      Btn('확인할 주소 추가', small: true, onPressed: () => _addCheck(e.name)),
+                    ]),
+                ]),
+        ),
         (
           'API',
           a.apis.isEmpty

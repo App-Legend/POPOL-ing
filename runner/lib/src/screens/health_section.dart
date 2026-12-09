@@ -5,7 +5,6 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/ui.dart';
 
-import 'add_check_dialog.dart';
 
 /// 로그 탭 아래 헬스체크(FR-10, 목업 v2 3번). [QaRunner] 계약만으로 그린다.
 ///
