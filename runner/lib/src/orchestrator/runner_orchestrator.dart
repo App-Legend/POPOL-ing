@@ -831,7 +831,23 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   @override
   Future<ItemResult> start(ItemRef item) async {
     final project = await _project(item.projectId);
-    return _up(project, _service(project, item.serviceId));
+    return _fixLastRun(await _up(project, _service(project, item.serviceId)));
+  }
+
+  /// 항목을 따로 켜서 성공했으면 마지막 전체 실행 기록의 그 항목도 성공으로 고친다.
+  /// 안 그러면 카드가 `실행 중`인데 `마지막 실행 · 실패`로 남는다. 시각은 그대로 둔다.
+  Future<ItemResult> _fixLastRun(ItemResult result) async {
+    if (result.outcome != ItemOutcome.ok) return result;
+    final last = await store.lastRun(result.item.projectId);
+    if (last == null || !last.items.any((r) => r.item == result.item && r.outcome != ItemOutcome.ok)) return result;
+    await store.saveRun(RunSummary(
+      projectId: last.projectId,
+      startedAt: last.startedAt,
+      finishedAt: last.finishedAt,
+      pull: last.pull,
+      items: [for (final r in last.items) r.item == result.item ? result : r],
+    ));
+    return result;
   }
 
   @override
@@ -839,7 +855,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     final project = await _project(item.projectId);
     final service = _service(project, item.serviceId);
     if (service is! ComposeService) return _fail(item, 'Docker 항목만 다시 빌드할 수 있어요.');
-    return _up(project, service, rebuild: true);
+    return _fixLastRun(await _up(project, service, rebuild: true));
   }
 
   @override
