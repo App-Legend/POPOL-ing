@@ -54,6 +54,15 @@ class SystemEnvChecker implements EnvChecker {
     'go': ['version'],
   };
 
+  /// 이 이름이 없으면 대신 시도할 이름. `python` 은 macOS 에서 `python3` 로만 설치돼 있는 경우가 많다.
+  static const _fallbacks = {'python': 'python3'};
+
+  /// 출력에서 읽은 버전. Java 8 까지는 `1.8.0_381` 처럼 앞에 `1.` 이 붙어서 떼어 낸다(그대로 두면 `>=8` 을 못 넘는다).
+  static String? _foundVersion(String cli, String text) {
+    final v = readVersion(text);
+    return cli == 'java' && v != null && v.startsWith('1.') ? v.substring(2) : v;
+  }
+
   @override
   Future<List<EnvCheckResult>> check(List<Requirement> requires) async =>
       List.unmodifiable(await Future.wait([for (final r in requires) _check(r)]));
@@ -71,26 +80,32 @@ class SystemEnvChecker implements EnvChecker {
   }
 
   Future<EnvCheckResult> _cli(CliRequirement r) async {
+    // 실제로 실행한 명령. python 은 맥·리눅스에서 python3 로만 있을 수 있다.
+    var ran = r.cli;
     EnvCheckResult result(EnvStatus status, {String? found, String? message}) => EnvCheckResult(
           requirement: r,
           status: status,
           foundVersion: found,
           message: message,
-          installPath: status == EnvStatus.notInstalled ? null : _where(r.cli),
+          installPath: status == EnvStatus.notInstalled ? null : _where(ran),
         );
     final cli = r.cli;
 
     if (!_safeName.hasMatch(cli) || cli.startsWith('.')) {
       return result(EnvStatus.checkFailed, message: '명령 이름에는 영문·숫자·. - _ 만 쓸 수 있어요: "$cli"');
     }
-    final output = await _call(cli, _versionArgs[cli] ?? const ['--version'], limit: cliTimeout);
+    var output = await _call(cli, _versionArgs[cli] ?? const ['--version'], limit: cliTimeout);
+    if (output is _NotFound && _fallbacks[cli] != null) {
+      ran = _fallbacks[cli]!;
+      output = await _call(ran, _versionArgs[cli] ?? const ['--version'], limit: cliTimeout);
+    }
     switch (output) {
       case _NotFound():
         return result(EnvStatus.notInstalled, message: '$cli 명령을 찾을 수 없어요. 설치했다면 PATH 에 들어 있는지 확인해 주세요.');
       case _Failed(:final message):
         return result(EnvStatus.checkFailed, message: message);
       case _Output(:final text, :final exitCode):
-        final found = readVersion(text);
+        final found = _foundVersion(cli, text);
         // 실패로 끝났고 버전도 없으면 설치됐다고 볼 수 없다(예: Java 가 없는 macOS 의 /usr/bin/java).
         if (exitCode != 0 && found == null) {
           final said = text.split('\n').map((l) => l.trim()).firstWhere((l) => l.isNotEmpty, orElse: () => '');

@@ -11,6 +11,7 @@ import 'package:popoling_core/contracts.dart';
 import 'src/env/env_snapshot.dart';
 import 'src/env/system_env_checker.dart';
 import 'src/env/system_env_diff.dart';
+import 'src/env/tool_finder.dart';
 import 'src/fix/running_fixes.dart';
 import 'src/scan/system_project_scan.dart';
 import 'src/port_owner/docker_holder.dart';
@@ -63,6 +64,7 @@ void register(AppRegistry app) {
       recorded: envDiff.recorded,
       fixes: fixes,
       docker: dockerHolder,
+      toolFinder: const ToolFinder(),
       onProblems: (n) => problems.add((projectId, n)),
     ),
     badge: (projectId) => envProblemCount(
