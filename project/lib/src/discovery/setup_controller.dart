@@ -90,6 +90,7 @@ class SetupController extends ChangeNotifier {
       externals: rules.externals.isEmpty ? previous.externals : rules.externals,
       apis: [...rules.apis, for (final r in previous.apis) if (apiSeen.add('${r.method} ${r.path}')) r],
       services: rules.services.isEmpty ? previous.services : rules.services,
+      skipped: rules.services.isEmpty ? previous.skipped : rules.skipped,
       requires: rules.requires.isEmpty ? previous.requires : rules.requires,
       sources: {...rules.sources, ...previous.sources},
       analyzedAt: rules.analyzedAt,
