@@ -337,7 +337,7 @@ class _EnvTabState extends State<EnvTab> {
     final finder = widget.toolFinder;
     if (config == null || finder == null) return const [];
     try {
-      final have = {for (final r in config.requires) if (r is CliRequirement) r.cli};
+      final have = {for (final r in config.requires) requirementName(r)};
       return [for (final t in await finder.find(folder)) if (!have.contains(t.cli)) t];
     } catch (_) {
       return const [];
@@ -350,10 +350,10 @@ class _EnvTabState extends State<EnvTab> {
       final p = await widget.projects.getProject(widget.projectId);
       final c = p.config;
       if (c == null) return;
-      final have = {for (final r in c.requires) if (r is CliRequirement) r.cli};
+      final have = {for (final r in c.requires) requirementName(r)};
       final add = [for (final t in tools) if (!have.contains(t.cli)) t.requirement];
       if (add.isNotEmpty) await widget.projects.updateProject(p.copyWith(config: c.copyWith(requires: [...c.requires, ...add])));
-      _say(add.isEmpty ? '이미 들어 있어요' : '${add.map((r) => r.cli).join(', ')} 를 필요한 도구에 추가했어요');
+      _say(add.isEmpty ? '이미 들어 있어요' : '${add.map(requirementName).join(', ')} 를 필요한 도구에 추가했어요');
     } catch (_) {
       _say('도구를 추가하지 못했어요');
     }
@@ -605,10 +605,11 @@ class _EnvTabState extends State<EnvTab> {
                   rows: [
                     for (final t in tools)
                       [
-                        Text(switch (t.requirement) { CliRequirement(:final cli) => cli, DockerRequirement() => 'Docker' }, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        Text(switch (t.requirement) { CliRequirement(:final cli) => cli, DockerRequirement() => 'Docker', SdkRequirement(:final kind) => _sdkLabel(kind) }, style: const TextStyle(fontWeight: FontWeight.w600)),
                         Text(switch (t.requirement) {
                           CliRequirement(:final version) => version == null ? '설치돼 있으면 돼요' : versionLabel(version),
                           DockerRequirement() => '켜짐',
+                          SdkRequirement() => '설치돼 있으면 돼요',
                         }),
                         Text(_found(t), style: mono),
                         Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [
@@ -628,7 +629,9 @@ class _EnvTabState extends State<EnvTab> {
     );
   }
 
-  static String _toolName(EnvCheckResult t) => switch (t.requirement) { CliRequirement(:final cli) => cli, DockerRequirement() => 'docker' };
+  static String _toolName(EnvCheckResult t) => switch (t.requirement) { CliRequirement(:final cli) => cli, DockerRequirement() => 'docker', SdkRequirement(:final kind) => kind };
+
+  static String _sdkLabel(String kind) => kind == SdkRequirement.xcode ? 'Xcode' : 'Android SDK';
 
   /// 결과 칸 아래 [설치하기]·[버전 바꾸기](#88). 표에 없는 도구는 직접 설치 안내 한 줄.
   List<Widget> _fixCell(EnvCheckResult t) {

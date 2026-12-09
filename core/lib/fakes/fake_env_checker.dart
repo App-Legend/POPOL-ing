@@ -34,6 +34,12 @@ class FakeEnvChecker implements EnvChecker {
                 status: EnvStatus.daemonNotRunning,
                 message: 'Docker 가 꺼져 있어요. Docker Desktop 을 실행해 주세요.',
               );
+      case SdkRequirement(:final kind):
+        // [installed] 에 키트 이름(android·xcode)이 있으면 설치된 것으로 본다.
+        final sdk = installed[kind];
+        return sdk == null
+            ? EnvCheckResult(requirement: requirement, status: EnvStatus.notInstalled, message: '$kind 를 찾을 수 없어요.')
+            : EnvCheckResult(requirement: requirement, status: EnvStatus.passed, foundVersion: sdk);
       case CliRequirement(:final cli, :final version):
         final found = installed[cli];
         if (found == null) {

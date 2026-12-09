@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_checks/src/env/tool_finder.dart';
+import 'package:popoling_core/models.dart';
 
 void main() {
   late Directory temp;
@@ -16,7 +17,7 @@ void main() {
 
   Future<Map<String, FoundTool>> find() async => {for (final t in await const ToolFinder().find(temp.path)) t.cli: t};
 
-  String? versionOf(Map<String, FoundTool> m, String cli) => m[cli]?.requirement.version;
+  String? versionOf(Map<String, FoundTool> m, String cli) => (m[cli]?.requirement as CliRequirement?)?.version;
 
   group('범위 바꾸기(normalizeRange)', () {
     const cases = {
@@ -178,10 +179,10 @@ void main() {
       expect(m['go']!.evidence, 'api/go.mod 의 go 줄');
     });
 
-    test('Flutter 의 android·ios 폴더와 node_modules 는 보지 않는다', () async {
+    test('Flutter 의 android·ios 폴더와 node_modules 는 보지 않는다(Android SDK 제안만 나온다)', () async {
       await write('android/build.gradle', 'sourceCompatibility = JavaVersion.VERSION_17');
       await write('node_modules/x/package.json', '{}');
-      expect(await find(), isEmpty);
+      expect((await find()).keys, ['android']);
     });
 
     test('Compose 가 빌드하는 폴더(Dockerfile)의 도구는 제안하지 않는다', () async {
@@ -198,7 +199,7 @@ void main() {
       await write('b/package.json', '{"engines":{"node":">=20"}}');
       final all = await const ToolFinder().find(temp.path);
       expect(all.where((t) => t.cli == 'node'), hasLength(1));
-      expect(all.firstWhere((t) => t.cli == 'node').requirement.version, '>=20');
+      expect((all.firstWhere((t) => t.cli == 'node').requirement as CliRequirement).version, '>=20');
     });
 
     test('없는 폴더·빈 폴더는 빈 목록', () async {

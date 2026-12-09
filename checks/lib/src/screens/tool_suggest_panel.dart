@@ -44,8 +44,8 @@ class _ToolSuggestPanelState extends State<ToolSuggestPanel> {
         rows: [
           for (final t in found)
             [
-              Text(t.cli, style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text(t.requirement.version == null ? '설치돼 있으면 돼요' : versionLabel(t.requirement.version!)),
+              Text(t.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text(t.version == null ? '설치돼 있으면 돼요' : versionLabel(t.version!)),
               Text(t.evidence, style: const TextStyle(fontSize: 12.5, color: C.muted)),
               Btn(_adding.contains(t.cli) ? '추가 중…' : '추가', key: ValueKey('tool-add-${t.cli}'), small: true, onPressed: busy ? null : () => _add([t])),
             ],

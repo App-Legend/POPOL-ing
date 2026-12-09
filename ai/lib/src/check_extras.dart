@@ -121,6 +121,7 @@ class CheckExtrasBuilder {
     final (name, wanted) = switch (r.requirement) {
       CliRequirement(:final cli, :final version) => (cli, version),
       DockerRequirement() => ('docker', null),
+      SdkRequirement(:final kind) => (kind, null),
     };
     return switch (r.status) {
       EnvStatus.passed => '$name ${r.foundVersion ?? '있음'}',

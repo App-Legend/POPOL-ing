@@ -14,6 +14,8 @@ void main() {
       expect(envProblemText(r(const DockerRequirement(), EnvStatus.notInstalled)), 'Docker 설치 안 됨');
       expect(envProblemText(r(const CliRequirement('java'), EnvStatus.checkFailed)), 'java 버전을 읽지 못했어요');
       expect(envProblemText(r(const CliRequirement('node', version: '20.x'), EnvStatus.versionMismatch, found: '22.3.0')), 'node 20.x 필요, 지금 22.3.0');
+      expect(envProblemText(r(const SdkRequirement(SdkRequirement.android), EnvStatus.notInstalled)), 'Android SDK 설치 안 됨');
+      expect(envProblemText(r(const SdkRequirement(SdkRequirement.xcode), EnvStatus.notInstalled)), 'Xcode 설치 안 됨');
     });
   });
 
