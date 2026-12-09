@@ -132,7 +132,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       _requestFailed.remove(p.id);
     });
     String? problem;
-    var cancelled = false; // 명령 확인 [취소] 또는 [시작 취소]
+    var cancelled = false; // 명령 확인 [취소] 또는 켜는 중 [전체 종료]
     try {
       final summary = stop
           ? await widget.runner.stopAll(p.id)
@@ -156,10 +156,15 @@ class _CatalogScreenState extends State<CatalogScreen> {
     }
   }
 
-  /// [시작 취소]: 이번 전체 실행이 시작한 항목까지 멈춘다. 프로젝트 화면의 같은 버튼과 같은 동작이다.
-  Future<void> _cancelRun(Project p, RunControl control) async {
+  /// 켜는 중에 누른 [전체 종료]: 이미 켠 항목까지 모두 멈추고 시작을 끝낸다. 시작 쪽 요청은 취소로 알린다.
+  Future<void> _stopWhileStarting(Project p) async {
     _cancelRequested.add(p.id);
-    await control.cancelRun(p.id);
+    try {
+      await widget.runner.stopAll(p.id);
+    } catch (e) {
+      _cancelRequested.remove(p.id);
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('${p.name}: ${e is PopolingException ? '멈추지 못했어요. ${e.message}' : '멈추지 못했어요.'}')));
+    }
   }
 
   /// 오래된 프로젝트 [실행 점검]: 환경 점검 → 전체 실행 → 헬스체크. 통과하면 알림, 아니면 카드에 한 줄.
@@ -267,9 +272,6 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   hintText: '이름·설명·기술로 찾기',
                   hintStyle: TextStyle(fontSize: 13.5, color: C.muted),
                   prefixIcon: Icon(Icons.search, size: 16, color: C.muted),
-                  // 버튼 옆에 단축키를 함께 보여 준다(기획서 §9 공통 틀). macOS 는 Cmd K 도 된다.
-                  suffixIcon: Padding(padding: EdgeInsets.only(right: 10), child: Text('Ctrl K', style: TextStyle(fontSize: 11.5, color: C.muted))),
-                  suffixIconConstraints: BoxConstraints(minWidth: 0, minHeight: 0),
                   isDense: true,
                   filled: true,
                   fillColor: C.surface,
@@ -622,8 +624,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final canCheck = widget.env != null && widget.qa != null;
     return switch (_busy[p.id]) {
       true => const Btn('멈추는 중…', onPressed: null),
-      false when widget.runner is RunControl => Btn('시작 취소', onPressed: () => _cancelRun(p, widget.runner as RunControl)),
-      false => const Btn('시작하는 중…', onPressed: null),
+      false => Btn('전체 종료', onPressed: () => _stopWhileStarting(p)),
       null when running => Btn('전체 종료', onPressed: () => _runAll(p, stop: true)),
       null when stale && canCheck => Btn('실행 점검', onPressed: () => _staleCheck(p)),
       null => Btn('전체 실행', onPressed: () => _runAll(p, stop: false)),
