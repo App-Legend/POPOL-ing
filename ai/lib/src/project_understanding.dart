@@ -243,6 +243,7 @@ ProjectAnalysis mergeUnderstanding(ProjectAnalysis base, AiUnderstanding ai, Dat
     externals: things(base.externals, ai.externals),
     apis: [...base.apis, for (final r in ai.apis) if (apiSeen.add('${r.method} ${r.path}')) r],
     services: services,
+    skipped: base.services.isNotEmpty ? base.skipped : const [], // AI 가 새로 준 실행 항목이면 규칙이 뺀 항목 안내는 맞지 않는다
     requires: requirementsFor(services),
     sources: {...base.sources, AnalysisSource.ai},
     analyzedAt: at,
