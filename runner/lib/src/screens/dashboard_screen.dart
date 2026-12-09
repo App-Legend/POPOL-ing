@@ -19,7 +19,6 @@ import 'health_section.dart';
 import 'item_log_view.dart';
 import '../github/open_url.dart';
 import 'item_status.dart';
-import 'project_summary.dart';
 import 'run_flow.dart';
 
 /// 3. 프로젝트 화면(목업 v2): 머리·알림 줄·실행 흐름·탭. 카탈로그의 [열기]가 `arguments` 로 프로젝트 ID 를 넘긴다.
