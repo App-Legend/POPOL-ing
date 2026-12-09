@@ -55,6 +55,9 @@ class TitleBarAction extends StatelessWidget {
   }
 }
 
+/// 오른쪽 패널(운동장·파일·사용량)이 함께 쓰는 폭. 운동장에서 끌어 정한 값이다.
+final sidePanelWidth = ValueNotifier<double>(300);
+
 /// 화면 맨 오른쪽의 좁은 검은 띠. 옆 패널(운동장·파일)을 펼쳐도 남는다. 맨 위는 [TitleBarAction](사용량).
 class SideStrip extends StatelessWidget {
   const SideStrip({super.key, required this.children});
@@ -76,7 +79,10 @@ class SideStrip extends StatelessWidget {
       valueListenable: scope.panel,
       builder: (_, panel, _) => panel == null
           ? strip
-          : Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [SizedBox(width: 340, child: panel), strip]),
+          : Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              ValueListenableBuilder(valueListenable: sidePanelWidth, builder: (_, width, _) => SizedBox(width: width, child: panel)),
+              strip,
+            ]),
     );
   }
 }
