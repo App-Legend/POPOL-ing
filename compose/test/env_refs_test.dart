@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_compose/src/docker_cli.dart';
 import 'package:popoling_compose/src/docker_item_launcher.dart';
-import 'package:popoling_compose/src/env_refs.dart';
+import 'package:popoling_core/env_refs.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/models.dart';
 

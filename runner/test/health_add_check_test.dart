@@ -54,6 +54,22 @@ void main() {
     expect(find.text('결제 API'), findsOneWidget, reason: '저장한 뒤 다시 검사해 표에 나온다');
   });
 
+  testWidgets('주소 칸 아래에 토큰은 \${이름}으로 적으라는 안내가 있고, \${이름} 주소도 저장된다', (tester) async {
+    await openAndCheck(tester);
+    await tester.tap(find.text('검사할 주소 추가').first);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('check-env-hint')), findsOneWidget);
+    expect(find.textContaining('.env'), findsWidgets);
+
+    await tester.enterText(find.byKey(const ValueKey('check-name')), '외부 API');
+    await tester.enterText(find.byKey(const ValueKey('check-url')), r'https://api.example.com/health?token=${API_TOKEN}');
+    await tester.tap(find.text('저장'));
+    await tester.pumpAndSettle();
+
+    expect((await checksOf(_id)).last.url, r'https://api.example.com/health?token=${API_TOKEN}');
+  });
+
   testWidgets('"설정 필요" 줄에서 열면 그 검사에 포트를 채운다', (tester) async {
     await openAndCheck(tester);
     await tester.tap(find.byKey(const ValueKey('fill-관리자 페이지')));
