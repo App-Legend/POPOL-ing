@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:popoling_core/contracts.dart' show AiProjectAnalyzer;
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/models.dart';
 import 'package:popoling_project/src/discovery/setup_controller.dart';
@@ -33,7 +35,7 @@ void main() {
   });
   tearDown(() => folder.deleteSync(recursive: true));
 
-  Future<void> pump(WidgetTester t, {FakeAiProjectAnalyzer? ai, VoidCallback? onEdit, bool showActions = true}) async {
+  Future<void> pump(WidgetTester t, {AiProjectAnalyzer? ai, VoidCallback? onEdit, bool showActions = true}) async {
     await t.pumpWidget(MaterialApp(
       home: Scaffold(body: SetupStatus(project: p, controller: c, ai: ai, onEdit: onEdit ?? () {}, showActions: showActions)),
     ));
@@ -46,6 +48,21 @@ void main() {
     expect(find.text('실행 방법 확인 필요'), findsOneWidget);
     expect(find.text('React · MySQL'), findsOneWidget);
     expect(find.text('실행 방법 확인'), findsOneWidget);
+  });
+
+  testWidgets('12/09 실행 방법을 못 찾아 AI 로 파악하는 동안 로딩이 보이고 끝나면 버튼이 돌아온다', (t) async {
+    analyzer.byFolder[folder.path] = ProjectAnalysis(stack: const ['React'], sources: const {AnalysisSource.rules}, analyzedAt: DateTime(2026, 12, 9));
+    final gate = Completer<ProjectAnalysis?>();
+    await pump(t, ai: _GatedAi(gate));
+    await t.pumpAndSettle();
+    await t.tap(find.text('AI로 파악하기'));
+    await t.pump();
+    expect(find.text('AI가 프로젝트를 읽고 있어요…'), findsOneWidget);
+    expect(find.text('AI로 파악하기'), findsNothing);
+    gate.complete(null);
+    await t.pumpAndSettle();
+    expect(find.text('AI가 프로젝트를 읽고 있어요…'), findsNothing);
+    expect(find.text('AI로 파악하기'), findsOneWidget);
   });
 
   testWidgets('[실행 방법 확인] → 창에 명령 목록, [취소] 하면 저장 안 됨', (t) async {
@@ -178,4 +195,14 @@ void main() {
     expect(find.text('API 1개'), findsOneWidget);
     expect(find.text('React'), findsNothing, reason: '스택은 머리 뱃지에 이미 있다');
   });
+}
+
+/// 답이 올 때까지 기다리는 가짜 AI.
+class _GatedAi implements AiProjectAnalyzer {
+  _GatedAi(this.gate);
+
+  final Completer<ProjectAnalysis?> gate;
+
+  @override
+  Future<ProjectAnalysis?> analyze(BuildContext context, String folderPath, ProjectAnalysis base) => gate.future;
 }

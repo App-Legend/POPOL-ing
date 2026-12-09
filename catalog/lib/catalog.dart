@@ -56,6 +56,7 @@ void register(AppRegistry app) {
       projects: app.read<ProjectRepository>(),
       analyses: _tryRead<ProjectAnalysisStore>(app),
       runner: app.read<Orchestrator>(),
+      setup: _tryRead<ProjectSetupPanels>(app),
     ),
   ));
 }

@@ -5,6 +5,7 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
 import '../setup_controller.dart';
+import 'ai_busy.dart';
 import 'confirm_services_dialog.dart';
 
 /// 실행 항목이 없는 프로젝트의 카드·대시보드 빈 자리(`ProjectSetupPanels.setup`). 분석 상태와 다음 버튼을 보여 준다.
@@ -48,9 +49,18 @@ class _SetupStatusState extends State<SetupStatus> {
     if (await showConfirmServicesDialog(context, a)) await widget.controller.confirm(widget.project);
   }
 
+  /// AI 가 도는 동안 버튼 자리에 로딩을 보인다.
+  bool _aiBusy = false;
+
   Future<void> _ai(ProjectAnalysis base) async {
-    final r = await widget.ai!.analyze(context, widget.project.folderPath, base);
-    if (r != null) await widget.controller.merge(widget.project, r);
+    if (_aiBusy) return;
+    setState(() => _aiBusy = true);
+    try {
+      final r = await widget.ai!.analyze(context, widget.project.folderPath, base);
+      if (r != null) await widget.controller.merge(widget.project, r);
+    } finally {
+      if (mounted) setState(() => _aiBusy = false);
+    }
   }
 
   @override
@@ -89,7 +99,7 @@ class _SetupStatusState extends State<SetupStatus> {
                 if (widget.showActions)
                   Wrap(spacing: 8, runSpacing: 8, children: [
                     Btn('다시 분석', small: true, onPressed: () => widget.controller.analyze(widget.project)),
-                    if (widget.ai != null) Btn('AI로 파악하기', small: true, onPressed: () => _ai(analysis)),
+                    if (widget.ai != null) _aiBusy ? const AiBusy() : Btn('AI로 파악하기', small: true, onPressed: () => _ai(analysis)),
                     Btn('직접 적기', small: true, onPressed: widget.onEdit),
                   ]),
               ]),
