@@ -637,7 +637,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
         // 시작 취소는 기다림을 끊고, 이번 실행이 새로 시작한 항목도 멈춘다(cancelRun).
         if (s is! RemoteService && !_isUp(stateOf(item))) started.add(s);
         results[s.id] = await Future.any<ItemResult?>([_up(project, s), cancel.future.then((_) => null)]) ??
-            ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '${by()}를 눌러서 준비를 끝까지 기다리지 않았어요.', stoppedByUser: true);
+            ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '켜는 중에 ${by()}를 눌러서 멈췄어요.', stoppedByUser: true);
       }
     }
     final summary = RunSummary(
