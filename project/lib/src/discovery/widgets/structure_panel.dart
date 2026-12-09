@@ -6,6 +6,7 @@ import 'package:popoling_core/ui.dart';
 
 import '../setup_controller.dart';
 import '../skipped_note.dart';
+import 'ai_busy.dart';
 
 /// 설정 탭 맨 위 "프로젝트 구조" 패널(FR-23). 구성·DB·외부 연결·API 를 근거와 함께 보여 준다.
 class StructurePanel extends StatefulWidget {
@@ -53,9 +54,18 @@ class _StructurePanelState extends State<StructurePanel> {
     super.dispose();
   }
 
+  /// AI 가 도는 동안 버튼 자리에 로딩을 보인다.
+  bool _aiBusy = false;
+
   Future<void> _ai(ProjectAnalysis base) async {
-    final r = await widget.ai!.analyze(context, widget.project.folderPath, base);
-    if (r != null) await widget.controller.merge(widget.project, r);
+    if (_aiBusy) return;
+    setState(() => _aiBusy = true);
+    try {
+      final r = await widget.ai!.analyze(context, widget.project.folderPath, base);
+      if (r != null) await widget.controller.merge(widget.project, r);
+    } finally {
+      if (mounted) setState(() => _aiBusy = false);
+    }
   }
 
   /// 외부 서버 하나에 [확인할 주소]를 더한다. 이름은 서비스 이름으로 미리 채운다. 저장만 하고 검사는 헬스체크 탭에서 한다.
@@ -111,7 +121,7 @@ class _StructurePanelState extends State<StructurePanel> {
       subtitle: '분석: ${_when(a.analyzedAt)} · $source',
       actions: [
         Btn('다시 분석', small: true, onPressed: () => widget.controller.analyze(widget.project)),
-        if (widget.ai != null) Btn('AI로 더 파악하기', small: true, onPressed: () => _ai(a)),
+        if (widget.ai != null) _aiBusy ? const AiBusy() : Btn('AI로 더 파악하기', small: true, onPressed: () => _ai(a)),
       ],
       child: KeyValues([
         ('구성', a.parts.isEmpty ? none : lines([for (final p in a.parts) '${_role(p.role)} · ${_folder(p.path)} · ${p.stack.join(', ')} · 근거 ${p.evidence}'])),

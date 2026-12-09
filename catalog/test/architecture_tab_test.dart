@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -45,8 +46,8 @@ class _Env {
   final store = FakeProjectAnalysisStore();
   final opened = <String>[];
 
-  Widget app({bool withOpener = true}) {
-    Widget tab = ArchitectureTab(projectId: 'shop', projects: projects, analyses: store, runner: runner);
+  Widget app({bool withOpener = true, ProjectSetupPanels? setup}) {
+    Widget tab = ArchitectureTab(projectId: 'shop', projects: projects, analyses: store, runner: runner, setup: setup);
     if (withOpener) tab = ProjectTabOpener(open: opened.add, child: tab);
     return MaterialApp(theme: buildTheme(), home: Scaffold(body: SingleChildScrollView(child: tab)));
   }
@@ -226,5 +227,78 @@ void main() {
     await env.store.save('shop', _analysis);
     await t.pumpAndSettle();
     expect(_box('part:backend'), findsOneWidget);
+  });
+
+  group('12/09 AI 더 파악하기·분석이 없을 때', () {
+    testWidgets('AI 자리가 있으면 머리줄에 [AI로 더 파악하기]가 보이고, 누르면 같은 길로 부른다', (t) async {
+      final env = _Env(analysis: _analysis);
+      var calls = 0;
+      await _pump(t, env.app(setup: ProjectSetupPanels(aiMore: (_, p) async => calls++)));
+      expect(find.widgetWithText(Btn, 'AI로 더 파악하기'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('arch-ai')));
+      await t.pumpAndSettle();
+      expect(calls, 1);
+    });
+
+    testWidgets('AI 가 도는 동안 달리는 캐릭터와 글자로 알리고 버튼은 숨기며, 끝나면 버튼이 돌아온다', (t) async {
+      final env = _Env(analysis: _analysis);
+      final gate = Completer<void>();
+      await _pump(t, env.app(setup: ProjectSetupPanels(aiMore: (_, p) => gate.future)));
+      await t.tap(find.byKey(const ValueKey('arch-ai')));
+      await t.pump();
+      expect(find.text('AI가 프로젝트를 읽고 있어요…'), findsOneWidget);
+      expect(find.byType(RunnerLoader), findsOneWidget);
+      expect(find.byKey(const ValueKey('arch-ai')), findsNothing, reason: '그동안 또 눌러 두 번 보내지 않게');
+      gate.complete();
+      await t.pumpAndSettle();
+      expect(find.text('AI가 프로젝트를 읽고 있어요…'), findsNothing);
+      expect(find.byKey(const ValueKey('arch-ai')), findsOneWidget);
+    });
+
+    testWidgets('AI 가 오류로 끝나도 버튼이 돌아온다(영원히 기다리지 않는다)', (t) async {
+      final env = _Env(analysis: _analysis);
+      await _pump(t, env.app(setup: ProjectSetupPanels(aiMore: (_, p) async => throw StateError('x'))));
+      await t.tap(find.byKey(const ValueKey('arch-ai')));
+      await t.pumpAndSettle();
+      expect(find.text('AI로 더 파악하지 못했어요. 잠시 뒤 다시 해 주세요.'), findsOneWidget);
+      expect(find.byKey(const ValueKey('arch-ai')), findsOneWidget);
+    });
+
+    testWidgets('AI 자리가 없으면 버튼이 없다', (t) async {
+      final env = _Env(analysis: _analysis);
+      await _pump(t, env.app());
+      expect(find.byKey(const ValueKey('arch-ai')), findsNothing);
+    });
+
+    testWidgets('찾은 부분이 없어서 빈 화면이어도 [AI로 더 파악하기]를 바로 누를 수 있다', (t) async {
+      final env = _Env(analysis: ProjectAnalysis(analyzedAt: DateTime(2026, 12, 2)), config: const ProjectConfig());
+      await _pump(t, env.app(setup: ProjectSetupPanels(aiMore: (_, p) async {})));
+      expect(find.text('구조에서 찾은 부분이 없어요'), findsOneWidget);
+      expect(find.byKey(const ValueKey('arch-ai')), findsOneWidget);
+    });
+
+    testWidgets('분석이 없으면 등록 분석 위젯을 그 자리에 보여 그 자리에서 분석한다(AI 는 부르지 않는다)', (t) async {
+      final env = _Env();
+      var shown = 0;
+      await _pump(t, env.app(setup: ProjectSetupPanels(setup: (_, p) {
+        shown++;
+        return Text('분석 중… ${p.id}');
+      })));
+      expect(shown, greaterThan(0));
+      expect(find.text('구조를 파악하고 있어요'), findsOneWidget);
+      expect(find.textContaining('AI는 부르지 않아요'), findsOneWidget);
+      expect(find.text('분석 중… shop'), findsOneWidget);
+      expect(find.text('아직 구조를 파악하지 않았어요'), findsNothing);
+    });
+
+    testWidgets('분석이 저장되면 저절로 구조도로 바뀐다', (t) async {
+      final env = _Env();
+      await _pump(t, env.app(setup: ProjectSetupPanels(setup: (_, p) => const Text('분석 중…'))));
+      expect(_box('part:backend'), findsNothing);
+      await env.store.save('shop', _analysis);
+      await t.pumpAndSettle();
+      expect(_box('part:backend'), findsOneWidget);
+      expect(find.text('구조를 파악하고 있어요'), findsNothing);
+    });
   });
 }
