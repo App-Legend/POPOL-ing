@@ -9,7 +9,7 @@ import 'confirm_services_dialog.dart';
 
 /// 실행 항목이 없는 프로젝트의 카드·대시보드 빈 자리(`ProjectSetupPanels.setup`). 분석 상태와 다음 버튼을 보여 준다.
 class SetupStatus extends StatefulWidget {
-  const SetupStatus({super.key, required this.project, required this.controller, this.ai, required this.onEdit});
+  const SetupStatus({super.key, required this.project, required this.controller, this.ai, required this.onEdit, this.showActions = true});
 
   final Project project;
   final SetupController controller;
@@ -19,6 +19,10 @@ class SetupStatus extends StatefulWidget {
 
   /// [직접 적기] — 설정 탭으로.
   final VoidCallback onEdit;
+
+  /// false 면 [다시 분석]·[AI로 파악하기]·[직접 적기] 를 두지 않고 상태와 안내만 보여 준다(개발 홈 카드).
+  /// 프로젝트 화면에서는 true 라 지금처럼 버튼으로 다시 분석할 수 있다.
+  final bool showActions;
 
   @override
   State<SetupStatus> createState() => _SetupStatusState();
@@ -73,22 +77,25 @@ class _SetupStatusState extends State<SetupStatus> {
                 // 빈 폴더로 등록한 뒤 코드를 넣으면 저장된 '못 찾음' 이 그대로라, 다시 분석하는 길이 필요하다(#217)
                 Text(
                   // index.html 은 실행할 서버가 없는 정적 웹 페이지다. 이미 코드가 있어 '나중에 넣었다면' 안내는 맞지 않다.
-                  File('${widget.project.folderPath}/index.html').existsSync()
-                      ? 'index.html 은 실행 없이 브라우저로 바로 열기 가능'
-                      : analysis.parts.isEmpty
-                          ? '나중에 코드를 넣었다면 [다시 분석]으로 실행 방법을 다시 찾아요.'
-                          : '[다시 분석]으로 코드를 다시 살펴봐요.',
+                  !widget.showActions
+                      ? '실행 방법은 프로젝트 화면에서 다시 찾거나 직접 적을 수 있어요.'
+                      : File('${widget.project.folderPath}/index.html').existsSync()
+                          ? 'index.html 은 실행 없이 브라우저로 바로 열기 가능'
+                          : analysis.parts.isEmpty
+                              ? '나중에 코드를 넣었다면 [다시 분석]으로 실행 방법을 다시 찾아요.'
+                              : '[다시 분석]으로 코드를 다시 살펴봐요.',
                   style: small,
                 ),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  Btn('다시 분석', small: true, onPressed: () => widget.controller.analyze(widget.project)),
-                  if (widget.ai != null) Btn('AI로 파악하기', small: true, onPressed: () => _ai(analysis)),
-                  Btn('직접 적기', small: true, onPressed: widget.onEdit),
-                ]),
+                if (widget.showActions)
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    Btn('다시 분석', small: true, onPressed: () => widget.controller.analyze(widget.project)),
+                    if (widget.ai != null) Btn('AI로 파악하기', small: true, onPressed: () => _ai(analysis)),
+                    Btn('직접 적기', small: true, onPressed: widget.onEdit),
+                  ]),
               ]),
             Failed(:final message) => column([
                 Text(message, style: TextStyle(fontSize: 13.5, color: C.bad.$2)),
-                Btn('다시 분석', small: true, onPressed: () => widget.controller.analyze(widget.project)),
+                if (widget.showActions) Btn('다시 분석', small: true, onPressed: () => widget.controller.analyze(widget.project)),
               ]),
             Configured() => const SizedBox.shrink(),
           };
