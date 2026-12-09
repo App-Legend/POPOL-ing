@@ -194,12 +194,14 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
       children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 16, children: [
           const Expanded(
+            flex: 2,
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
               Text('AI 검사', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
               Text('프로젝트를 6가지 기준으로 살펴보고 좋음·주의·위험으로 알려 줘요.', style: TextStyle(fontSize: 14, color: C.text2)),
             ]),
           ),
-          Flexible(child: Align(alignment: Alignment.topRight, child: ApiKeyStatus(keys: widget.keys, client: widget.client, checkKey: widget.checkKey))),
+          // 키 상태는 넓은 자리를 받고 오른쪽 끝에 붙인다. 줄이 바뀌어도 [키 바꾸기]는 오른쪽 끝에 있다(#302)
+          Expanded(flex: 3, child: ApiKeyStatus(keys: widget.keys, client: widget.client, checkKey: widget.checkKey, alignEnd: true)),
         ]),
         if (projects == null)
           const Loading('프로젝트를 불러오는 중이에요…', 36, true)

@@ -9,6 +9,7 @@ import 'catalog_view.dart';
 import 'field/field_lineup.dart';
 import 'field/field_panel.dart';
 import 'home_layout.dart';
+import 'pin_icon.dart';
 import 'run_info.dart';
 import 'stale_check.dart';
 
@@ -373,8 +374,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
           padding: EdgeInsets.zero,
           tooltip: placed.pinned ? '고정 풀기' : '고정하기',
           onPressed: () => _place(p.id, (l) => l.setPinned(p.id, !placed.pinned)),
-          // 빈 핀(push_pin_outlined)은 Windows 에서 글자("푸")로 그려져 채운 핀을 색만 바꿔 쓴다. 상태는 툴팁·'고정' 묶음 제목으로도 알 수 있다.
-          icon: Icon(Icons.push_pin, size: 15, color: placed.pinned ? C.primary : C.muted),
+          // 색 없는 선 핀(#302). 글꼴 핀은 Windows 에서 글자로 그려져 직접 그린다. 상태는 선 굵기·툴팁·읽어 주는 이름·'고정' 묶음 제목으로 알 수 있다.
+          icon: PinIcon(pinned: placed.pinned),
         ),
       ),
       SizedBox(
