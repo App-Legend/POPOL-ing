@@ -8,9 +8,12 @@ import 'code_check.dart';
 ///   (보여 준 것과 보낸 것이 어긋나지 않게). 새로 훑으려면 [forget].
 /// - 규칙 검사가 실패하면 예외 대신 빈 결과를 준다. 보낼 파일이 없으면 화면이 보내지 않는다.
 class ProjectScanSource implements CodeCheckSource {
-  ProjectScanSource(this._scan);
+  // 비공개 이름 있는 매개변수(`{this._extras}`)는 팀 CI 의 Flutter 가 아직 모를 수 있어 일반 초기화로 쓴다
+  // ignore: prefer_initializing_formals
+  ProjectScanSource(this._scan, {Future<CheckExtras> Function(String projectId)? extras}) : _extras = extras;
 
   final ProjectScan _scan;
+  final Future<CheckExtras> Function(String projectId)? _extras;
   final _reports = <String, Future<ScanReport?>>{};
 
   Future<ScanReport?> _report(String projectId) => _reports[projectId] ??= _scan.scan(projectId).then<ScanReport?>((r) => r).catchError((Object _) => null);
@@ -54,7 +57,14 @@ class ProjectScanSource implements CodeCheckSource {
     };
   }
 
-  /// README·실행 정보·커밋은 규칙 검사(ScanReport)에 아직 칸이 없어 빈 값이다. C 와 정한 뒤 잇는다.
+  /// README·앱이 아는 실행 정보는 `CheckExtrasBuilder.build` 가 만든다. 만드는 쪽이 없거나 실패하면 빈 재료.
+  /// 커밋은 규칙 검사(ScanReport)에 아직 칸이 없어 빈 값이다. C 와 정한 뒤 잇는다.
   @override
-  Future<CheckExtras> extras(String projectId) async => const CheckExtras();
+  Future<CheckExtras> extras(String projectId) async {
+    try {
+      return await _extras?.call(projectId) ?? const CheckExtras();
+    } on Object {
+      return const CheckExtras();
+    }
+  }
 }
