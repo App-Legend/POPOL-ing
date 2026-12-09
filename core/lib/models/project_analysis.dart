@@ -84,6 +84,21 @@ class ApiRoute {
 }
 
 /// 폴더 하나를 분석한 결과.
+/// 등록 분석이 만든 실행 항목 초안 중 설정 검증에 걸려 뺀 항목 하나(#315). 이름과 짧은 이유만 남긴다.
+class SkippedService {
+  const SkippedService({required this.id, required this.reason});
+
+  /// 뺀 항목의 이름. 예: `backend`
+  final String id;
+
+  /// 빼 버린 이유. 화면에 그대로 보여줄 수 있는 짧은 말. 예: `서로 기다리는 순환`
+  final String reason;
+
+  Map<String, Object?> toMap() => {'id': id, 'reason': reason};
+
+  factory SkippedService.fromMap(Map<String, Object?> m) => SkippedService(id: m['id'] as String, reason: m['reason'] as String);
+}
+
 class ProjectAnalysis {
   const ProjectAnalysis({
     this.summary,
@@ -94,6 +109,7 @@ class ProjectAnalysis {
     this.externals = const [],
     this.apis = const [],
     this.services = const [],
+    this.skipped = const [],
     this.requires = const [],
     this.sources = const {},
     required this.analyzedAt,
@@ -112,6 +128,9 @@ class ProjectAnalysis {
 
   /// 실행 항목 초안. 확인 전에는 `popoling.yaml` 에 쓰지 않는다. 못 찾으면 빈 목록.
   final List<ServiceConfig> services;
+
+  /// 검증에 걸려 초안에서 뺀 항목과 이유(#315). 없으면 빈 목록. 예전에 저장한 분석에는 없다.
+  final List<SkippedService> skipped;
 
   /// 환경 점검 대상 초안. 실행 항목에서 뽑는다([requirementsFor]). 확인 전에는 `popoling.yaml` 에 쓰지 않는다.
   final List<Requirement> requires;
@@ -134,6 +153,7 @@ class ProjectAnalysis {
         'externals': [for (final e in externals) e.toMap()],
         'apis': [for (final a in apis) a.toMap()],
         'services': [for (final s in services) s.toMap()],
+        if (skipped.isNotEmpty) 'skipped': [for (final s in skipped) s.toMap()],
         if (requires.isNotEmpty) 'requires': [for (final r in requires) r.toMap()],
         'sources': [for (final s in sources) s.name],
         'analyzedAt': analyzedAt.toIso8601String(),
@@ -153,6 +173,7 @@ class ProjectAnalysis {
       apis: [for (final x in maps('apis')) ApiRoute.fromMap(x)],
       // 실행 항목은 popoling.yaml 과 같은 읽기 방법으로 되살린다
       services: services.isEmpty ? const [] : ProjectConfig.fromMap({'version': ProjectConfig.supportedVersion, 'services': services}).services,
+      skipped: [for (final x in maps('skipped')) SkippedService.fromMap(x)],
       requires: requires.isEmpty ? const [] : ProjectConfig.fromMap({'version': ProjectConfig.supportedVersion, 'requires': requires}).requires,
       sources: {for (final s in m['sources'] as List? ?? const []) AnalysisSource.values.byName(s as String)},
       analyzedAt: DateTime.parse(m['analyzedAt'] as String),

@@ -1,0 +1,237 @@
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:popoling_ai/src/check_extras.dart';
+import 'package:popoling_ai/src/project_scan_source.dart';
+import 'package:popoling_core/contracts.dart';
+import 'package:popoling_core/fakes.dart';
+
+/// 일부러 설치 경로·설명을 담아 돌려주는 환경 점검. 보내는 글에 새지 않는지 본다.
+class _PathyEnv implements EnvChecker {
+  @override
+  Future<List<EnvCheckResult>> check(List<Requirement> requires) async => [
+        for (final r in requires)
+          EnvCheckResult(
+            requirement: r,
+            status: EnvStatus.passed,
+            foundVersion: '20.11.0',
+            message: r'C:\Users\suyeon\secret-folder 에서 찾았어요',
+            installPath: r'C:\Users\suyeon\AppData\nodejs\node.exe',
+          ),
+      ];
+}
+
+class _BrokenEnv implements EnvChecker {
+  @override
+  Future<List<EnvCheckResult>> check(List<Requirement> requires) async => throw StateError('점검 실패');
+}
+
+/// `app/` 의 Registry 와 같은 규칙(없으면 StateError)의 테스트용 구현.
+class _Registry implements AppRegistry {
+  final Map<Type, Object> _services = {};
+
+  @override
+  void provide<T extends Object>(T service) => _services[T] = service;
+
+  @override
+  T read<T extends Object>() => (_services[T] ?? (throw StateError('$T 구현이 등록되지 않았습니다.'))) as T;
+
+  @override
+  void route(String path, WidgetBuilder builder) {}
+
+  @override
+  void tab(ProjectTab tab) {}
+
+  @override
+  List<ProjectTab> get tabs => const [];
+}
+
+Project project(ProjectConfig? config) =>
+    Project(id: 'shop', name: 'shop', folderPath: '/work/shop', registeredAt: DateTime(2026, 12, 1), config: config);
+
+RunSummary run(ItemOutcome outcome) => RunSummary(
+      projectId: 'shop',
+      startedAt: DateTime(2026, 12, 8, 10),
+      finishedAt: DateTime(2026, 12, 8, 10, 1),
+      items: [ItemResult(item: const ItemRef(projectId: 'shop', serviceId: 'api'), outcome: outcome)],
+    );
+
+CheckExtrasBuilder builder({
+  ProjectConfig? config,
+  EnvChecker? env,
+  Future<RunSummary?> Function(String)? lastRun,
+  ProjectAnalysisStore? analyses,
+  Map<String, String> files = const {},
+}) =>
+    CheckExtrasBuilder(
+      projects: FakeProjectRepository(projects: [project(config)]),
+      env: env,
+      lastRun: lastRun,
+      analyses: analyses,
+      readText: (path) async => files[path.replaceAll(r'\', '/')],
+    );
+
+void main() {
+  group('README', () {
+    test('폴더 맨 위의 README 를 앞 200줄만 읽는다', () async {
+      final text = [for (var i = 1; i <= 250; i++) '줄 $i'].join('\n');
+      final e = await builder(files: {'/work/shop/README.md': text}).build('shop');
+      expect(e.readme?.path, 'README.md');
+      expect(e.readme!.text.split('\n'), hasLength(200));
+      expect(e.readme!.text, startsWith('줄 1\n'));
+    });
+
+    test('README.md 가 없으면 readme.md·README 도 찾아 보고, 하나도 없으면 null', () async {
+      expect((await builder(files: {'/work/shop/readme.md': '# 앱'}).build('shop')).readme?.path, 'readme.md');
+      expect((await builder(files: {'/work/shop/README': '# 앱'}).build('shop')).readme?.path, 'README');
+      expect((await builder().build('shop')).readme, isNull);
+    });
+
+    test('하위 폴더의 README 는 보내지 않는다', () async {
+      final e = await builder(files: {'/work/shop/api/README.md': '# api'}).build('shop');
+      expect(e.readme, isNull);
+    });
+  });
+
+  group('실행 정보', () {
+    ProjectConfig config(List<ServiceConfig> services, {List<Requirement> requires = const []}) => ProjectConfig(services: services, requires: requires);
+
+    test('아는 것이 하나도 없으면 실행 정보를 보내지 않는다(null)', () async {
+      expect((await builder().build('shop')).runInfo, isNull);
+      expect((await builder(config: const ProjectConfig()).build('shop')).runInfo, isNull);
+    });
+
+    test('실행 항목은 이름·명령·폴더·포트를 한 줄로', () async {
+      final e = await builder(config: config(const [
+        ProcessService(id: 'api', command: ['node', 'server.js'], ports: [3001]),
+        ProcessService(id: 'web', command: ['npm', 'run', 'dev'], cwd: 'web', ports: [5173, 5174]),
+        ComposeService(id: 'db', file: './docker-compose.yml', services: ['postgres'], ports: [5432]),
+        RemoteService(id: 'cloud', ready: HttpReady(url: 'https://prod.example.com/health')),
+      ])).build('shop');
+      expect(e.runInfo!.items, [
+        'api: node server.js · 포트 3001',
+        'web: npm run dev · 폴더 web · 포트 5173, 5174',
+        'db: docker compose ./docker-compose.yml (서비스 postgres) · 포트 5432',
+        'cloud: 원격 연결 확인',
+      ]);
+    });
+
+    test('환경 변수 값·.env 파일 이름·원격 주소·내 컴퓨터 경로는 넣지 않는다', () async {
+      final e = await builder(config: config(const [
+        ProcessService(
+          id: 'api',
+          command: ['node', 'server.js'],
+          cwd: r'C:\Users\suyeon\work\shop',
+          env: {'DB_PASSWORD': 'hunter2'},
+          envFile: '.env',
+          ready: HttpReady(url: 'http://internal.example.com:8080/health'),
+        ),
+        RemoteService(id: 'cloud', ready: HttpReady(url: 'https://prod.example.com/health')),
+      ])).build('shop');
+      final all = e.runInfo!.items.join('\n');
+      for (final leaked in ['hunter2', 'DB_PASSWORD', '.env', 'suyeon', 'example.com', 'internal']) {
+        expect(all, isNot(contains(leaked)), reason: leaked);
+      }
+      expect(e.runInfo!.items.first, 'api: node server.js');
+    });
+
+    test('도구는 이름·버전만, 설치 경로와 설명은 넣지 않는다', () async {
+      final e = await builder(
+        config: config(const [], requires: const [CliRequirement('node', version: '>=18'), DockerRequirement()]),
+        env: _PathyEnv(),
+      ).build('shop');
+      expect(e.runInfo!.tools, ['node 20.11.0', 'docker 20.11.0']);
+      final all = e.runInfo!.tools.join('\n');
+      expect(all, isNot(contains('suyeon')));
+      expect(all, isNot(contains(r'\')));
+    });
+
+    test('설치 안 됨·버전 불일치·Docker 꺼짐을 구분해 적는다', () async {
+      final e = await builder(
+        config: config(const [], requires: const [CliRequirement('node', version: '>=20'), CliRequirement('java'), DockerRequirement()]),
+        env: FakeEnvChecker(installed: {'node': '18.0.0'}, dockerRunning: false),
+      ).build('shop');
+      expect(e.runInfo!.tools, ['node 18.0.0 (필요 >=20)', 'java 없음', 'docker 꺼져 있음']);
+    });
+
+    test('환경 점검이 없거나 실패해도 나머지는 보낸다', () async {
+      final cfg = config(const [ProcessService(id: 'api', command: ['node', 'a.js'])], requires: const [CliRequirement('node')]);
+      expect((await builder(config: cfg).build('shop')).runInfo!.tools, isEmpty);
+      final broken = await builder(config: cfg, env: _BrokenEnv()).build('shop');
+      expect(broken.runInfo!.tools, isEmpty);
+      expect(broken.runInfo!.items, ['api: node a.js']);
+    });
+
+    test('마지막 전체 실행: 성공·실패·기록 없음', () async {
+      final cfg = config(const [ProcessService(id: 'api', command: ['node', 'a.js'])]);
+      expect((await builder(config: cfg, lastRun: (_) async => run(ItemOutcome.ok)).build('shop')).runInfo!.lastRunSucceeded, isTrue);
+      expect((await builder(config: cfg, lastRun: (_) async => run(ItemOutcome.failed)).build('shop')).runInfo!.lastRunSucceeded, isFalse);
+      expect((await builder(config: cfg, lastRun: (_) async => null).build('shop')).runInfo!.lastRunSucceeded, isNull);
+      expect((await builder(config: cfg, lastRun: (_) async => throw StateError('x')).build('shop')).runInfo!.lastRunSucceeded, isNull);
+    });
+
+    test('등록 분석이 찾은 API 는 방식과 경로만', () async {
+      final store = FakeProjectAnalysisStore();
+      await store.save(
+        'shop',
+        ProjectAnalysis(
+          analyzedAt: DateTime(2026, 12, 1),
+          apis: const [ApiRoute(method: 'GET', path: '/products', evidence: Evidence(path: 'api/routes.js', detail: 'express'))],
+        ),
+      );
+      final e = await builder(analyses: store).build('shop');
+      expect(e.runInfo!.apis, ['GET /products']);
+      expect(e.runInfo!.apis.join(), isNot(contains('routes.js')));
+    });
+  });
+
+  group('앱에 등록된 계약으로 만들기', () {
+    final cfg = ProjectConfig(
+      services: const [ProcessService(id: 'api', command: ['node', 'a.js'], ports: [3001])],
+      requires: const [CliRequirement('node')],
+    );
+    Project shop() => Project(id: 'shop', name: 'shop', folderPath: '/work/shop', registeredAt: DateTime(2026, 12, 1), config: cfg);
+
+    test('설정·환경 점검·분석 저장소를 등록된 것에서 꺼내 쓴다', () async {
+      final repo = FakeProjectRepository(projects: [shop()]);
+      final store = FakeProjectAnalysisStore();
+      await store.save('shop', ProjectAnalysis(analyzedAt: DateTime(2026, 12, 1), apis: const [ApiRoute(method: 'POST', path: '/orders', evidence: Evidence(path: 'a.js'))]));
+      final app = _Registry()
+        ..provide<ProjectRepository>(repo)
+        ..provide<EnvChecker>(FakeEnvChecker(installed: {'node': '20.11.0'}))
+        ..provide<Orchestrator>(FakeOrchestrator(repo))
+        ..provide<ProjectAnalysisStore>(store);
+      final e = await CheckExtrasBuilder.fromRegistry(app, readText: (_) async => null).build('shop');
+      expect(e.runInfo!.items, ['api: node a.js · 포트 3001']);
+      expect(e.runInfo!.tools, ['node 20.11.0']);
+      expect(e.runInfo!.lastRunSucceeded, isNull, reason: '전체 실행을 한 번도 안 했다');
+      expect(e.runInfo!.apis, ['POST /orders']);
+    });
+
+    test('아직 등록되지 않은 계약(환경 점검·실행기·분석 저장소)은 없는 대로 만든다', () async {
+      final app = _Registry()..provide<ProjectRepository>(FakeProjectRepository(projects: [shop()]));
+      final e = await CheckExtrasBuilder.fromRegistry(app, readText: (_) async => null).build('shop');
+      expect(e.runInfo!.items, ['api: node a.js · 포트 3001']);
+      expect(e.runInfo!.tools, isEmpty);
+      expect(e.runInfo!.apis, isEmpty);
+    });
+  });
+
+  group('ProjectScanSource 와 이어 붙이기', () {
+    test('만든 README·실행 정보를 그대로 넘기고, 커밋은 아직 비어 있다', () async {
+      final source = ProjectScanSource(
+        FakeProjectScan(FakeProjectRepository()),
+        extras: (id) => builder(config: const ProjectConfig(services: [ProcessService(id: 'api', command: ['node', 'a.js'])]), files: {'/work/shop/README.md': '# 앱'}).build(id),
+      );
+      final e = await source.extras('shop');
+      expect(e.readme?.path, 'README.md');
+      expect(e.runInfo!.items, ['api: node a.js']);
+      expect(e.commits, isEmpty, reason: '커밋 기록은 C 의 규칙 검사에 칸이 생긴 뒤에 잇는다');
+    });
+
+    test('만드는 쪽이 없거나 실패하면 빈 재료', () async {
+      expect((await ProjectScanSource(FakeProjectScan(FakeProjectRepository())).extras('shop')).readme, isNull);
+      final broken = ProjectScanSource(FakeProjectScan(FakeProjectRepository()), extras: (_) async => throw StateError('x'));
+      expect((await broken.extras('shop')).runInfo, isNull);
+    });
+  });
+}

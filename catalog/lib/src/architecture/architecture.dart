@@ -148,22 +148,25 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
   final parts = [
     for (final p in analysis.parts) (path: _norm(p.path), part: p),
   ];
-  final services = config?.services ?? const <ServiceConfig>[];
+  // 실행 항목은 로그 탭 '실행 흐름'과 같은 popoling.yaml 의 항목이다. 아직 확인 전이라 없으면 등록 분석의 초안(포트·상태는 붙이지 않는다).
+  final configured = config?.services ?? const <ServiceConfig>[];
+  final isDraft = configured.isEmpty;
+  final services = isDraft ? analysis.services : configured;
 
-  // 실행 항목 → 상자 id
+  // 실행 항목 → 상자 id. 분석이 알아본 폴더·DB 상자에 못 붙으면 항목 이름으로 상자를 따로 둔다(`svc:`).
   final serviceBox = <String, String>{};
   for (final s in services) {
-    if (_boxOfService(s, parts, analysis.databases) case final id?) serviceBox[s.id] = id;
+    serviceBox[s.id] = _boxOfService(s, parts, analysis.databases) ?? 'svc:${s.id}';
   }
   final composeBoxes = {
     for (final s in services)
       if (s is ComposeService && serviceBox[s.id] != null) serviceBox[s.id]!,
   };
 
-  List<String> idsFor(String boxId) => [for (final s in services) if (serviceBox[s.id] == boxId) s.id];
+  List<String> idsFor(String boxId) => isDraft ? const [] : [for (final s in services) if (serviceBox[s.id] == boxId) s.id];
   List<int> portsFor(String boxId) => {
         for (final s in services)
-          if (serviceBox[s.id] == boxId) ...switch (s) {
+          if (!isDraft && serviceBox[s.id] == boxId) ...switch (s) {
             ProcessService(:final ports) => ports,
             ComposeService(:final ports) => ports,
             RemoteService() => const <int>[],
@@ -189,6 +192,26 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
         ports: portsFor('part:$path'),
       ),
   ];
+  // 분석이 못 알아본 실행 항목: 역할을 짐작하지 않고 이름만으로 상자를 둔다(틀린 역할보다 없는 역할이 낫다)
+  final serviceBoxes = [
+    for (final s in services)
+      if (serviceBox[s.id]!.startsWith('svc:'))
+        ArchBox(
+          id: serviceBox[s.id]!,
+          kind: s is RemoteService ? ArchKind.external : ArchKind.part,
+          column: s is RemoteService ? ArchColumn.data : ArchColumn.server,
+          title: s.id,
+          place: switch (s) {
+            ComposeService() => ArchPlace.docker,
+            RemoteService() => ArchPlace.cloud,
+            ProcessService() => ArchPlace.local,
+          },
+          path: s is ProcessService && _norm(s.cwd) != '.' && !_norm(s.cwd).startsWith('/') && !RegExp(r'^[A-Za-z]:').hasMatch(_norm(s.cwd)) ? _norm(s.cwd) : null,
+          evidence: [Evidence(path: isDraft ? '등록 분석 초안' : 'popoling.yaml', detail: '실행 항목 ${s.id}')],
+          serviceIds: idsFor(serviceBox[s.id]!),
+          ports: portsFor(serviceBox[s.id]!),
+        ),
+  ];
   final clients = partBoxes.where((b) => b.column == ArchColumn.client).toList();
 
   final boxes = <ArchBox>[
@@ -201,6 +224,7 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
         place: ArchPlace.none,
       ),
     ...partBoxes,
+    ...serviceBoxes,
     for (final db in analysis.databases)
       ArchBox(
         id: 'db:${db.name}',
@@ -241,11 +265,12 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
   // 1. dependsOn: 부분 → 부분만. dependsOn 은 쓰는 관계가 아니라 시작 순서다.
   //    규칙 분석(FR-23)은 내 컴퓨터에서 띄우는 항목을 모두 Compose 항목 뒤에 세워서, DB 로 그으면 화면 → DB 같은 틀린 선이 생긴다.
   //    부분 → DB·외부 연결은 아래 근거 파일로만 긋는다.
+  bool isPart(String? id) => id != null && byId[id]?.kind == ArchKind.part;
   for (final s in services) {
     final from = serviceBox[s.id];
-    if (from == null || !from.startsWith('part:')) continue;
+    if (!isPart(from)) continue;
     for (final d in s.dependsOn) {
-      if (serviceBox[d] case final to? when to.startsWith('part:')) add(from, to, ArrowWhy.dependsOn);
+      if (serviceBox[d] case final to? when isPart(to)) add(from!, to, ArrowWhy.dependsOn);
     }
   }
 

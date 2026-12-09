@@ -1,8 +1,7 @@
-import 'dart:convert';
-
 import 'package:popoling_core/models.dart';
 
 import 'failure_analysis.dart' show Likelihood, pickNumbers;
+import 'reply_json.dart';
 
 /// AI-05 CI 실패 원인 분석에 쓰는 화면 없는 로직(기획서 §2 AI-05).
 ///
@@ -83,16 +82,8 @@ class CiCandidate {
 /// AI 답에서 원인 후보를 읽는다. 못 읽거나 남는 후보가 없으면 null.
 /// 이번 글에 없는 번호는 무시하고, 근거가 남지 않은 후보는 뺀다. 가능성 높음을 앞으로, 후보 3개·고칠 방법 4개까지.
 List<CiCandidate>? parseCiFailure(String reply, CiFailureInput input) {
-  final start = reply.indexOf('{');
-  final end = reply.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  final Object? json;
-  try {
-    json = jsonDecode(reply.substring(start, end + 1));
-  } on FormatException {
-    return null;
-  }
-  if (json is! Map || json['candidates'] is! List) return null;
+  final json = replyJson(reply);
+  if (json == null || json['candidates'] is! List) return null;
   final out = <CiCandidate>[];
   for (final c in json['candidates'] as List) {
     if (c is! Map || c['cause'] is! String) continue;
