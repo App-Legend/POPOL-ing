@@ -33,9 +33,9 @@ void main() {
   });
   tearDown(() => folder.deleteSync(recursive: true));
 
-  Future<void> pump(WidgetTester t, {FakeAiProjectAnalyzer? ai, VoidCallback? onEdit}) async {
+  Future<void> pump(WidgetTester t, {FakeAiProjectAnalyzer? ai, VoidCallback? onEdit, bool showActions = true}) async {
     await t.pumpWidget(MaterialApp(
-      home: Scaffold(body: SetupStatus(project: p, controller: c, ai: ai, onEdit: onEdit ?? () {})),
+      home: Scaffold(body: SetupStatus(project: p, controller: c, ai: ai, onEdit: onEdit ?? () {}, showActions: showActions)),
     ));
   }
 
@@ -138,6 +138,27 @@ void main() {
     await t.tap(find.text('AI로 파악하기'));
     await t.pumpAndSettle();
     expect(find.text('실행 방법 확인 필요'), findsOneWidget);
+  });
+
+  testWidgets('카드 모드(showActions: false)에서는 버튼이 없고 상태와 기술 스택만 보인다', (t) async {
+    analyzer.byFolder.clear();
+    await pump(t, ai: FakeAiProjectAnalyzer(), showActions: false);
+    await t.pumpAndSettle();
+    expect(find.text('실행 방법 못 찾음'), findsOneWidget);
+    expect(find.text('다시 분석'), findsNothing);
+    expect(find.text('AI로 파악하기'), findsNothing);
+    expect(find.text('직접 적기'), findsNothing);
+    expect(find.textContaining('프로젝트 화면에서 다시 찾거나'), findsOneWidget);
+  });
+
+  testWidgets('카드 모드에서도 실행 방법 확인은 그대로 누를 수 있다', (t) async {
+    await pump(t, showActions: false);
+    await t.pumpAndSettle();
+    expect(find.text('실행 방법 확인 필요'), findsOneWidget);
+    expect(find.text('실행 방법 확인'), findsOneWidget, reason: '남이 만든 설정은 실행 전에 확인받아야 한다');
+    await t.tap(find.text('실행 방법 확인'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('명령: npm run dev'), findsOneWidget);
   });
 
   testWidgets('AnalysisHeadline 은 카테고리 뱃지와 API 개수를 보이고(스택은 빼고) 저장소가 바뀌면 갱신', (t) async {

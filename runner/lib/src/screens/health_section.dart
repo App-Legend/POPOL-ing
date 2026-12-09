@@ -5,7 +5,6 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/ui.dart';
 
-import 'add_check_dialog.dart';
 
 /// 로그 탭 아래 헬스체크(FR-10, 목업 v2 3번). [QaRunner] 계약만으로 그린다.
 ///
@@ -123,7 +122,7 @@ class _HealthSectionState extends State<HealthSection> {
       actions: [
         if (widget.qa is FakeQaRunner) const StatusChip('샘플 · 진짜 검사 기능이 아직 없어요', C.idle, dot: false),
         if (widget.projects != null) Btn('검사할 주소 추가', small: true, onPressed: _busy ? null : _addCheck),
-        Btn('다시 검사 · F5', small: true, onPressed: _busy ? null : _check),
+        Btn('다시 검사', small: true, onPressed: _busy ? null : _check),
       ],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
         if (_error != null) Text(_error!, style: TextStyle(fontSize: 14, color: C.bad.$2)),

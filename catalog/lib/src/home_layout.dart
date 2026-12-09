@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:popoling_core/ui.dart' show sidePanelWidth;
+
 /// 홈 묶음(FR-14). 팀과 나누지 않는 개인 정리라 `popoling.yaml` 이 아니라 앱 데이터에 둔다.
 enum HomeGroup {
   team('팀'),
@@ -48,10 +50,12 @@ class HomeLayoutStore {
   /// 사용자가 끌어서 정한 운동장 폭. 정한 적이 없으면 null.
   Future<double?> fieldWidth() async {
     await load();
+    if (_fieldWidth case final w?) sidePanelWidth.value = w;
     return _fieldWidth;
   }
 
   Future<void> setFieldWidth(double width) async {
+    sidePanelWidth.value = width;
     final placements = await load();
     _fieldWidth = width;
     _writing = _writing.then((_) => _save(placements));

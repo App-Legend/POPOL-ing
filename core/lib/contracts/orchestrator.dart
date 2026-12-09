@@ -49,5 +49,7 @@ abstract interface class Orchestrator {
   Future<ItemResult> stop(ItemRef item);
 
   /// 이 프로젝트의 마지막 전체 실행 결과. 한 번도 없으면 null. 카탈로그 카드의 마지막 실행일·결과에 쓴다.
+  /// 실패했던 항목을 나중에 [start]·[rebuildAndStart] 로 따로 켜 성공하면, 그 항목의 결과만 성공으로 고쳐진다(시작·종료 시각은 그대로).
+  /// 그래서 모든 항목이 이렇게 고쳐지면 [RunSummary.succeeded] 가 true 가 된다.
   Future<RunSummary?> lastRun(String projectId);
 }

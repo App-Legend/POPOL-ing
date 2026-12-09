@@ -17,6 +17,7 @@ import '../usage/usage_tracker.dart';
 import 'file_tree_panel.dart';
 import 'health_section.dart';
 import 'item_log_view.dart';
+import '../github/open_url.dart';
 import 'item_status.dart';
 import 'project_summary.dart';
 import 'run_flow.dart';
@@ -56,6 +57,8 @@ class DashboardScreen extends StatefulWidget {
     this.endOutside,
     this.containsSelf,
     this.dockerDown,
+    this.webPage,
+    this.openUrl = openInBrowser,
   });
 
   final String projectId;
@@ -124,6 +127,10 @@ class DashboardScreen extends StatefulWidget {
 
   /// 마지막 전체 실행이 Docker 가 꺼져 있어 아무것도 띄우지 않았는지(AT-08). 없으면 늘 false.
   final bool Function(String projectId)? dockerDown;
+
+  /// 그 포트에 웹 화면이 있는지(`servesWebPage`). 없으면 카드에 [열기]를 두지 않는다.
+  final Future<bool?> Function(int port)? webPage;
+  final Future<void> Function(Uri url) openUrl;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -236,10 +243,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     }, onError: (Object e) => setState(() => _loadError = errorText(e)));
     _eventSub = widget.runner.events.listen((e) {
-      if (e case ItemStateChanged(:final item, :final state, :final reason) when item.projectId == _id) {
+      if (e case ItemStateChanged(:final item, :final state, :final reason, :final cause) when item.projectId == _id) {
         setState(() {
           _reasons[item] = reason;
-          if (state.isFailure) _picked = item.serviceId;
+          // 시작 단계에서 실패한 항목은 볼 로그가 없어, 로그 칸을 그 항목으로 바꾸면 보던 로그가 빈 화면으로 바뀐다. 실패 안내 카드는 따로 따라간다([_failedService]).
+          final service = _services.where((s) => s.id == item.serviceId).firstOrNull;
+          if (state.isFailure && (service == null || !_neverStarted(service, cause))) _picked = item.serviceId;
         });
         if (state == ItemState.portBusy) unawaited(_findOwner(item));
         if (state.isFailure) unawaited(_findLogFile(item));
@@ -277,15 +286,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   List<ServiceConfig> get _services => _project?.config?.services ?? const [];
 
+  /// 지금 실패했거나, 마지막 전체 실행에서 실패했고 아직 안 뜬 항목.
+  bool _isFailing(ServiceConfig s) {
+    final item = _ref(s);
+    if (widget.runner.stateOf(item).isFailure) return true;
+    final failedLast = _summary?.items.any((r) => r.outcome == ItemOutcome.failed && r.item == item) ?? false;
+    return failedLast && !isUp(widget.runner.stateOf(item));
+  }
+
   /// 먼저 볼 실패한 항목. 지금 실패한 항목이 없으면 마지막 전체 실행에서 실패했고 아직 안 뜬 항목.
   String? _failedOf(List<ServiceConfig> services) {
-    final lastFailed = {
-      for (final r in _summary?.items ?? const <ItemResult>[])
-        if (r.outcome == ItemOutcome.failed) r.item.serviceId,
-    };
     bool failed(ServiceConfig s) => widget.runner.stateOf(_ref(s)).isFailure;
-    bool failedLast(ServiceConfig s) => lastFailed.contains(s.id) && !isUp(widget.runner.stateOf(_ref(s)));
-    return (services.where(failed).firstOrNull ?? services.where(failedLast).firstOrNull)?.id;
+    return (services.where(failed).firstOrNull ?? services.where(_isFailing).firstOrNull)?.id;
   }
 
   ItemRef _ref(ServiceConfig s) => ItemRef(projectId: _id, serviceId: s.id);
@@ -307,7 +319,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _runAll() => _run('all', () async {
         _stoppedByUser = false;
-        final s = await _runFlow.runAll(context, _id);
+        final s = await _runFlow.runAll(context, _id, onStart: () {
+          if (mounted) setState(() => _tab = 0); // 어느 탭에서 눌러도 실행 로그가 보이게
+        });
         if (s == null || !mounted) return; // [취소]면 아무것도 띄우지 않았다
         // 직접 멈춘 것은 `건너뜀`·실패로 보이지 않게 이번 결과를 화면에 남기지 않는다
         if (_stoppedByUser && !s.items.any((r) => r.outcome == ItemOutcome.failed)) return;
@@ -326,17 +340,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (mounted && failed.isNotEmpty) toast(context, '${failed.first.item.serviceId}: ${failed.first.reason}');
       });
 
-  /// [시작 취소]·[더 기다리기]를 할 수 있는 실행기. 없으면 두 버튼을 숨긴다.
+  /// [더 기다리기]를 할 수 있는 실행기. 없으면 버튼을 숨긴다.
   RunControl? get _control => switch (widget.runner) {
         final RunControl c => c,
         _ => null,
       };
-
-  /// 아직 시작하지 않은 항목만 시작하지 않는다. 이미 켠 항목은 그대로 둔다(AT-27).
-  Future<void> _cancelRun(RunControl control) => _run('cancel', () {
-        _stoppedByUser = true;
-        return control.cancelRun(_id);
-      });
 
   /// 준비 시간을 넘긴 항목을 켜 둔 채 한 번 더 기다린다(AT-05).
   Future<void> _waitLonger(RunControl control, ServiceConfig s) => _run(s.id, () async {
@@ -571,9 +579,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  /// 버튼 옆에 보여 줄 단축키 글자.
-  String _key(String k) => Theme.of(context).platform == TargetPlatform.macOS ? '⌘$k' : 'Ctrl $k';
-
   /// 머리 캐릭터: 프로젝트 요약 상태에 맞춘다(그림만으로 구분하지 않게 옆에 상태 글자가 있다).
   MascotPose _pose(List<ItemState> states) {
     if (states.isEmpty) return MascotPose.empty;
@@ -671,15 +676,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
   static Widget _reveal(double f, Widget child) => ClipRect(clipBehavior: f < 1 ? Clip.hardEdge : Clip.none, child: Align(alignment: Alignment.topLeft, heightFactor: f, child: Opacity(opacity: f, child: child)));
 
   /// 실행 전에는 재생 아이콘, 실행 중에는 정지(사각형) 아이콘. 글자는 툴팁·스크린 리더용 이름으로 둔다.
-  /// 전체 실행을 기다리는 중에는 [시작 취소]와 정지를 함께 둔다(최신 코드를 받는 중에도 멈출 수 있게).
+  /// 전체 실행을 기다리는 중에도 정지가 보여, 받는 중·켜는 중 어느 때든 [전체 종료]로 멈춘다.
   List<Widget> _runButtons(({String label, (Color, Color) tone}) summary, bool anyUp, bool allBusy, {required bool compact, required bool narrow}) {
-    final cancel = _busy.contains('all') && _control != null;
     return [
       if (_devices case final model?) DeviceMenu(model: model, compact: compact, iconOnly: narrow),
-      if (cancel) _iconAction(compact, '시작 취소', Icons.close, _busy.contains('cancel') ? null : () => _cancelRun(_control!), quiet: true),
       if (anyUp || allBusy)
         // 실패가 있으면 알림 줄의 조치 버튼이 먼저 보이게 정지는 테두리형으로(목업 v2 3b).
-        _iconAction(compact, '전체 종료', Icons.stop, _busy.contains('stopAll') || _services.isEmpty ? null : _stopAll, quiet: summary.tone == C.bad, hint: _key('.'))
+        _iconAction(compact, '전체 종료', Icons.stop, _busy.contains('stopAll') || _services.isEmpty ? null : _stopAll, quiet: summary.tone == C.bad)
       else
         // 모두 터미널에서 켜져 있으면 띄울 게 없다
         _iconAction(compact, '전체 실행', Icons.play_arrow, _services.isEmpty || _services.every(_external) ? null : _runAll),
@@ -731,7 +734,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _rail(Project p) {
     if (_treeOpen) {
       return Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        FileTreePanel(root: p.folderPath, onCollapse: () => setState(() => _treeOpen = false)), // 운동장도 접힌 띠로 돌아간다
+        ValueListenableBuilder(
+          valueListenable: sidePanelWidth,
+          builder: (_, width, _) => FileTreePanel(root: p.folderPath, width: width, onCollapse: () => setState(() => _treeOpen = false)), // 운동장도 접힌 띠로 돌아간다
+        ),
         SideStrip(children: [
           IconButton(
             key: const ValueKey('show-field'),
@@ -788,18 +794,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
               if (sentence != null) Text(sentence, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: sentenceColor)),
               ?widget.setupPanels.headline?.call(context, p),
               if (_services.isEmpty && !_configBroken) ?widget.setupPanels.setup?.call(context, p), // 깨진 파일은 실행 방법이 없는 게 아니다
+              // 창이 넓어도 한 줄이 끝없이 길어지지 않게 폭을 제한하고, 세 줄을 넘으면 줄인다(전체는 마우스를 올리면 보인다)
+              if (about?.summary case final summary? when summary.trim().isNotEmpty)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: Tooltip(message: summary, child: Text(summary, maxLines: 3, overflow: TextOverflow.ellipsis, style: muted)),
+                ),
               Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                if (about?.summary case final summary?) Text(summary, style: muted),
-                if (repo != null) ...[const Text('·', style: muted), Text('저장소: $repo', style: muted)],
-                if (about?.memo case final memo?) ...[const Text('·', style: muted), Text('메모 ${memo.trim().length}자', style: muted)],
-                if (_summary case final s? when s.items.isNotEmpty) ...[const Text('·', style: muted), Text(_counts(s), style: muted)],
+                if (repo != null) _repoLink(repo, muted),
+                if (about?.memo case final memo?) ...[if (repo != null) const Text('·', style: muted), Text('메모 ${memo.trim().length}자', style: muted)],
+                if (_summary case final s? when s.items.isNotEmpty) ...[
+                  if (repo != null || about?.memo != null) const Text('·', style: muted),
+                  Text(_counts(s), style: muted),
+                ],
               ]),
             ];
   }
 
   /// 실행·정지·취소 버튼. 머리를 펼쳤을 때는 글자가 있는 버튼, 접었을 때만 작은 아이콘 버튼이다.
   /// [label] 은 툴팁과 스크린 리더 이름이기도 하다(색·그림만으로 구분하지 않는다).
-  Widget _iconAction(bool compact, String label, IconData icon, VoidCallback? onPressed, {bool quiet = false, String? hint}) {
+  Widget _iconAction(bool compact, String label, IconData icon, VoidCallback? onPressed, {bool quiet = false}) {
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(8));
     final Widget button;
     if (compact) {
@@ -824,10 +838,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
             )
           : FilledButton.icon(onPressed: onPressed, icon: Icon(icon, size: 20), label: text, style: style);
     }
-    return Semantics(label: label, button: true, excludeSemantics: true, child: Tooltip(message: hint == null ? label : '$label ($hint)', child: button));
+    return Semantics(label: label, button: true, excludeSemantics: true, child: Tooltip(message: label, child: button));
   }
 
-  /// 머리 요약 문장. 예: `4개 중 3개 준비 완료 · web 항목을 시작하지 못했어요`. 모두 꺼져 있으면 상태 칩 `중지`로 충분해 null.
+  /// 저장소 주소는 글자로 늘어놓지 않고 `GitHub` 링크로 보인다(누르면 브라우저). 주소는 마우스를 올리면 보인다.
+  /// http(s) 가 아닌 값은 열지 않고 그대로 글자로 둔다(남이 만든 popoling.yaml 일 수 있다).
+  Widget _repoLink(String repo, TextStyle muted) {
+    final uri = Uri.tryParse(repo);
+    if (uri == null || !(uri.isScheme('http') || uri.isScheme('https')) || uri.host.isEmpty) return Text('저장소: $repo', style: muted);
+    final label = uri.host == 'github.com' || uri.host == 'www.github.com' ? 'GitHub' : '저장소';
+    return Tooltip(
+      message: repo,
+      child: InkWell(
+        onTap: () => widget.openUrl(uri),
+        child: Text(label, style: muted.copyWith(color: C.primary, decoration: TextDecoration.underline, decorationColor: C.primary)),
+      ),
+    );
+  }
+
+  /// 머리 안내 문장: 설정 오류·실행 항목 없음·Docker 꺼짐일 때만. 실행 상태는 상태 칩과 카드가 보여 줘 null.
   String? _sentence(List<ItemState> states) {
     if (_configBroken && projectSummary(states, configBroken: true).label == '설정 오류') {
       return '설정 파일에 고칠 곳이 있어요. 아래 안내를 보고 설정 탭에서 고쳐 주세요.';
@@ -835,21 +864,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (_services.isEmpty) {
       return widget.setupPanels.setup != null ? '실행 방법을 아직 못 찾았어요.' : '실행 항목이 아직 없어요. popoling.yaml 에 실행 방법을 적어 주세요.';
     }
-    final n = states.length;
-    final k = states.where((s) => s == ItemState.ready || s == ItemState.connected).length;
-    final failed = [for (final (i, s) in _services.indexed) if (states[i].isFailure || states[i] == ItemState.portBusy) s.id];
-    final lost = [for (final (i, s) in _services.indexed) if (states[i] == ItemState.disconnected) s.id];
-    // 목업 v2 문구. 항목 이름 뒤 조사는 영문 이름이 많아 '항목을'로 받는다. 상태 칩처럼 끊긴 원격 항목도 실패로 본다.
-    if (failed.isNotEmpty || lost.isNotEmpty) {
-      final why = [
-        if (failed.isNotEmpty) '${failed.join(', ')} 항목을 시작하지 못했어요',
-        if (lost.isNotEmpty) '${lost.join(', ')} 항목 연결이 끊겼어요',
-      ];
-      return '일부만 실행 중이에요 · $n개 중 $k개 준비 완료, ${why.join(', ')}';
-    }
-    if (states.any(isStarting)) return '시작하는 중 · $n개 중 $k개 준비 완료';
-    if (k == n) return '실행 중 · $n개 항목이 모두 준비됐어요';
-    if (k > 0) return '실행 중 · $n개 중 $k개 준비 완료';
+    // 실행 진행 문장은 두지 않는다. 상태 칩·카드·알림 줄이 같은 것을 알려 준다.
     if (_dockerDown) return '확인 필요 · Docker 가 꺼져 있어 아무 항목도 시작하지 않았어요';
     return null; // 마지막 실행 시각은 오른쪽 버튼 아래에 있다
   }
@@ -900,12 +915,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ]);
     }
     if (_outsideDocker(s)) {
-      return _notice(C.ok, '${s.id} · 터미널 등에서 켜 둔 Docker를 그대로 쓰고 있어요. 포폴링이 끄지 않아요. 터미널에서 끈 뒤 새로고침(F5)하면 포폴링에서 켤 수 있어요.', const []);
+      return _notice(C.ok, '${s.id} · 터미널 등에서 켜 둔 Docker를 그대로 쓰고 있어요. 포폴링이 끄지 않아요. 터미널에서 끈 뒤 새로고침하면 포폴링에서 켤 수 있어요.', const []);
     }
     if (widget.externalPid?.call(item) case final pid?) {
       // 카드에 `이미 켜져 있음 · 터미널` 이 있고 끌 때 확인 창이 따로 뜨니, 끌 수 있으면 안내를 더하지 않는다
       if (widget.endOutside != null) return null;
-      return _notice(C.ok, '${s.id} · 터미널 등에서 이미 켜져 있어요 (PID $pid). 포폴링이 띄운 게 아니라서 여기서 끄지 않아요. 그 창에서 끈 뒤 새로고침(F5)하면 다시 켤 수 있어요.', const []);
+      return _notice(C.ok, '${s.id} · 터미널 등에서 이미 켜져 있어요 (PID $pid). 포폴링이 띄운 게 아니라서 여기서 끄지 않아요. 그 창에서 끈 뒤 새로고침하면 다시 켤 수 있어요.', const []);
     }
     if (state == ItemState.unknown) {
       // 남의 프로세스일 수 있으니 끄는 버튼은 주지 않는다(AT-07). 화면에 OS 분기를 두지 않으려고 두 도구 이름을 함께 쓴다.
@@ -949,16 +964,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Btn('다시 켜기', small: true, onPressed: busy ? null : () => _start(s)),
       ]);
     }
+    if (state == ItemState.waiting) return null; // 카드에 `대기 중`이 있어 안내를 더하지 않는다
     if (reason != null && !isUp(state)) return _notice(state == ItemState.portBusy ? C.port : C.bad, reason, const []);
     return null;
   }
 
   /// 실행 흐름: 의존 순서대로 카드를 잇는다. 좁으면 줄을 바꾼다.
-  Widget _flow() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
-        const Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 2, children: [
-          Text('실행 흐름', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-          Text('누르면 그 항목의 로그를 보여줘요', style: TextStyle(fontSize: 13, color: C.muted)),
-        ]),
+  Widget _flow() => Column(key: const ValueKey('flow'), crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
+        const Text('실행 흐름', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
         LayoutBuilder(builder: (context, box) {
           const gap = 18.0;
           final n = _services.length;
@@ -1025,6 +1038,45 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  /// 켜진 항목 → 웹 화면이 있는 포트. 값이 null 이면 확인 중이거나 화면이 없다.
+  final _pages = <String, int?>{};
+
+  /// [s] 의 웹 화면 포트. 켜진 뒤 처음 볼 때 확인을 시작하고, 꺼지면 잊는다.
+  int? _webPort(ServiceConfig s, bool up) {
+    final probe = widget.webPage;
+    if (!up || probe == null) {
+      _pages.remove(s.id);
+      return null;
+    }
+    final ports = switch (s) {
+      ProcessService(:final ports) || ComposeService(:final ports) => ports,
+      _ => const <int>[],
+    };
+    if (!_pages.containsKey(s.id) && ports.isNotEmpty) {
+      _pages[s.id] = null;
+      unawaited(_findPage(s.id, ports, probe));
+    }
+    return _pages[s.id];
+  }
+
+  Future<void> _findPage(String id, List<int> ports, Future<bool?> Function(int) probe) async {
+    // 준비 조건이 없는 항목은 서버가 듣기 전에 `준비 완료`가 될 수 있어 몇 번 더 본다
+    for (var i = 0; i < 15 && mounted && _pages.containsKey(id); i++) {
+      var waiting = false;
+      for (final port in ports) {
+        final page = await probe(port);
+        if (!mounted || !_pages.containsKey(id)) return;
+        if (page == true) {
+          setState(() => _pages[id] = port);
+          return;
+        }
+        waiting = waiting || page == null;
+      }
+      if (!waiting) return;
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+  }
+
   Widget _flowCard(ServiceConfig s) {
     final item = _ref(s);
     final state = widget.runner.stateOf(item);
@@ -1078,12 +1130,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
               action,
             ]),
             const SizedBox(height: 2),
-            if (external)
-              _dotLabel(StatusChip(_outsideDocker(s) ? '밖에서 켜짐' : '이미 켜져 있음 · 터미널', C.ok))
-            else if (state == ItemState.unknown)
-              Tooltip(message: '포폴링이 띄운 프로그램인지 확인할 수 없어 끄지 않았어요. 위 안내를 봐 주세요.', child: _dotLabel(stateChip(state)))
-            else
-              _dotLabel(skipped ? const StatusChip('건너뜀', C.idle) : stateChip(seen && state == ItemState.skipped ? ItemState.stopped : state)),
+            // 상태 글자는 왼쪽, [열기]는 같은 줄 오른쪽 끝
+            Row(spacing: 8, children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: external
+                      ? _dotLabel(StatusChip(_outsideDocker(s) ? '밖에서 켜짐' : '이미 켜져 있음 · 터미널', C.ok))
+                      : state == ItemState.unknown
+                          ? Tooltip(message: '포폴링이 띄운 프로그램인지 확인할 수 없어 끄지 않았어요. 위 안내를 봐 주세요.', child: _dotLabel(stateChip(state)))
+                          : _dotLabel(skipped ? const StatusChip('건너뜀', C.idle) : stateChip(seen && state == ItemState.skipped ? ItemState.stopped : state)),
+                ),
+              ),
+              if (_webPort(s, state == ItemState.ready || external) case final port?)
+                Tooltip(message: 'localhost:$port', child: Btn('열기', small: true, onPressed: () => widget.openUrl(Uri.parse('http://localhost:$port')))),
+            ]),
             if (blocked != null) Text(blocked, style: TextStyle(fontSize: 12.5, color: C.warn.$2)),
             // "이미지 만드는 중"·"api 와 함께 켜졌어요"(#178)
             if (s is! RemoteService && !external && isUp(state) && _reasons[item] != null)
@@ -1134,12 +1195,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
     ]);
   }
 
+  List<ServiceConfig> get _logged => [for (final s in _services) if (s is! RemoteService) s];
+
+  /// 실패 안내 카드를 보일 항목: 고른 카드 → 실패한 항목.
+  /// 고른 카드가 그 자체로 실패 중이면 그 카드, 아니면 실패한 항목. 로그 칸이 다른 항목에 머물러도 실패 안내 카드는 실패를 따라간다.
+  ServiceConfig? get _failedService {
+    final logged = _logged;
+    final picked = logged.where((s) => s.id == _picked).firstOrNull;
+    if (picked != null && _isFailing(picked)) return picked;
+    return logged.where((s) => s.id == _failedOf(logged)).firstOrNull ?? picked;
+  }
+
+  /// 시작 단계에서 실패해 볼 만한 로그가 없는 항목. 자동으로 이 항목 로그로 바꾸면 보던 로그가 갑자기 빈 화면으로 바뀐다.
+  /// 프로세스는 포트 사용 중·도구 없음·.env 없음일 때. Docker 는 컨테이너가 새로 만들어지거나 못 만들어져 로그가 없으니,
+  /// 떠 있다가 멈췄거나([Crashed]) 준비 시간이 지난([ReadyTimeout]) 것만 빼고 모두. 원인을 모르는 옛 기록도 시작 실패로 본다.
+  /// [cause] 는 방금 온 실패 이벤트의 원인. 없으면 실행기가 아는 원인과 마지막 실행 기록에서 찾는다.
+  bool _neverStarted(ServiceConfig s, [FailureCause? cause]) {
+    final item = _ref(s);
+    cause ??= widget.runner.causeOf(item) ?? _summary?.items.where((r) => r.item == item).firstOrNull?.cause;
+    return switch (s) {
+      ComposeService() => cause is! Crashed && cause is! ReadyTimeout,
+      _ => cause is PortBusy || cause is ToolMissing || cause is EnvFileMissing,
+    };
+  }
+
   /// 로그 탭에 보일 항목: 고른 카드 → 실패한 항목 → 첫 프로세스.
+  /// 시작도 못 한 실패 항목은 로그가 없어, 자동으로 바꾸면 보던 로그가 갑자기 비어 보인다. 그 실패는 안내 카드([_failedService])로 보인다.
   ServiceConfig? get _selectedService {
-    final logged = [for (final s in _services) if (s is! RemoteService) s];
+    final logged = _logged;
     if (logged.isEmpty) return null;
     ServiceConfig? byId(String? id) => logged.where((s) => s.id == id).firstOrNull;
-    return byId(_picked) ?? byId(_failedOf(logged)) ?? logged.whereType<ProcessService>().firstOrNull ?? logged.first;
+    final failed = byId(_failedOf(logged));
+    return byId(_picked) ?? (failed != null && !_neverStarted(failed) ? failed : null) ?? logged.whereType<ProcessService>().firstOrNull ?? logged.first;
   }
 
   Widget _logTab() {
@@ -1154,15 +1241,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ]);
     }
     final item = _ref(s);
+    final failedItem = _ref(_failedService ?? s);
     // 잘 뜬 뒤 멈춘 항목은 전체 실행 결과에 실패로 남지 않아 지금 원인으로 만든다. 지난 실패보다 지금 멈춤이 먼저다.
-    final result = switch (widget.runner.causeOf(item)) {
-      final Crashed c => ItemResult(item: item, outcome: ItemOutcome.failed, reason: _reasons[item], exitCode: c.exitCode, cause: c),
-      _ => _summary?.items.where((r) => r.item == item && r.outcome == ItemOutcome.failed).firstOrNull,
+    final result = switch (widget.runner.causeOf(failedItem)) {
+      final Crashed c => ItemResult(item: failedItem, outcome: ItemOutcome.failed, reason: _reasons[failedItem], exitCode: c.exitCode, cause: c),
+      _ => _summary?.items.where((r) => r.item == failedItem && r.outcome == ItemOutcome.failed).firstOrNull,
     };
     final failure = widget.panels.failure;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
       // shortcut: 전체 실행 기록이 없으면 카드도 없다(AI 분석이 기록을 함께 보낸다). 계약에서 run 이 선택이 되면 풀기.
-      if (failure != null && result != null && _summary != null && !isUp(widget.runner.stateOf(item))) failure(context, result, _summary!),
+      if (failure != null && result != null && _summary != null && !isUp(widget.runner.stateOf(failedItem))) failure(context, result, _summary!),
       // 빌드 실패면 실패 안내 카드(위)에 같은 [다시 빌드하고 시작]이 있다(#180).
       if ((s, widget.runner) case (ComposeService(), final ComposeRebuild control) when !(failure != null && result?.cause is ImageBuildFailed))
         _notice(C.idle, '${s.id} 코드를 고쳤으면 이미지를 다시 만들어야 새 코드가 돌아요.', [

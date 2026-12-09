@@ -265,18 +265,19 @@ class _SettingsTabState extends State<SettingsTab> {
           ),
         ),
       if (p.configIssues.any((i) => i.isUnconfirmedCommands) && p.config != null)
+        // 오류나 경고가 아니라 사용자 확인을 기다리는 단계라 노란색 경고 대신 파란 확인 모양으로 보인다
         Notice(
-          bg: C.warn.$1,
-          border: C.warn.$1,
-          icon: Icons.warning_amber,
-          iconColor: C.warn.$2,
+          bg: C.remote.$1,
+          border: const Color(0xFFD9E2FF),
+          icon: Icons.fact_check_outlined,
+          iconColor: C.remote.$2,
           trailing: [Btn('확인하고 실행 허용', small: true, primary: true, onPressed: _confirming ? null : _confirmCommands)],
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
             Text('처음 실행하거나 명령이 바뀌었어요. 아래 명령을 확인한 뒤 [확인하고 실행 허용]을 눌러 주세요.',
-                style: TextStyle(fontSize: 14, color: C.warn.$2, height: 1.5)),
+                style: TextStyle(fontSize: 14, color: C.remote.$2, height: 1.5)),
             if (_commit case final c?)
               Text(configCommitNote(c),
-                  style: TextStyle(fontSize: 12.5, color: C.warn.$2, height: 1.5)),
+                  style: TextStyle(fontSize: 12.5, color: C.remote.$2, height: 1.5)),
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(color: C.surface, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(8)),

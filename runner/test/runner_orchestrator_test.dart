@@ -562,6 +562,20 @@ void main() {
       expect(summary.items.map((r) => r.stoppedByUser), [true, true]);
     });
 
+    test('준비를 기다리는 중 전체 종료하면 시작하던 항목도 멈추고 남은 항목은 시작하지 않는다', () async {
+      final o = twoItems(const ProcessService(id: 'a', command: ['sleep', '41'], ready: LogReady(pattern: 'never', timeout: _s5)));
+      final running = o.runAll('demo');
+      await Future<void>.delayed(_ms300);
+      await o.stopAll('demo');
+      final summary = await running.timeout(const Duration(seconds: 1));
+
+      expect(summary.items.firstWhere((r) => r.item == b).reason, contains('전체 종료'));
+      expect(summary.items.map((r) => r.stoppedByUser), [true, true]);
+      expect(o.stateOf(a), ItemState.stopped);
+      expect(o.stateOf(a).isFailure, isFalse);
+      expect(o.liveProcesses, isEmpty);
+    });
+
     test('시작 취소해도 전체 실행 전에 이미 떠 있던 항목은 그대로 둔다', () async {
       final o = twoItems(const ProcessService(id: 'a', command: ['sleep', '44'], ready: LogReady(pattern: 'never', timeout: _s5)));
       // a 를 먼저 띄워 둔다(준비 조건을 못 채워 running). 전체 실행은 a 를 새로 시작한 게 아니다.
@@ -1431,6 +1445,20 @@ void main() {
       final s = await o.runAll('demo');
       expect(s.items.single.outcome, ItemOutcome.skipped);
       expect(s.pull!.message, contains('시작 취소'));
+      expect(o.liveProcesses, isEmpty);
+    });
+
+    test('받기가 느려도 전체 종료하면 전체 실행은 바로 끝나고 받은 코드를 반영하지 않는다', () async {
+      final git = _SlowGit();
+      final o = orchestrator(project(), git: git);
+      final running = o.runAll('demo');
+      await Future<void>.delayed(_ms300);
+      await o.stopAll('demo');
+      final s = await running.timeout(const Duration(seconds: 1));
+      expect(s.items.single.outcome, ItemOutcome.skipped);
+      expect(s.pull!.message, contains('전체 종료'));
+      git.gate.complete();
+      await Future<void>.delayed(_ms300);
       expect(o.liveProcesses, isEmpty);
     });
 

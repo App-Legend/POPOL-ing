@@ -571,12 +571,14 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     await _pullNows[projectId]?.then((_) {}, onError: (_) {}); // 받는 도중에 띄우면 반쯤 바뀐 코드로 실행된다. 실패는 Git 탭이 보여 준다
     var project = await _project(projectId);
     final startedAt = DateTime.now();
-    const cancelled = PullResult(outcome: ItemOutcome.skipped, message: '시작 취소를 눌러서 최신 코드를 받지 않았어요.');
+    // 기다림을 끊은 것이 [전체 종료]인지 [시작 취소]인지에 따라 안내 글의 버튼 이름이 다르다
+    String by() => (_stopAlls[projectId] ?? 0) != stopAlls ? '전체 종료' : '시작 취소';
+    PullResult cancelled() => PullResult(outcome: ItemOutcome.skipped, message: '${by()}를 눌러서 최신 코드를 받지 않았어요.');
     final pulling = project.config?.git.pullBeforeRun ?? false
-        ? git?.pull(project.folderPath, veto: () => cancel.isCompleted ? cancelled.message : _noPull(projectId, stopAlls))
+        ? git?.pull(project.folderPath, veto: () => cancel.isCompleted ? cancelled().message : _noPull(projectId, stopAlls))
         : null;
     // 받기가 느려도 시작 취소하면 바로 끝낸다. 뒤에서 마저 도는 받기는 veto 가 반영을 막는다.
-    final pull = pulling == null ? null : await Future.any<PullResult?>([pulling, cancel.future.then((_) => cancelled)]);
+    final pull = pulling == null ? null : await Future.any<PullResult?>([pulling, cancel.future.then((_) => cancelled())]);
     // 받은 코드의 popoling.yaml 로 띄운다. 받기 전에 읽은 설정으로 띄우면 새 코드를 예전 명령으로 실행한다(#103).
     if (pull?.outcome == ItemOutcome.ok && !cancel.isCompleted) {
       final fresh = await _reload(projectId) ?? project;
@@ -620,8 +622,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
       final failedDep = s.dependsOn.where((d) => results[d] != null && results[d]!.outcome != ItemOutcome.ok);
       if ((_stopAlls[projectId] ?? 0) != stopAlls || cancel.isCompleted) {
         if (stateOf(item) == ItemState.waiting) _set(item, ItemState.stopped);
-        final why = cancel.isCompleted ? '시작 취소' : '전체 종료';
-        results[s.id] = ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '$why를 눌러서 시작하지 않았어요.', stoppedByUser: true);
+        results[s.id] = ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '${by()}를 눌러서 시작하지 않았어요.', stoppedByUser: true);
       } else if (failedDep.isNotEmpty) {
         final dep = results[failedDep.first]!;
         final what = dep.stoppedByUser
@@ -636,7 +637,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
         // 시작 취소는 기다림을 끊고, 이번 실행이 새로 시작한 항목도 멈춘다(cancelRun).
         if (s is! RemoteService && !_isUp(stateOf(item))) started.add(s);
         results[s.id] = await Future.any<ItemResult?>([_up(project, s), cancel.future.then((_) => null)]) ??
-            ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '시작 취소를 눌러서 준비를 끝까지 기다리지 않았어요.', stoppedByUser: true);
+            ItemResult(item: item, outcome: ItemOutcome.skipped, reason: '켜는 중에 ${by()}를 눌러서 멈췄어요.', stoppedByUser: true);
       }
     }
     final summary = RunSummary(
@@ -703,6 +704,8 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   Future<RunSummary> stopAll(String projectId) async {
     _stopAlls.update(projectId, (n) => n + 1, ifAbsent: () => 1);
     _runAlls.remove(projectId); // 진행 중인 실행은 남은 항목을 건너뛰고 끝난다. 다음 [전체 실행]은 새로 시작한다
+    // 최신 코드를 받거나 준비를 기다리는 중이어도 실행이 바로 끝나게 기다림을 끊는다
+    if (_cancelRuns[projectId] case final cancel? when !cancel.isCompleted) cancel.complete();
     final startedAt = DateTime.now();
     List<ServiceConfig> current;
     try {
@@ -828,7 +831,23 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   @override
   Future<ItemResult> start(ItemRef item) async {
     final project = await _project(item.projectId);
-    return _up(project, _service(project, item.serviceId));
+    return _fixLastRun(await _up(project, _service(project, item.serviceId)));
+  }
+
+  /// 항목을 따로 켜서 성공했으면 마지막 전체 실행 기록의 그 항목도 성공으로 고친다.
+  /// 안 그러면 카드가 `실행 중`인데 `마지막 실행 · 실패`로 남는다. 시각은 그대로 둔다.
+  Future<ItemResult> _fixLastRun(ItemResult result) async {
+    if (result.outcome != ItemOutcome.ok) return result;
+    final last = await store.lastRun(result.item.projectId);
+    if (last == null || !last.items.any((r) => r.item == result.item && r.outcome != ItemOutcome.ok)) return result;
+    await store.saveRun(RunSummary(
+      projectId: last.projectId,
+      startedAt: last.startedAt,
+      finishedAt: last.finishedAt,
+      pull: last.pull,
+      items: [for (final r in last.items) r.item == result.item ? result : r],
+    ));
+    return result;
   }
 
   @override
@@ -836,7 +855,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     final project = await _project(item.projectId);
     final service = _service(project, item.serviceId);
     if (service is! ComposeService) return _fail(item, 'Docker 항목만 다시 빌드할 수 있어요.');
-    return _up(project, service, rebuild: true);
+    return _fixLastRun(await _up(project, service, rebuild: true));
   }
 
   @override

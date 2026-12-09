@@ -104,8 +104,8 @@ class _UsagePanelState extends State<UsagePanel> {
           // 프로젝트가 많으면 이 칸만 스크롤한다
           Flexible(
             child: SingleChildScrollView(
+              // 패널이 좁아도 프로젝트 이름이 보이게 아이콘 칸을 두지 않는다
               child: _Row(
-                icon: Icons.dns_outlined,
                 children: [
                   const Text('프로젝트별', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                   const Padding(
@@ -206,9 +206,9 @@ String bytes(int n) {
 
 /// 목업의 한 줄: 왼쪽 아이콘 칸과 내용.
 class _Row extends StatelessWidget {
-  const _Row({required this.icon, required this.children});
+  const _Row({this.icon, required this.children});
 
-  final IconData icon;
+  final IconData? icon;
   final List<Widget> children;
 
   @override
@@ -216,7 +216,7 @@ class _Row extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
         decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.divider))),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 14, children: [
-          Container(
+          if (icon != null) Container(
             width: 40,
             height: 40,
             decoration: BoxDecoration(color: C.bg, borderRadius: BorderRadius.circular(10)),
