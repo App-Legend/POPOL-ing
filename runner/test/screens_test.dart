@@ -281,8 +281,13 @@ class _FakeGit extends GitAdapter {
   GitStatus? current;
   final GitStatus? remote;
 
+  void Function()? onStatus;
+
   @override
-  Future<GitStatus?> status(String folder) async => current;
+  Future<GitStatus?> status(String folder) async {
+    onStatus?.call();
+    return current;
+  }
 
   @override
   Future<bool> fetch(String folder) async {
@@ -706,6 +711,27 @@ void main() {
       expect(find.text('일부 실패 · 2/4'), findsOneWidget);
       expect(find.text('성공 2 · 실패 1 · 건너뜀 1'), findsOneWidget);
       expect(find.text('건너뜀'), findsOneWidget);
+    });
+
+    testWidgets('창으로 돌아오면 밖에서 켠 것과 Git 을 다시 보고 지난 건너뜀 표시를 지운다(#268)', (tester) async {
+      final checked = <String>[];
+      final git = _FakeGit(null);
+      var reads = 0;
+      final runner = FakeOrchestrator(projects, failing: {const ItemRef(projectId: 'my-team-project', serviceId: 'api')});
+      await pumpScreen(tester, dashboard(runner, git: git..onStatus = () => reads++, checkExternal: (id) async => checked.add(id)));
+      await tester.tap(tip('전체 실행'));
+      await tester.pumpAndSettle();
+      expect(find.text('건너뜀'), findsOneWidget);
+      final before = reads;
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      expect(checked, hasLength(2));
+      expect(reads, greaterThan(before));
+      expect(find.text('건너뜀'), findsNothing);
+      expect(find.text('성공 2 · 실패 1 · 건너뜀 1'), findsOneWidget, reason: '마지막 실행 결과 자체는 남는다');
     });
 
     testWidgets('직접 멈춘 항목은 건너뜀이 아니라 중지로 보여 준다(#274)', (tester) async {
@@ -1170,10 +1196,25 @@ void main() {
       expect(find.text('지금 보는 프로젝트'), findsNothing);
     });
 
+    testWidgets('다른 탭에서 [전체 실행]하면 실행이 끝나기 전에 로그 탭으로 바뀐다 (#289)', (tester) async {
+      final runner = _SlowRunAll(projects);
+      await pumpScreen(tester, dashboard(runner, tabs: [ProjectTab(id: 'x', label: '다른 탭', order: 1, build: (_, _) => const Text('다른 탭 내용'))]));
+      await tester.tap(find.text('다른 탭'));
+      await tester.pumpAndSettle();
+      await tester.tap(tip('전체 실행'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('다른 탭 내용'), findsNothing);
+      expect(find.text('실행 흐름'), findsOneWidget);
+      runner.gate.complete();
+      await tester.pumpAndSettle();
+    });
+
     group('pull 뒤 바뀐 명령 확인 창 (#103)', () {
       final commit = FileCommit(shortHash: '4d6153a', author: '윤서', committedAt: DateTime(2026, 12, 1, 9, 5), subject: 'web 실행 명령 바꿈');
 
-      DashboardScreen screen(_SyncProjects repo, Orchestrator runner) => DashboardScreen(
+      DashboardScreen screen(_SyncProjects repo, Orchestrator runner, {List<ProjectTab> tabs = const []}) => DashboardScreen(
+            tabs: tabs,
             projectId: 'my-team-project',
             projects: repo,
             runner: runner,
@@ -1215,15 +1256,39 @@ void main() {
       testWidgets('이미 명령 확인이 필요하면(Git 탭에서 받은 뒤) 실행하기 전에 묻고, [취소]면 실행하지 않는다', (tester) async {
         final repo = _SyncProjects();
         final runner = _PullChangesCommands(repo);
-        await pumpScreen(tester, screen(repo, runner));
+        await pumpScreen(tester, screen(repo, runner, tabs: [ProjectTab(id: 'x', label: '다른 탭', order: 1, build: (_, _) => const Text('다른 탭 내용'))]));
         repo.changed = await repo.webChanged();
+        await tester.tap(find.text('다른 탭'));
+        await tester.pumpAndSettle();
         await tester.tap(tip('전체 실행'));
         await tester.pumpAndSettle();
         expect(find.text('최신 코드에서 실행 명령이 바뀌었어요'), findsOneWidget);
         await tester.tap(find.text('취소'));
         await tester.pumpAndSettle();
         expect(runner.runs, 0, reason: '아무것도 실행하지 않는다');
+        expect(find.text('다른 탭 내용'), findsOneWidget, reason: '[취소]면 탭을 바꾸지 않는다 (#289)');
       });
+    });
+
+    testWidgets('웹 화면이 있는 켜진 항목 카드에만 [열기]가 보이고 누르면 브라우저로 연다', (tester) async {
+      final opened = <Uri>[];
+      await pumpScreen(
+        tester,
+        DashboardScreen(
+          projectId: 'my-team-project',
+          projects: projects,
+          runner: FakeOrchestrator(projects),
+          ports: FakePortProbe(),
+          runtime: FakeRuntimeQuery(),
+          webPage: (port) async => port == 5173,
+          openUrl: (url) async => opened.add(url),
+        ),
+      );
+      expect(find.text('열기'), findsNothing, reason: '켜기 전');
+      await tester.tap(tip('전체 실행'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('열기'));
+      expect(opened, [Uri.parse('http://localhost:5173')]);
     });
 
     testWidgets('포트 주인이 내 다른 항목이면 그 항목 중지 버튼을 보여 준다 (AT-17)', (tester) async {

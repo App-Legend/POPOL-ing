@@ -467,6 +467,95 @@ void main() {
     expect(inCard('my-team-project', find.textContaining('분석 위젯')), findsNothing);
   });
 
+  testWidgets('카드 자리에는 cardSetup(버튼 없는 위젯)이 있으면 그것을 쓴다', (tester) async {
+    await open(tester, setup: ProjectSetupPanels(setup: (_, p) => Text('프로젝트 화면 위젯 ${p.id}'), cardSetup: (_, p) => Text('카드 위젯 ${p.id}')));
+    expect(inCard('algo-study', find.text('카드 위젯 algo-study')), findsOneWidget);
+    expect(inCard('algo-study', find.text('프로젝트 화면 위젯 algo-study')), findsNothing);
+  });
+
+  testWidgets('카드 설명은 30자를 넘기지 않고 끝을 ... 으로 생략한다', (tester) async {
+    final long = Project(
+      id: 'long',
+      name: 'long',
+      folderPath: '/projects/long',
+      registeredAt: DateTime(2026, 11, 1),
+      config: ProjectConfig(about: About(summary: '가' * 40, stack: const ['React'])),
+    );
+    await open(tester, projects: FakeProjectRepository(projects: [long]));
+    expect(inCard('long', find.text('${'가' * 27}...')), findsOneWidget);
+    expect(inCard('long', find.textContaining('가' * 28)), findsNothing);
+    expect(inCard('long', find.widgetWithText(Tag, 'React')), findsOneWidget, reason: '기술 스택은 그대로 둔다');
+  });
+
+  testWidgets('[목록으로 보기]를 누륵면 카드가 한 줄에 하나씩 쌓이고, [카드로 보기]로 되돌아온다', (tester) async {
+    await open(tester);
+    expect(shownCards(tester), hasLength(5));
+    final before = tester.getTopLeft(inCard('popoling', find.text('popoling')).first);
+
+    await tester.tap(find.byKey(const Key('catalog-view-list')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: '목록 보기에서 넘침 오류가 없어야 한다');
+    expect(shownCards(tester), hasLength(5), reason: '보기만 바뀌고 같은 프로젝트를 보인다');
+    final after = tester.getTopLeft(inCard('popoling', find.text('popoling')).first);
+    expect(after.dx, lessThan(before.dx), reason: '목록에서는 카드가 창 왼쪽부터 한 줄씩 놓인다');
+    expect(after.dy, greaterThan(before.dy), reason: '앞 카드가 한 줄을 다 쓰므로 다음 카드는 더 아래에 놓인다');
+
+    await tester.tap(find.byKey(const Key('catalog-view-grid')));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(inCard('popoling', find.text('popoling')).first), before);
+  });
+
+  testWidgets('목록 보기에서도 검색·필터가 그대로 동작한다', (tester) async {
+    await open(tester);
+    await tester.tap(find.byKey(const Key('catalog-view-list')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('catalog-search')), 'React');
+    await tester.pumpAndSettle();
+    expect(shownCards(tester), ['my-team-project']);
+    await tapChip(tester, '전체');
+    await tester.enterText(find.byKey(const Key('catalog-search')), '');
+    await tester.pumpAndSettle();
+    expect(shownCards(tester), hasLength(5));
+  });
+
+  testWidgets('목록 보기도 좁은 창(944)에서 넘치지 않는다', (tester) async {
+    await open(tester, width: 944);
+    await tester.tap(find.byKey(const Key('catalog-view-list')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(shownCards(tester), hasLength(5));
+  });
+
+  testWidgets('목록 보기에서는 핀·묶음·빼기가 카드 오른쪽 맨 위, 동작은 그 아래에 놓인다', (tester) async {
+    await open(tester, layout: HomeLayoutStore.memory());
+    await tester.tap(find.byKey(const Key('catalog-view-list')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final card = tester.getRect(find.byKey(const ValueKey('catalog-card-popoling')));
+    final pin = tester.getRect(inCard('popoling', find.byTooltip('고정하기')));
+    final group = tester.getRect(inCard('popoling', find.byTooltip('묶음 정하기')));
+    final remove = tester.getRect(inCard('popoling', find.byTooltip('목록에서 빼기')));
+    final openBtn = tester.getRect(inCard('popoling', find.widgetWithText(Btn, '열기')));
+    final runBtn = tester.getRect(inCard('popoling', find.widgetWithText(Btn, '전체 실행')));
+
+    expect(remove.right, closeTo(card.right - 16, 1), reason: '카드 오른쪽 끝(패딩 16)에 붙는다');
+    expect(pin.top, remove.top);
+    expect(group.top, remove.top);
+    expect(pin.left, lessThan(group.left));
+    expect(group.left, lessThan(remove.left));
+    expect(pin.top, lessThan(card.top + 32), reason: '카드 맨 위에 놓인다');
+    expect(openBtn.top, greaterThanOrEqualTo(remove.bottom), reason: '동작은 아이콘 줄 바로 아래에 놓인다');
+    expect(runBtn.right, closeTo(remove.right, 1), reason: '동작 줄도 같은 오른쪽 끝에 맞춘다');
+  });
+
+  testWidgets('격자 보기에서는 핀·빼기가 여전히 이름 옆에 놓인다', (tester) async {
+    await open(tester, layout: HomeLayoutStore.memory());
+    final name = tester.getRect(inCard('popoling', find.text('popoling')));
+    final remove = tester.getRect(inCard('popoling', find.byTooltip('목록에서 빼기')));
+    expect(remove.top, lessThanOrEqualTo(name.bottom), reason: '격자 보기 배치는 바꾸지 않는다');
+  });
+
   testWidgets('#56 프로젝트 목록을 읽지 못하면 [다시 불러오기]로 다시 읽는다', (tester) async {
     final repo = _FailOnceRepository();
     await open(tester, projects: repo);

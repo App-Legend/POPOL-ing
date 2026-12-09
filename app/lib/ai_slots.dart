@@ -7,6 +7,8 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 import 'package:popoling_runner/runner.dart' show ComposeRebuild;
 
+import 'copyable_lines.dart';
+
 /// 프로젝트 화면 안의 AI 자리(AI-02 실패 원인 분석, AI-03 헬스체크 요약, AI-05 CI 실패 원인 분석).
 ///
 /// `runner` 는 `ai/` 를 모르므로 `app/` 이 채워 [ProjectPanels] 로 넘긴다. 구현은 등록이 끝난 뒤 그릴 때 꺼낸다.
@@ -29,29 +31,32 @@ ProjectPanels projectPanels(AppRegistry app, {Future<void> Function(Uri url)? op
       title: '${item.item.serviceId}이 실패한 이유',
       danger: true,
       // 실행기가 준 원인으로 만든 실패 안내 카드(#89)를 먼저 보인다. AI 분석은 키가 없으면 "API 키 필요"만 나오기 때문.
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
-        ai.FailureGuideCard(
-          item: item,
-          runner: app.read<Orchestrator>(),
-          ports: tryRead<PortProbe>(),
-          // 진짜 실행기만 [다시 빌드하고 시작]을 한다(#180). 데모 모드의 가짜 실행기면 버튼이 없다.
-          rebuild: switch (app.read<Orchestrator>()) {
-            final ComposeRebuild control => control.rebuildAndStart,
-            _ => null,
-          },
-        ),
-        ai.FailureAnalysisPanel(
-          item: item,
-          run: run,
-          client: app.read<LlmClient>(),
-          keys: keys,
-          projects: app.read<ProjectRepository>(),
-          logs: tryRead<LogExcerpt>(),
-          envDiff: tryRead<EnvDiff>(),
-          checkKey: checkKey,
-          onRecord: record,
-        ),
-      ]),
+      // 오류 내용을 긁어서 복사할 수 있게
+      child: CopyableLines(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
+          ai.FailureGuideCard(
+            item: item,
+            runner: app.read<Orchestrator>(),
+            ports: tryRead<PortProbe>(),
+            // 진짜 실행기만 [다시 빌드하고 시작]을 한다(#180). 데모 모드의 가짜 실행기면 버튼이 없다.
+            rebuild: switch (app.read<Orchestrator>()) {
+              final ComposeRebuild control => control.rebuildAndStart,
+              _ => null,
+            },
+          ),
+          ai.FailureAnalysisPanel(
+            item: item,
+            run: run,
+            client: app.read<LlmClient>(),
+            keys: keys,
+            projects: app.read<ProjectRepository>(),
+            logs: tryRead<LogExcerpt>(),
+            envDiff: tryRead<EnvDiff>(),
+            checkKey: checkKey,
+            onRecord: record,
+          ),
+        ]),
+      ),
     ),
     ciFailure: (_, projectId, folder, pull) => ai.CiFailureAnalysisPanel(
       projectId: projectId,

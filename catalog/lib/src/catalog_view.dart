@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:popoling_core/models.dart';
 
 import 'run_info.dart';
@@ -76,6 +77,18 @@ String? runProblemText(RunSummary summary, {required bool stopping}) {
     if (skipped.isNotEmpty) '건너뜀: ${skipped.join(', ')}',
   ];
   return parts.isEmpty ? null : parts.join(' · ');
+}
+
+/// 카드에 보여 줄 설명의 최대 글자 수. 넘으면 끝을 ... 으로 생략한다.
+const cardSummaryLimit = 30;
+
+/// 카드에 보여 줄 설명. [cardSummaryLimit] 자를 넘으면 끝을 ... 으로 생략한다.
+/// '설명이 아직 없어요' 안내 문구는 설명이 아니라 안내라 그대로 둔다.
+String cardSummary(String? summary) {
+  if (summary == null) return '설명이 아직 없어요. README에서 가져오거나 직접 적어 주세요.';
+  final chars = summary.characters;
+  if (chars.length <= cardSummaryLimit) return summary;
+  return '${chars.take(cardSummaryLimit - 3).toList().join()}...';
 }
 
 enum _FilterKind { all, running, stale, tag }

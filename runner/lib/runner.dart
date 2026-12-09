@@ -19,6 +19,7 @@ import 'src/log/log_store.dart';
 import 'src/log/runner_log_excerpt.dart';
 import 'src/orchestrator/runner_orchestrator.dart';
 import 'src/process/process_launcher.dart';
+import 'src/ready/web_page.dart';
 import 'src/runtime/legacy_data.dart';
 import 'src/runtime/runner_runtime_query.dart';
 import 'src/runtime/runtime_store.dart';
@@ -117,6 +118,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
       endOutside: real ? orchestrator.endOutside : null,
       containsSelf: real ? orchestrator.containsSelf : null,
       dockerDown: real ? orchestrator.dockerDown : null,
+      webPage: real ? servesWebPage : null,
       hasMobile: real ? orchestrator.hasMobile : null,
       deviceList: real ? orchestrator.deviceList : null,
       selectDevice: real ? orchestrator.selectDevice : null,

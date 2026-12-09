@@ -305,6 +305,8 @@ const _codeExtensions = {
   'dart', 'js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'py', 'java', 'kt', 'go', 'rs', 'rb', 'php', 'cs', 'swift', 'c',
   'cc', 'cpp', 'h', 'hpp', 'scala', 'vue', 'svelte',
 };
+/// 화면 파일. 코드가 쓰고 남은 자리에만 보낸다(#287).
+const _webExtensions = {'html', 'htm', 'css', 'scss'};
 const _entryStems = {'main', 'app', 'index', 'server', 'program', 'manage', 'application'};
 const _skipNames = {'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'pubspec.lock', 'poetry.lock', 'cargo.lock'};
 
@@ -316,8 +318,10 @@ ScanFileReason? _kindOf(String path) {
   final dot = lower.lastIndexOf('.');
   if (dot <= 0) return null;
   final ext = lower.substring(dot + 1);
-  if (!_codeExtensions.contains(ext)) return null;
   final stem = lower.substring(0, dot);
+  // index.css 는 이름이 index 여도 시작 파일이 아니다.
+  if (_webExtensions.contains(ext)) return stem == 'index' && ext.startsWith('htm') ? ScanFileReason.entry : ScanFileReason.large;
+  if (!_codeExtensions.contains(ext)) return null;
   if (_entryStems.contains(stem) || stem.endsWith('application')) return ScanFileReason.entry;
   return ScanFileReason.large;
 }
@@ -335,10 +339,22 @@ int _entryRank(String path) {
   return (preferred ? 0 : 100) + '/'.allMatches(path).length;
 }
 
-/// 설정 파일 최대 3개 → 시작 파일 최대 2개 → 남은 자리는 남은 설정·시작 파일, 그다음 줄이 많은 코드 파일.
+bool _isWeb(_Candidate c) => _webExtensions.contains(c.path.split('.').last.toLowerCase());
+
+/// 설정 파일 최대 3개 → 시작 파일 최대 2개 → 남은 자리는 남은 설정·시작 파일, 그다음 줄이 많은 코드 파일,
+/// 마지막으로 화면 파일(index.html 먼저, 그다음 html, 줄이 많은 것).
 /// 결과는 [ScanFileReason] 순서로 정렬한다.
 List<_Candidate> _pickFiles(List<_Candidate> all) {
   int byPath(_Candidate a, _Candidate b) => a.path.compareTo(b.path);
+  final web = all.where(_isWeb).toList()
+    ..sort((a, b) {
+      int rank(_Candidate c) => c.kind == ScanFileReason.entry ? 0 : (c.path.toLowerCase().contains('.htm') ? 1 : 2);
+      final r = rank(a).compareTo(rank(b));
+      if (r != 0) return r;
+      if (a.depth != b.depth) return a.depth.compareTo(b.depth);
+      return a.lines != b.lines ? b.lines.compareTo(a.lines) : byPath(a, b);
+    });
+  all = [for (final c in all) if (!_isWeb(c)) c];
   final configs = all.where((c) => c.kind == ScanFileReason.config).toList()
     ..sort((a, b) {
       final r = _configRank(a.path).compareTo(_configRank(b.path));
@@ -354,7 +370,7 @@ List<_Candidate> _pickFiles(List<_Candidate> all) {
 
   const max = ScanReport.maxFilesToSend;
   final picked = <_Candidate>[...configs.take(3), ...entries.take(2)];
-  for (final c in [...configs.skip(3), ...entries.skip(2), ...large]) {
+  for (final c in [...configs.skip(3), ...entries.skip(2), ...large, ...web]) {
     if (picked.length >= max) break;
     picked.add(c);
   }

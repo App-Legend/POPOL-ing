@@ -55,6 +55,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
   var _filter = CatalogFilter.all;
   var _sort = CatalogSort.recent;
 
+  /// true 면 카드를 한 줄에 하나씩 세로로 나열한다. 화면 상태에만 두므로 다시 열면 카드 보기로 돌아온다.
+  var _listView = false;
+
   /// 전체 실행·종료를 기다리는 프로젝트 ID → 종료 중인지.
   final Map<String, bool> _busy = {};
 
@@ -233,7 +236,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     );
   }
 
-  /// 오른쪽 운동장: 레인 6개(실패·실행 중)·출발 대기·벤치(오래된 프로젝트). 캐릭터를 누르면 그 프로젝트를 연다.
+  /// 오른쪽 운동장(낮 경기장): 레인 4개(실패·실행 중)·출발 대기·벤치(오래된 프로젝트). 선수나 이름표를 누르면 그 프로젝트를 연다.
   Widget _field(List<Project> projects, DateTime now, bool narrow) =>
       FieldPanel(
         lineup: fieldLineup([for (final p in projects) CatalogEntry(p, _runs[p.id] ?? RunInfo.none)], now),
@@ -295,6 +298,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
               ),
             ),
           ),
+          _viewToggle(),
         ]);
     return [
       // 좁은 창에서는 정렬을 아래 줄로 내린다. 옆에 두면 필터 칸이 좁아져 칩이 한 줄에 하나씩 쌓인다(#87·#99).
@@ -317,8 +321,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
   /// 고정한 카드는 자기 묶음에도 보인다(AT-35). 묶음이 없으면 고정에만.
   List<Widget> _sections(List<CatalogEntry> visible, DateTime now) {
     HomePlacement placed(CatalogEntry e) => _placements[e.project.id] ?? HomePlacement.none;
+    // 목록 보기: 한 줄에 카드 하나. 격자처럼 높이를 맞추지 않고 내용만큼만 높인다.
+    Widget list(List<CatalogEntry> entries) => Column(spacing: 12, children: [for (final e in entries) _card(e, now, list: true)]);
     // 묶음·고정 저장소가 없으면(정리할 수 없으면) 한 목록. 있으면 정하지 않은 프로젝트도 '묶음 없음' 섹션으로 나눠 보인다.
-    if (widget.layout == null) return [AutoGrid(minItemWidth: 240, gap: 12, children: [for (final e in visible) _card(e, now)])];
+    if (widget.layout == null) {
+      return [_listView ? list(visible) : AutoGrid(minItemWidth: 240, gap: 12, children: [for (final e in visible) _card(e, now)])];
+    }
     // 카드가 적은 묶음도 다른 묶음과 카드 폭이 같게, 한 줄에 들어갈 칸 수만큼 빈 칸을 채운다
     // (AutoGrid 는 칸 수를 카드 수로 줄여서, 고정 카드 하나가 한 줄을 다 차지했다).
     Widget grid(List<CatalogEntry> entries) => LayoutBuilder(builder: (context, box) {
@@ -340,7 +348,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
             Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: C.text2)),
             Text('${entries.length}', style: const TextStyle(fontSize: 13, color: C.muted)),
           ]),
-          grid(entries),
+          _listView ? list(entries) : grid(entries),
         ],
     ];
   }
@@ -384,6 +392,26 @@ class _CatalogScreenState extends State<CatalogScreen> {
       ),
     ];
   }
+
+  /// 카드(격자) 보기와 목록 보기를 바꾼다. 검색·필터·정렬은 두 보기가 같이 쓴다.
+  Widget _viewToggle() => Container(
+        height: 38,
+        decoration: BoxDecoration(color: C.surface, border: Border.all(color: C.borderStrong), borderRadius: BorderRadius.circular(8)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          for (final (list, icon, tooltip) in [(false, Icons.grid_view, '카드로 보기'), (true, Icons.view_agenda, '목록으로 보기')])
+            SizedBox(
+              width: 38,
+              height: 38,
+              child: IconButton(
+                key: Key(list ? 'catalog-view-list' : 'catalog-view-grid'),
+                tooltip: tooltip,
+                padding: EdgeInsets.zero,
+                onPressed: () => setState(() => _listView = list),
+                icon: Icon(icon, size: 18, color: _listView == list ? C.primary : C.muted),
+              ),
+            ),
+        ]),
+      );
 
   /// 목업 v2 필터 칩: 고르면 연한 파랑.
   Widget _filterChip(CatalogFilter f) {
@@ -454,7 +482,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     }
   }
 
-  Widget _card(CatalogEntry e, DateTime now) {
+  Widget _card(CatalogEntry e, DateTime now, {bool list = false}) {
     final p = e.project;
     final label = cardStateLabel(e, now);
     final hasServices = p.config?.services.isNotEmpty ?? false;
@@ -463,8 +491,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
     // 명령을 아직 확인하지 않은 것(#34)은 고칠 곳이 아니라 확인할 것이라 따로 센다. 진짜 설정 오류가 먼저다.
     final issues = p.configIssues.where((i) => !i.isUnconfirmedCommands).length;
     final needsConfirm = issues == 0 && !e.isRunning && p.configIssues.any((i) => i.isUnconfirmedCommands);
-    // 실행 항목이 없으면 등록 분석(FR-23) 상태를 끼운다
-    final setup = !hasServices && issues == 0 && !needsConfirm ? widget.setup?.setup : null;
+    // 실행 항목이 없으면 등록 분석(FR-23) 상태를 끼운다. 카드 자리는 버튼 없는 전용 위젯이 있으면 그것을 쓴다.
+    final panels = widget.setup;
+    final setup = !hasServices && issues == 0 && !needsConfirm ? (panels?.cardSetup ?? panels?.setup) : null;
     final chip = issues > 0
         ? const StatusChip('설정 오류', C.bad)
         : needsConfirm
@@ -481,6 +510,84 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final problem = _problems[p.id];
     const small = TextStyle(fontSize: 13.5, color: C.text2);
 
+    // 카드 이름·상태 칩. 카드가 좁으면 상태 칩을 이름 아래 줄로 내린다.
+    // Wrap 은 자식 폭을 자기 폭까지로 제한해 긴 이름은 말줄임된다. (카드 높이를 맞추는 IntrinsicHeight 안이라 LayoutBuilder 는 못 쓴다.)
+    final nameChip = Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+      if (setup == null) _waitChip(p) ?? chip,
+    ]);
+
+    // 핀·묶음·목록에서 빼기. 격자 보기에서는 이름 옆에, 목록 보기에서는 카드 오른쪽 맨 위에 놓는다.
+    final controls = [
+      if (widget.layout != null) ..._placementButtons(p),
+      SizedBox(
+        width: 26,
+        height: 26,
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          tooltip: '목록에서 빼기',
+          onPressed: () => _remove(p),
+          icon: const Icon(Icons.close, size: 15, color: C.muted),
+        ),
+      ),
+    ];
+
+    // 카드 머리(격자 보기): 이름·상태 칩 옆에 핀·묶음·빼기
+    final head = Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 10, children: [
+      Expanded(child: nameChip),
+      ...controls,
+    ]);
+
+    // 카드 본문: 설명(30자까지)·기술 스택·안내
+    final body = Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+      Text(cardSummary(p.about.summary), style: small),
+      if (problem != null) Text(problem, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: C.bad.$2)),
+      if (p.about.stack.isNotEmpty) Wrap(spacing: 6, runSpacing: 6, children: [for (final s in p.about.stack) Tag(s)]),
+      if (issues > 0)
+        Text('설정 파일에 고칠 곳이 $issues개 있어요. [열기]를 눌러 설정 탭에서 확인해 주세요.', style: TextStyle(fontSize: 13.5, color: C.bad.$2))
+      else if (needsConfirm)
+        Text('처음 실행하기 전에 실행할 명령을 확인해 주세요. [명령 확인]을 누르면 프로젝트 화면이 열려요.', style: TextStyle(fontSize: 13.5, color: C.warn.$2))
+      else if (setup != null)
+        setup(context, p)
+      else if (!hasServices)
+        const Text('실행 항목이 아직 없어요', style: small)
+      else if (last != null)
+        Text.rich(TextSpan(style: small, children: [
+          TextSpan(text: succeeded == null ? last : '$last · '),
+          if (succeeded != null) TextSpan(text: succeeded ? '성공' : '실패', style: TextStyle(color: succeeded ? C.ok.$2 : C.bad.$2)),
+        ])),
+    ]);
+
+    // 카드 아래 동작: [열기]·[전체 실행] 등
+    final actions = Row(spacing: 8, children: [
+      Expanded(child: Btn('열기', primary: e.isRunning, onPressed: () => _open('/dashboard', p.id))),
+      if (needsConfirm)
+        Expanded(child: Btn('명령 확인', onPressed: () => _open('/dashboard', p.id)))
+      else if (hasServices)
+        Expanded(
+          child: !e.isRunning && _busy[p.id] == null && !_requestFailed.contains(p.id) && (problem != null || succeeded == false)
+              ? Btn('원인 보기', onPressed: () => _open('/dashboard', p.id))
+              : _runButton(p, running: e.isRunning, stale: cardStateOf(e, now) == CardState.stale),
+        ),
+    ]);
+
+    // 목록 보기: 이름·설명·기술 스택은 왼쪽, 핀·묶음·빼기는 오른쪽 맨 위, 동작은 그 바로 아래에 놓는다.
+    final content = list
+        ? Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 16, children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [nameChip, body])),
+            Column(crossAxisAlignment: CrossAxisAlignment.end, spacing: 12, children: [
+              Row(mainAxisSize: MainAxisSize.min, children: controls),
+              SizedBox(width: 260, child: actions),
+            ]),
+          ])
+        : Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+            head,
+            body,
+            const Spacer(),
+            const SizedBox(height: 4),
+            actions,
+          ]);
+
     // 카드 어디를 눌러도 [열기]와 같다. 안쪽 버튼은 자기 동작이 먼저다
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -495,58 +602,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
         border: Border.all(color: e.isRunning ? C.primary : C.border, width: e.isRunning ? 1.5 : 1),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 10, children: [
-          // 카드가 좁으면 상태 칩을 이름 아래 줄로 내린다. 한 줄에 두면 핀·묶음 버튼까지 있어 이름 칸이 0이 됐다.
-          // Wrap 은 자식 폭을 자기 폭까지로 제한해 긴 이름은 말줄임된다. (카드 높이를 맞추는 IntrinsicHeight 안이라 LayoutBuilder 는 못 쓴다.)
-          Expanded(
-            child: Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              if (setup == null) _waitChip(p) ?? chip,
-            ]),
-          ),
-          if (widget.layout != null) ..._placementButtons(p),
-          SizedBox(
-            width: 26,
-            height: 26,
-            child: IconButton(
-              padding: EdgeInsets.zero,
-              tooltip: '목록에서 빼기',
-              onPressed: () => _remove(p),
-              icon: const Icon(Icons.close, size: 15, color: C.muted),
-            ),
-          ),
-        ]),
-        Text(p.about.summary ?? '설명이 아직 없어요. README에서 가져오거나 직접 적어 주세요.', style: small),
-        if (problem != null) Text(problem, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: C.bad.$2)),
-        if (p.about.stack.isNotEmpty) Wrap(spacing: 6, runSpacing: 6, children: [for (final s in p.about.stack) Tag(s)]),
-        if (issues > 0)
-          Text('설정 파일에 고칠 곳이 $issues개 있어요. [열기]를 눌러 설정 탭에서 확인해 주세요.', style: TextStyle(fontSize: 13.5, color: C.bad.$2))
-        else if (needsConfirm)
-          Text('처음 실행하기 전에 실행할 명령을 확인해 주세요. [명령 확인]을 누르면 프로젝트 화면이 열려요.', style: TextStyle(fontSize: 13.5, color: C.warn.$2))
-        else if (setup != null)
-          setup(context, p)
-        else if (!hasServices)
-          const Text('실행 항목이 아직 없어요', style: small)
-        else if (last != null)
-          Text.rich(TextSpan(style: small, children: [
-            TextSpan(text: succeeded == null ? last : '$last · '),
-            if (succeeded != null) TextSpan(text: succeeded ? '성공' : '실패', style: TextStyle(color: succeeded ? C.ok.$2 : C.bad.$2)),
-          ])),
-        const Spacer(),
-        const SizedBox(height: 4),
-        Row(spacing: 8, children: [
-          Expanded(child: Btn('열기', primary: e.isRunning, onPressed: () => _open('/dashboard', p.id))),
-          if (needsConfirm)
-            Expanded(child: Btn('명령 확인', onPressed: () => _open('/dashboard', p.id)))
-          else if (hasServices)
-            Expanded(
-              child: !e.isRunning && _busy[p.id] == null && !_requestFailed.contains(p.id) && (problem != null || succeeded == false)
-                  ? Btn('원인 보기', onPressed: () => _open('/dashboard', p.id))
-                  : _runButton(p, running: e.isRunning, stale: cardStateOf(e, now) == CardState.stale),
-            ),
-        ]),
-      ]),
+      child: content,
     )));
   }
 

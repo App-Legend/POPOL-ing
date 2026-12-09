@@ -114,7 +114,7 @@ class SystemEnvChecker implements EnvChecker {
       _Failed(timedOut: true) => EnvCheckResult(
           requirement: r,
           status: EnvStatus.checkFailed,
-          message: 'Docker 가 ${timeout.inSeconds}초 안에 답하지 않았어요. 켜지는 중일 수 있어요. 잠시 뒤 [다시 점검]을 눌러 주세요.',
+          message: 'Docker 가 ${timeout.inSeconds}초 안에 답하지 않았어요. 켜지는 중일 수 있어요. 잠시 뒤 [환경 다시 점검]을 눌러 주세요.',
           installPath: _where('docker')),
       _Failed() => EnvCheckResult(
           requirement: r,
@@ -153,7 +153,7 @@ class SystemEnvChecker implements EnvChecker {
     } on ProcessException {
       return const _NotFound();
     } on TimeoutException {
-      return _Failed('$cli 가 ${limit.inSeconds}초 안에 답하지 않았어요. [다시 점검]을 눌러 보고, 계속 그러면 터미널에서 한 번 실행해 주세요.', timedOut: true);
+      return _Failed('$cli 가 ${limit.inSeconds}초 안에 답하지 않았어요. [환경 다시 점검]을 눌러 보고, 계속 그러면 터미널에서 한 번 실행해 주세요.', timedOut: true);
     }
   }
 

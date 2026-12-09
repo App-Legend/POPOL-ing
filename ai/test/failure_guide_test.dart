@@ -106,6 +106,30 @@ void main() {
       expect(labels(g), ['끄기']);
     });
 
+    test('#278 flutter run 이 기기가 여러 개라 끝나면 -d 와 기기 이름을 더하라고 안내한다(로그의 기기 이름을 예로)', () {
+      final g = failureGuide(failed(const CommandFailed(exitCode: 1, evidence: [
+        "More than one device connected; please specify a device with the '-d <deviceId>' flag, or use '-d all' to act on all devices.",
+        'Windows (desktop) • windows • windows-x64    • Microsoft Windows [Version 10.0.26200]',
+        'Chrome (web)      • chrome  • web-javascript • Google Chrome 142.0',
+        'Edge (web)        • edge    • web-javascript • Microsoft Edge 142.0',
+      ])));
+      expect(g.what, '실행할 기기가 여러 개라 web 항목을 어느 기기로 켤지 몰라서 끝났어요.');
+      expect(g.tryThis, '설정 탭에서 명령 뒤에 -d 와 기기 이름(예: windows, chrome, edge)을 한 칸씩 띄워 더한 뒤 [다시 켜기]를 눌러 주세요.');
+      expect(g.evidence, hasLength(4), reason: '로그 줄은 그대로 근거로');
+      expect(labels(g), ['다시 켜기']);
+    });
+
+    test('#278 기기 이름 줄이 근거에 없으면 흔한 예(chrome, windows)를 든다', () {
+      final g = failureGuide(failed(const CommandFailed(evidence: ['More than one device connected; please specify a device with the \'-d <deviceId>\' flag.'])));
+      expect(g.tryThis, contains('(예: chrome, windows)'));
+    });
+
+    test('기기 여러 개가 아닌 명령 실패는 원래 안내 그대로', () {
+      final g = failureGuide(failed(const CommandFailed(exitCode: 1, evidence: ['npm ERR! missing script: dev'])));
+      expect(g.what, 'web 명령이 준비되기 전에 끝났어요 (종료 코드 1).');
+      expect(g.tryThis, contains('설정 탭에서 명령과 폴더가 맞는지'));
+    });
+
     test('실행 중 멈춤은 종료 코드와 [다시 켜기]', () {
       final g = failureGuide(failed(const Crashed(exitCode: 137, evidence: ['Killed'])));
       expect(g.what, 'web 항목이 실행 중에 멈췄어요 (종료 코드 137).');

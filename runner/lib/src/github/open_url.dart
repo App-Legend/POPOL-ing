@@ -1,8 +1,11 @@
 import 'dart:io';
 
-/// 기본 브라우저로 https 주소를 연다. 셸을 거치지 않고 인자 배열로 넘긴다.
+/// https 주소와 이 컴퓨터의 http 주소만 연다. 다른 형식(file:, 명령)은 열지 않는다.
+bool canOpen(Uri url) => url.isScheme('https') || (url.isScheme('http') && const {'localhost', '127.0.0.1', '::1'}.contains(url.host));
+
+/// 기본 브라우저로 [canOpen] 인 주소를 연다. 셸을 거치지 않고 인자 배열로 넘긴다.
 Future<void> openInBrowser(Uri url) async {
-  if (!url.isScheme('https')) return; // 다른 형식(file:, 명령)은 열지 않는다
+  if (!canOpen(url)) return;
   if (Platform.isMacOS) {
     await Process.run('open', [url.toString()]);
   } else if (Platform.isWindows) {
