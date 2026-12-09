@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:popoling_core/contracts.dart';
 
+import 'src/check_extras.dart';
 import 'src/project_scan_source.dart';
 import 'src/project_understanding.dart';
 import 'src/code_check.dart';
@@ -55,7 +56,8 @@ void register(AppRegistry app) {
       keys: keys,
       client: app.read<LlmClient>(),
       store: checks,
-      source: ProjectScanSource(app.read<ProjectScan>()),
+      // README·앱이 아는 실행 정보는 누를 때 등록된 계약으로 만든다(기획서 §2). 커밋 기록은 규칙 검사에 칸이 생긴 뒤에 잇는다.
+      source: ProjectScanSource(app.read<ProjectScan>(), extras: (id) => CheckExtrasBuilder.fromRegistry(app).build(id)),
       checkKey: gemini.checkKey,
       history: app.read<AnalysisHistory>(), // [검사 기록 지우기]가 이 프로젝트의 분석 기록도 지운다(#222). 데모 모드에서 바꿔 끼운 것을 쓰게 그릴 때 꺼낸다
     ),
