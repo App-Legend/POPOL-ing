@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:popoling_core/contracts.dart';
+import 'package:popoling_core/env_refs.dart';
 
 import 'docker_cli.dart';
-import 'env_refs.dart';
 import 'volume_override.dart';
 
 /// [ItemLauncher] 의 진짜 구현. Compose 는 `docker compose` CLI 로, 원격은 [HttpProbe]·[PortProbe] 로 다룬다.
