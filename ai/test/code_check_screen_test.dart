@@ -113,6 +113,14 @@ Future<void> open(WidgetTester tester, {CodeCheckSource? source, LlmClient? clie
 }
 
 void main() {
+  testWidgets('#302 머리: [키 바꾸기]와 연결 다시 확인이 제목과 같은 줄 오른쪽 끝에 붙는다', (tester) async {
+    await open(tester);
+    final cardRight = tester.getRect(find.byKey(const ValueKey('criterion-config'))).right;
+    expect(tester.getRect(btn('키 바꾸기')).right, closeTo(cardRight, 1), reason: '결과 칸의 오른쪽 끝과 맞는다');
+    expect(tester.getRect(find.byTooltip('연결 다시 확인')).right, lessThan(tester.getRect(btn('키 바꾸기')).left), reason: '연결 다시 확인은 [키 바꾸기] 바로 왼쪽');
+    expect(tester.getRect(btn('키 바꾸기')).top, lessThan(tester.getRect(find.text('AI 검사').first).bottom + 40), reason: '제목과 같은 머리 줄에 있다(아래 줄로 밀리지 않는다)');
+  });
+
   testWidgets('검사 전: 기준 3개가 검사 전이고, 규칙 검사가 없으면 시작 대신 안내', (tester) async {
     await open(tester);
     final criteria = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('criterion-'));
