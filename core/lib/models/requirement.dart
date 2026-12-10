@@ -5,6 +5,7 @@
 ///   - cli: node
 ///     version: ">=20"
 ///   - docker: true
+///   - sdk: android
 /// ```
 sealed class Requirement {
   const Requirement();
@@ -33,4 +34,21 @@ final class DockerRequirement extends Requirement {
 
   @override
   Map<String, Object?> toMap() => {'docker': true};
+}
+
+/// 이 컴퓨터에 깔려 있어야 하는 개발 키트. 명령 하나로는 확인할 수 없는 것이다(#306).
+///
+/// 점검 방법은 환경 점검(C)이 정한다. Android SDK 는 SDK 폴더, Xcode 는 macOS 에서만 본다.
+final class SdkRequirement extends Requirement {
+  const SdkRequirement(this.kind);
+
+  /// [android]·[xcode] 중 하나. 다른 값은 `popoling.yaml` 을 읽을 때 걸러낸다.
+  final String kind;
+
+  static const android = 'android';
+  static const xcode = 'xcode';
+  static const kinds = {android, xcode};
+
+  @override
+  Map<String, Object?> toMap() => {'sdk': kind};
 }
