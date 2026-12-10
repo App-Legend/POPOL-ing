@@ -1,0 +1,27 @@
+name: popoling_catalog
+description: "카탈로그(D): 카테고리 선택, 프로젝트 카탈로그, 오래된 프로젝트 점검."
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.13.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  popoling_core:
+    path: ../core
+  path_provider: ^2.1.5
+  material_ui: ^1.12.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  # 구조 탭(FR-24) 기술 로고. Simple Icons(CC0) SVG 를 64px PNG(2배)로 바꿨다.
+  assets:
+    - assets/tech/
+    # 홈 운동장(낮 경기장, #216) 도트 그림. tool/field_art/build.py 로 만든다.
+    - assets/field/

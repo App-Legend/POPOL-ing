@@ -1,4 +1,4 @@
-name: ppoling
+name: popoling
 description: "A new Flutter project."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
@@ -34,10 +34,23 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
-  ppoling_core:
+  popoling_core:
     path: ../core
-  ppoling_runner:
+  popoling_ai:
+    path: ../ai
+  popoling_catalog:
+    path: ../catalog
+  popoling_checks:
+    path: ../checks
+  popoling_compose:
+    path: ../compose
+  popoling_project:
+    path: ../project
+  popoling_qa:
+    path: ../qa
+  popoling_runner:
     path: ../runner
+  material_ui: ^1.12.0
 
 dev_dependencies:
   flutter_test:

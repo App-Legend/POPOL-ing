@@ -1,0 +1,23 @@
+name: popoling_project
+description: "프로젝트·설정(B): 프로젝트 등록·설정 파일·메모."
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.13.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  popoling_core:
+    path: ../core
+  file_selector: ^1.1.0
+  path_provider: ^2.1.5
+  yaml: ^3.1.3
+  yaml_edit: ^2.2.0
+  material_ui: ^1.12.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

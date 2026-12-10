@@ -22,7 +22,7 @@ enum EnvStatus {
 
 /// `requires` 한 칸의 점검 결과.
 class EnvCheckResult {
-  const EnvCheckResult({required this.requirement, required this.status, this.foundVersion, this.message});
+  const EnvCheckResult({required this.requirement, required this.status, this.foundVersion, this.message, this.installPath});
 
   /// 점검한 요구 사항. 받은 객체를 그대로 담는다.
   final Requirement requirement;
@@ -34,4 +34,8 @@ class EnvCheckResult {
 
   /// 덧붙일 설명. 화면에 그대로 보여줄 수 있는 문장. 통과면 보통 null.
   final String? message;
+
+  /// 실제로 실행한 명령 파일의 위치(PATH 에서 찾은 것). 예: `C:\Program Files\nodejs\node.exe`, `/opt/homebrew/bin/node`.
+  /// 찾지 못했거나(미설치) 알 수 없으면 null.
+  final String? installPath;
 }

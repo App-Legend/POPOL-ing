@@ -18,7 +18,7 @@ ProjectConfig readProjectConfig(Map<Object?, Object?> raw) {
 }
 
 ProjectConfig _config(MapReader r, Map<String, Object?> map) {
-  r.onlyKeys(map, '', const {'version', 'name', 'about', 'requires', 'services', 'checks'});
+  r.onlyKeys(map, '', const {'version', 'name', 'about', 'requires', 'git', 'services', 'checks'});
   final version = r.integer(map, 'version', '', required: true);
   if (version != null && version != ProjectConfig.supportedVersion) {
     r.report('version', '이 앱은 version: ${ProjectConfig.supportedVersion} 설정만 읽을 수 있어요.');
@@ -28,6 +28,7 @@ ProjectConfig _config(MapReader r, Map<String, Object?> map) {
     name: r.string(map, 'name', ''),
     about: _about(r, map['about'], 'about'),
     requires: _items(r, map, 'requires', _requirement),
+    git: _git(r, map['git'], 'git'),
     services: _items(r, map, 'services', _service),
     checks: _items(r, map, 'checks', _check),
   );
@@ -72,8 +73,32 @@ About _about(MapReader r, Object? value, String path) {
   );
 }
 
+GitConfig _git(MapReader r, Object? value, String path) {
+  if (value == null) {
+    return const GitConfig();
+  }
+  final map = r.asMap(value, path);
+  if (map == null) {
+    return const GitConfig();
+  }
+  r.onlyKeys(map, path, const {'pullBeforeRun'});
+  return GitConfig(pullBeforeRun: r.boolean(map, 'pullBeforeRun', path) ?? true);
+}
+
 Requirement? _requirement(MapReader r, Map<String, Object?> map, String path) {
-  r.onlyKeys(map, path, const {'cli', 'version', 'docker'});
+  r.onlyKeys(map, path, const {'cli', 'version', 'docker', 'sdk'});
+  if (map.containsKey('sdk')) {
+    if (map.containsKey('cli') || map.containsKey('version') || map.containsKey('docker')) {
+      r.report(path, 'sdk 와 cli·docker 는 한 칸에 같이 쓸 수 없어요. 칸을 나눠 주세요.');
+      return null;
+    }
+    final kind = map['sdk'];
+    if (kind is! String || !SdkRequirement.kinds.contains(kind)) {
+      r.report(MapReader.child(path, 'sdk'), 'sdk 는 ${SdkRequirement.kinds.join(', ')} 중 하나로 적어 주세요.');
+      return null;
+    }
+    return SdkRequirement(kind);
+  }
   if (map.containsKey('docker')) {
     if (map.containsKey('cli') || map.containsKey('version')) {
       r.report(path, 'docker 와 cli 는 한 칸에 같이 쓸 수 없어요. 칸을 나눠 주세요.');
@@ -128,14 +153,15 @@ ServiceConfig? _service(MapReader r, Map<String, Object?> map, String path) {
       );
 
     case 'compose':
-      r.onlyKeys(map, path, {..._commonServiceKeys, 'file', 'services'});
+      r.onlyKeys(map, path, {..._commonServiceKeys, 'file', 'services', 'ports'});
       final file = _insidePath(r, map, 'file', path, required: true);
       final services = r.strings(map, 'services', path);
+      final ports = r.ints(map, 'ports', path, min: 1, max: 65535);
       final ready = _ready(r, map['ready'], readyPath, allowed: const ['port', 'http', 'log', 'compose-healthy', 'none']);
       if (id == null || file == null) {
         return null;
       }
-      return ComposeService(id: id, file: file, services: services, dependsOn: dependsOn, ready: ready ?? const NoneReady());
+      return ComposeService(id: id, file: file, services: services, ports: ports, dependsOn: dependsOn, ready: ready ?? const NoneReady());
 
     case 'remote':
       r.onlyKeys(map, path, _commonServiceKeys);
