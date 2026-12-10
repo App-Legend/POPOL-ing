@@ -123,6 +123,8 @@ class CheckExtrasBuilder {
       DockerRequirement() => ('docker', null),
       SdkRequirement(:final kind) => (kind, null),
     };
+    // 맥이 아니면 Xcode 는 확인하지 않고 통과한다. 버전 없이 통과한 Xcode 를 있다고 보내지 않는다.
+    if (name == SdkRequirement.xcode && r.status == EnvStatus.passed && r.foundVersion == null) return '$name 확인 못 함';
     return switch (r.status) {
       EnvStatus.passed => '$name ${r.foundVersion ?? '있음'}',
       EnvStatus.versionMismatch => '$name ${r.foundVersion ?? ''}${wanted == null ? '' : ' (필요 $wanted)'}'.replaceAll('  ', ' ').trim(),

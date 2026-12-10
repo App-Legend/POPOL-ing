@@ -22,21 +22,21 @@ void main() {
 
     test('ANDROID_HOME 폴더가 있으면 통과하고 platform-tools 버전을 읽는다', () async {
       final props = '/sdk${sep}platform-tools${sep}source.properties';
-      final [r] = await checker({'ANDROID_HOME': '/sdk'}, {'/sdk'}, files: {props: 'Pkg.Desc=Android SDK Platform-Tools\nPkg.Revision=35.0.1\n'}).check([_android]);
+      final [r] = await checker({'ANDROID_HOME': '/sdk'}, {'/sdk', '/sdk${sep}platform-tools'}, files: {props: 'Pkg.Desc=Android SDK Platform-Tools\nPkg.Revision=35.0.1\n'}).check([_android]);
       expect(r.status, EnvStatus.passed);
       expect(r.foundVersion, '35.0.1');
       expect(r.installPath, '/sdk');
     });
 
     test('ANDROID_SDK_ROOT 도 쓰고, 버전 파일이 없으면 버전 없이 통과한다', () async {
-      final [r] = await checker({'ANDROID_SDK_ROOT': '/old'}, {'/old'}).check([_android]);
+      final [r] = await checker({'ANDROID_SDK_ROOT': '/old'}, {'/old', '/old${sep}platform-tools'}).check([_android]);
       expect(r.status, EnvStatus.passed);
       expect(r.foundVersion, isNull);
     });
 
     test('환경 변수가 없어도 Android Studio 기본 위치에 있으면 통과한다', () async {
       final dir = 'C:\\Users\\a\\AppData\\Local${sep}Android${sep}Sdk';
-      final [r] = await checker({'LOCALAPPDATA': 'C:\\Users\\a\\AppData\\Local'}, {dir}).check([_android]);
+      final [r] = await checker({'LOCALAPPDATA': 'C:\\Users\\a\\AppData\\Local'}, {dir, '$dir${sep}platform-tools'}).check([_android]);
       expect(r.status, EnvStatus.passed);
       expect(r.installPath, dir);
     });
@@ -51,6 +51,19 @@ void main() {
       final [r] = await checker({'ANDROID_HOME': '/gone'}, {}).check([_android]);
       expect(r.status, EnvStatus.notInstalled);
       expect(r.message, contains('가리키는 폴더가 없어요'));
+    });
+
+    test('SDK 폴더만 남고 platform-tools 가 없으면 설치 안 됨', () async {
+      final [r] = await checker({'ANDROID_HOME': '/empty'}, {'/empty'}).check([_android]);
+      expect(r.status, EnvStatus.notInstalled);
+      expect(r.message, contains('platform-tools'));
+    });
+
+    test('환경 변수 폴더가 비었어도 기본 위치에 SDK 가 있으면 통과한다', () async {
+      final dir = '/home/a${sep}Android${sep}Sdk';
+      final [r] = await checker({'ANDROID_HOME': '/empty', 'HOME': '/home/a'}, {'/empty', dir, '$dir${sep}platform-tools'}).check([_android]);
+      expect(r.status, EnvStatus.passed);
+      expect(r.installPath, dir);
     });
 
     test('빈 환경 변수는 없는 것으로 본다', () async {

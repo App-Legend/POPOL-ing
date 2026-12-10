@@ -153,6 +153,12 @@ void main() {
       expect(e.runInfo!.tools, ['node 18.0.0 (필요 >=20)', 'java 없음', 'docker 꺼져 있음']);
     });
 
+    test('Windows 처럼 확인하지 않고 넘긴 Xcode 는 있다고 보내지 않는다', () async {
+      final cfg = config(const [], requires: const [SdkRequirement(SdkRequirement.xcode), SdkRequirement(SdkRequirement.android)]);
+      final e = await builder(config: cfg, env: _VersionlessPass()).build('shop');
+      expect(e.runInfo!.tools, ['xcode 확인 못 함', 'android 있음']);
+    });
+
     test('환경 점검이 없거나 실패해도 나머지는 보낸다', () async {
       final cfg = config(const [ProcessService(id: 'api', command: ['node', 'a.js'])], requires: const [CliRequirement('node')]);
       expect((await builder(config: cfg).build('shop')).runInfo!.tools, isEmpty);
@@ -234,4 +240,11 @@ void main() {
       expect((await broken.extras('shop')).runInfo, isNull);
     });
   });
+}
+
+/// 모두 버전 없이 통과로 답한다.
+class _VersionlessPass implements EnvChecker {
+  @override
+  Future<List<EnvCheckResult>> check(List<Requirement> requires) async =>
+      [for (final r in requires) EnvCheckResult(requirement: r, status: EnvStatus.passed)];
 }

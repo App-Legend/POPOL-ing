@@ -182,8 +182,14 @@ class SystemEnvChecker implements EnvChecker {
       if (local != null && local.isNotEmpty) '$local${sep}Android${sep}Sdk',
       if (home != null && home.isNotEmpty) ...['$home${sep}Library${sep}Android${sep}sdk', '$home${sep}Android${sep}Sdk'],
     ];
+    var empty = false;
     for (final dir in candidates) {
       if (!_dirExists(dir)) continue;
+      // Android Studio 를 지워도 SDK 폴더는 남을 수 있다. 빌드에 꼭 쓰는 platform-tools 까지 본다.
+      if (!_dirExists('$dir${sep}platform-tools')) {
+        empty = true;
+        continue;
+      }
       final props = _readText('$dir${sep}platform-tools${sep}source.properties');
       final revision = props == null ? null : RegExp(r'^Pkg\.Revision=(.+)$', multiLine: true).firstMatch(props)?.group(1)?.trim();
       return EnvCheckResult(requirement: r, status: EnvStatus.passed, foundVersion: revision, installPath: dir);
@@ -191,7 +197,9 @@ class SystemEnvChecker implements EnvChecker {
     return EnvCheckResult(
       requirement: r,
       status: EnvStatus.notInstalled,
-      message: named.isEmpty
+      message: empty
+          ? 'SDK 폴더는 있지만 platform-tools 가 없어요. Android Studio 의 SDK Manager 에서 설치해 주세요.'
+          : named.isEmpty
           ? 'Android SDK 폴더를 찾지 못했어요. Android Studio 를 설치하거나 ANDROID_HOME 을 SDK 폴더로 정해 주세요.'
           : 'ANDROID_HOME 이 가리키는 폴더가 없어요. 폴더 위치를 다시 확인해 주세요.',
     );
