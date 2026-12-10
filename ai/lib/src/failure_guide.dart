@@ -61,6 +61,13 @@ FailureGuide failureGuide(ItemResult result) {
         tryThis: '설정 탭에서 명령 뒤에 -d 와 기기 이름(예: ${_deviceIds(logs)})을 한 칸씩 띄워 더한 뒤 [다시 켜기]를 눌러 주세요.',
         actions: const [(GuideAction.start, '다시 켜기')],
       ),
+    // 명령이 아니라 시작 단계(예: Docker 포트 충돌)에서 실패해 이유 문장만 있을 때는 그 문장을 그대로 보인다. "명령이 끝났어요"는 틀린 진단이다.
+    CommandFailed(exitCode: null) when logs.isEmpty && result.reason != null => FailureGuide(
+        what: '$id · ${result.reason}',
+        evidence: const [],
+        tryThis: '위 안내대로 고친 뒤 [다시 켜기]를 눌러 주세요.',
+        actions: const [(GuideAction.start, '다시 켜기')],
+      ),
     CommandFailed(:final exitCode) => FailureGuide(
         what: '$id 명령이 준비되기 전에 끝났어요${code(exitCode)}.',
         evidence: logs,
