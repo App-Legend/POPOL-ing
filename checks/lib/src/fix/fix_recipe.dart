@@ -58,6 +58,7 @@ FixPlan? fixFor(EnvCheckResult r, {required FixOs os, required bool Function(Str
   final (tool, range) = switch (r.requirement) {
     CliRequirement(:final cli, :final version) => (cli, version),
     DockerRequirement() => ('docker', null),
+    SdkRequirement(:final kind) => (kind, null),
   };
   final install = r.status == EnvStatus.notInstalled;
   List<List<String>>? commands(String v) => switch (os) {

@@ -86,7 +86,19 @@ GitConfig _git(MapReader r, Object? value, String path) {
 }
 
 Requirement? _requirement(MapReader r, Map<String, Object?> map, String path) {
-  r.onlyKeys(map, path, const {'cli', 'version', 'docker'});
+  r.onlyKeys(map, path, const {'cli', 'version', 'docker', 'sdk'});
+  if (map.containsKey('sdk')) {
+    if (map.containsKey('cli') || map.containsKey('version') || map.containsKey('docker')) {
+      r.report(path, 'sdk 와 cli·docker 는 한 칸에 같이 쓸 수 없어요. 칸을 나눠 주세요.');
+      return null;
+    }
+    final kind = map['sdk'];
+    if (kind is! String || !SdkRequirement.kinds.contains(kind)) {
+      r.report(MapReader.child(path, 'sdk'), 'sdk 는 ${SdkRequirement.kinds.join(', ')} 중 하나로 적어 주세요.');
+      return null;
+    }
+    return SdkRequirement(kind);
+  }
   if (map.containsKey('docker')) {
     if (map.containsKey('cli') || map.containsKey('version')) {
       r.report(path, 'docker 와 cli 는 한 칸에 같이 쓸 수 없어요. 칸을 나눠 주세요.');

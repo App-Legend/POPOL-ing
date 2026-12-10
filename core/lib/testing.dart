@@ -15,5 +15,6 @@ export 'testing/orchestrator_contract.dart';
 export 'testing/port_probe_contract.dart';
 export 'testing/project_repository_contract.dart';
 export 'testing/project_scan_contract.dart';
+export 'testing/project_secrets_contract.dart';
 export 'testing/qa_runner_contract.dart';
 export 'testing/runtime_query_contract.dart';

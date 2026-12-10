@@ -7,12 +7,14 @@ import 'package:popoling_core/ui.dart';
 
 import '../env/cli_location.dart';
 import '../env/env_file.dart';
+import '../env/tool_finder.dart';
 import '../fix/fix_recipe.dart';
 import '../fix/fix_runner.dart';
 import '../fix/running_fixes.dart';
 import 'env_change_view.dart';
 import 'env_file_panel.dart';
 import 'fix_dialogs.dart';
+import 'tool_suggest_panel.dart';
 import '../port_owner/docker_holder.dart';
 import '../port_owner/port_owner_lookup.dart';
 
@@ -30,6 +32,7 @@ class EnvTab extends StatefulWidget {
     required this.runner,
     this.diff,
     this.envFiles = const EnvFileOps(),
+    this.toolFinder,
     this.onProblems,
     this.recorded = const Stream.empty(),
     this.fixRunner = runFixCommands,
@@ -56,6 +59,9 @@ class EnvTab extends StatefulWidget {
 
   /// `.env` 파일 확인·복사.
   final EnvFileOps envFiles;
+
+  /// 프로젝트 파일에서 필요한 도구를 찾는다(#306). 없으면 제안 칸을 만들지 않는다(위젯 테스트는 실제 파일을 못 기다려서 앱이 넘긴다).
+  final ToolFinder? toolFinder;
 
   /// 다시 점검할 때마다 문제 수를 알린다. 탭 배지가 처음 숫자에 멈춰 있지 않게.
   final void Function(EnvProblems problems)? onProblems;
@@ -94,6 +100,8 @@ class _EnvTabState extends State<EnvTab> {
   ProjectConfig? _config;
   String? _folder;
   List<EnvFileStatus> _envFiles = const [];
+  /// 프로젝트 파일에서 찾았지만 아직 `requires` 에 없는 도구.
+  List<FoundTool> _suggested = const [];
   var _diffOpen = false;
   var _diffError = false;
   String? _loadError;
@@ -291,6 +299,7 @@ class _EnvTabState extends State<EnvTab> {
     _portsStale = false; // 지금부터 읽으니 앞서 온 알림은 반영된다
     final ports = await _portRows(widget.ports, widget.runtime, config, folder, widget.docker);
     final envFiles = await _envFileRows(widget.envFiles, folder, config);
+    final found = await _findTools(folder, config);
     _diffStale = false;
     List<EnvChange>? changes;
     var diffError = false;
@@ -310,6 +319,7 @@ class _EnvTabState extends State<EnvTab> {
       _config = config;
       _folder = folder;
       _envFiles = envFiles;
+      _suggested = found;
       _diffError = diffError;
       _loadError = null;
       _loading = false;
@@ -319,6 +329,35 @@ class _EnvTabState extends State<EnvTab> {
     _reportProblems();
     if (_portsStale) unawaited(_refreshPorts());
     if (_diffStale) unawaited(_refreshDiff());
+  }
+
+  /// 프로젝트 파일에서 찾은 도구 중 아직 `requires` 에 없는 것. 설정이 없는 프로젝트는 넣을 곳이 없어 비운다.
+  /// 찾지 못해도 점검은 그대로 한다.
+  Future<List<FoundTool>> _findTools(String folder, ProjectConfig? config) async {
+    final finder = widget.toolFinder;
+    if (config == null || finder == null) return const [];
+    try {
+      final have = {for (final r in config.requires) requirementName(r)};
+      return [for (final t in await finder.find(folder)) if (!have.contains(t.cli)) t];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// [추가]: 고른 도구를 `requires` 끝에 넣고 다시 점검한다. 그 사이 다른 곳에서 들어간 도구는 건너뛴다.
+  Future<void> _addTools(List<FoundTool> tools) async {
+    try {
+      final p = await widget.projects.getProject(widget.projectId);
+      final c = p.config;
+      if (c == null) return;
+      final have = {for (final r in c.requires) requirementName(r)};
+      final add = [for (final t in tools) if (!have.contains(t.cli)) t.requirement];
+      if (add.isNotEmpty) await widget.projects.updateProject(p.copyWith(config: c.copyWith(requires: [...c.requires, ...add])));
+      _say(add.isEmpty ? '이미 들어 있어요' : '${add.map(requirementName).join(', ')} 를 필요한 도구에 추가했어요');
+    } catch (_) {
+      _say('도구를 추가하지 못했어요');
+    }
+    await _load();
   }
 
   /// `requires` 가 비어 있을 때만 실행 항목에서 뽑아 popoling.yaml 에 채운다. 적어 둔 값은 건드리지 않는다.
@@ -399,6 +438,7 @@ class _EnvTabState extends State<EnvTab> {
       if (changes.isNotEmpty) _diffNotice(changes),
       _portPanel(),
       _toolPanel(),
+      if (_suggested.isNotEmpty) ToolSuggestPanel(found: _suggested, onAdd: _addTools),
       if (_envFiles.isNotEmpty && _folder != null) EnvFilePanel(folder: _folder!, files: _envFiles, ops: widget.envFiles, onChanged: _load),
     ]);
   }
@@ -565,10 +605,11 @@ class _EnvTabState extends State<EnvTab> {
                   rows: [
                     for (final t in tools)
                       [
-                        Text(switch (t.requirement) { CliRequirement(:final cli) => cli, DockerRequirement() => 'Docker' }, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        Text(switch (t.requirement) { CliRequirement(:final cli) => cli, DockerRequirement() => 'Docker', SdkRequirement(:final kind) => _sdkLabel(kind) }, style: const TextStyle(fontWeight: FontWeight.w600)),
                         Text(switch (t.requirement) {
                           CliRequirement(:final version) => version == null ? '설치돼 있으면 돼요' : versionLabel(version),
                           DockerRequirement() => '켜짐',
+                          SdkRequirement() => '설치돼 있으면 돼요',
                         }),
                         Text(_found(t), style: mono),
                         Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [
@@ -588,7 +629,9 @@ class _EnvTabState extends State<EnvTab> {
     );
   }
 
-  static String _toolName(EnvCheckResult t) => switch (t.requirement) { CliRequirement(:final cli) => cli, DockerRequirement() => 'docker' };
+  static String _toolName(EnvCheckResult t) => switch (t.requirement) { CliRequirement(:final cli) => cli, DockerRequirement() => 'docker', SdkRequirement(:final kind) => kind };
+
+  static String _sdkLabel(String kind) => kind == SdkRequirement.xcode ? 'Xcode' : 'Android SDK';
 
   /// 결과 칸 아래 [설치하기]·[버전 바꾸기](#88). 표에 없는 도구는 직접 설치 안내 한 줄.
   List<Widget> _fixCell(EnvCheckResult t) {

@@ -98,7 +98,8 @@ AnalysisRecord historyRecord(String projectId) => AnalysisRecord(
       outcome: AnalysisOutcome.received,
     );
 
-Future<void> open(WidgetTester tester, {CodeCheckSource? source, LlmClient? client, CodeCheckStore? store, AnalysisHistory? history}) async {
+Future<void> open(WidgetTester tester,
+    {CodeCheckSource? source, LlmClient? client, CodeCheckStore? store, AnalysisHistory? history, ProjectSecrets? envSecrets}) async {
   tester.view.physicalSize = const Size(1400, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -111,6 +112,7 @@ Future<void> open(WidgetTester tester, {CodeCheckSource? source, LlmClient? clie
       store: store ?? CodeCheckStore.memory(),
       source: source,
       history: history,
+      envSecrets: envSecrets,
       clock: () => now,
     ),
   ));
@@ -269,6 +271,26 @@ void main() {
   testWidgets('#222 검사한 적 없는 프로젝트에는 [검사 기록 지우기]가 없다', (tester) async {
     await open(tester, source: FakeSource());
     expect(btn('검사 기록 지우기'), findsNothing);
+  });
+
+  testWidgets('#225: 보낼 파일에 프로젝트 .env 값이 섞여 있으면 그 줄을 가려 보내고, 포트 같은 뻔한 값은 가리지 않는다', (tester) async {
+    final client = CountingLlm();
+    await open(
+      tester,
+      source: FakeSource(files: const [CodeCheckFile('api/db.js', 'const pw = "mongo-pass-xyz";\napp.listen(8080);')]),
+      client: client,
+      envSecrets: FakeProjectSecrets(FakeProjectRepository.withSamples(), values: {
+        'my-team-project': {'mongo-pass-xyz', '8080'},
+      }),
+    );
+    await tester.tap(btn('AI 검사 시작'));
+    await tester.pumpAndSettle();
+    final preview = tester.widget<SelectableText>(find.byKey(const Key('send-preview'))).data!;
+    expect(preview, contains('[가린 비밀값 1곳] api/db.js:1'));
+    await tester.tap(btn('보내기'));
+    await tester.pumpAndSettle();
+    expect(client.sent.single, isNot(contains('mongo-pass-xyz')));
+    expect(client.sent.single, contains('app.listen(8080);'));
   });
 
   testWidgets('규칙 검사가 짚은 줄도 확인 창에서 가려 보낸다', (tester) async {

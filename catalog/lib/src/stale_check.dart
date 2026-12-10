@@ -13,6 +13,7 @@ String envProblemText(EnvCheckResult r) {
   final name = switch (r.requirement) {
     CliRequirement(:final cli) => cli,
     DockerRequirement() => 'Docker',
+    SdkRequirement(:final kind) => kind == SdkRequirement.xcode ? 'Xcode' : 'Android SDK',
   };
   final want = switch (r.requirement) {
     CliRequirement(version: final v?) => v.startsWith('>=') ? '${v.substring(2)} 이상' : v,

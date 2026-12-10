@@ -18,6 +18,7 @@ import 'src/github/token_store.dart';
 import 'src/log/log_store.dart';
 import 'src/log/runner_log_excerpt.dart';
 import 'src/orchestrator/runner_orchestrator.dart';
+import 'src/orchestrator/runner_project_secrets.dart';
 import 'src/process/process_launcher.dart';
 import 'src/ready/web_page.dart';
 import 'src/runtime/legacy_data.dart';
@@ -82,6 +83,8 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
     launcher: () => app.read<ItemLauncher>(),
   ));
   app.provide<LogExcerpt>(RunnerLogExcerpt(projects: () => app.read<ProjectRepository>(), logs: logs));
+  // AI 로 보낼 내용에서 가릴 .env 값(#225). 로그를 가릴 때와 같은 파일을 읽는다.
+  app.provide<ProjectSecrets>(RunnerProjectSecrets(projects: () => app.read<ProjectRepository>()));
   final history = RunnerFileHistory(projects: () => app.read<ProjectRepository>(), git: git);
   app.provide<FileHistory>(history);
   app.provide<GitHubCi>(RunnerGitHubCi(git: git, tokens: SecureTokenStore()));

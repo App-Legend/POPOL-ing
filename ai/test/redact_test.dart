@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_ai/src/redact.dart';
+import 'package:popoling_core/fakes.dart';
 
 void main() {
   test('이름=값 꼴의 비밀값은 값만 가린다', () {
@@ -48,5 +49,15 @@ void main() {
     const log = '14:02:11  Starting Application using Java 17.0.9\nGET http://localhost:8080/actuator/health 200 84ms';
     expect(redactSecrets(log).text, log);
     expect(redactSecrets(log).count, 0);
+  });
+
+  test('#225: .env 값 중 숫자·true·localhost·환경 이름은 빼고 나머지만 가린다', () {
+    final hide = envValuesToHide(['3000', '1.5', 'true', 'FALSE', 'localhost', '127.0.0.1', 'development', 'debug', ' hunter2-db ', 'sk_live_abc', 'postgres://u:p@db/x']);
+    expect(hide, {'hunter2-db', 'sk_live_abc', 'postgres://u:p@db/x'});
+  });
+
+  test('#225: .env 값을 못 꺼내도 보내기를 막지 않고 빈 집합', () async {
+    expect(await envValuesOf(null, 'shop'), isEmpty);
+    expect(await envValuesOf(FakeProjectSecrets(FakeProjectRepository()), 'no-such-project'), isEmpty);
   });
 }

@@ -10,6 +10,7 @@ import 'api_key_dialog.dart';
 import 'api_key_status.dart';
 import 'api_key_store.dart';
 import 'code_check.dart';
+import 'redact.dart';
 
 /// 8. AI 검사 = 프로젝트별 코드 점검(AI-04, 목업 v2 7-1~7-5, #108).
 ///
@@ -25,6 +26,7 @@ class CodeCheckScreen extends StatefulWidget {
     this.source,
     this.checkKey,
     this.history,
+    this.envSecrets,
     this.clock,
   });
 
@@ -39,6 +41,9 @@ class CodeCheckScreen extends StatefulWidget {
 
   /// AI 분석 기록(원인 분석·AI 요약·CI 원인). [검사 기록 지우기]가 그 프로젝트의 기록도 함께 지운다(#222). 없으면 검사 결과만.
   final AnalysisHistory? history;
+
+  /// 그 프로젝트 `.env` 값(#225). 값이 든 줄을 가린다. 없으면 API 키와 줄 모양으로만 가린다.
+  final ProjectSecrets? envSecrets;
 
   /// 지금 시각. 테스트에서 고정한다.
   final DateTime Function()? clock;
@@ -118,7 +123,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
       readme: extras.readme,
       runInfo: extras.runInfo,
       commits: extras.commits,
-      secrets: [?await widget.keys.read()],
+      secrets: [?await widget.keys.read(), ...await envValuesOf(widget.envSecrets, projectId)],
       hideLines: await source.hiddenLines(projectId),
     );
     _sent = prepared;

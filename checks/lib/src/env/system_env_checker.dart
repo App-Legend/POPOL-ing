@@ -30,15 +30,35 @@ class SystemEnvChecker implements EnvChecker {
     LocateCli? locate,
     this.timeout = const Duration(seconds: 10),
     this.cliTimeout = const Duration(seconds: 30),
+    Map<String, String>? environment,
+    bool Function(String path)? dirExists,
+    String? Function(String path)? readText,
+    bool? isMacOS,
   })
       // ignore: prefer_initializing_formals, 이름 있는 매개변수는 _ 로 시작할 수 없다
       : _run = run,
         _resolve = resolve ?? resolveCliForPlatform,
-        _locate = locate ?? locateCliForPlatform;
+        _locate = locate ?? locateCliForPlatform,
+        _environment = environment ?? Platform.environment,
+        _dirExists = dirExists ?? ((p) => Directory(p).existsSync()),
+        _readText = readText ?? _readFileOrNull,
+        _isMacOS = isMacOS ?? Platform.isMacOS;
 
   final RunProcess _run;
   final ResolveCli _resolve;
   final LocateCli _locate;
+  final Map<String, String> _environment;
+  final bool Function(String path) _dirExists;
+  final String? Function(String path) _readText;
+  final bool _isMacOS;
+
+  static String? _readFileOrNull(String path) {
+    try {
+      return File(path).readAsStringSync();
+    } on FileSystemException {
+      return null;
+    }
+  }
 
   /// Docker 를 기다리는 시간. [전체 실행] 전에도 쓰여서 짧게 둔다.
   final Duration timeout;
@@ -54,6 +74,15 @@ class SystemEnvChecker implements EnvChecker {
     'go': ['version'],
   };
 
+  /// 이 이름이 없으면 대신 시도할 이름. `python` 은 macOS 에서 `python3` 로만 설치돼 있는 경우가 많다.
+  static const _fallbacks = {'python': 'python3'};
+
+  /// 출력에서 읽은 버전. Java 8 까지는 `1.8.0_381` 처럼 앞에 `1.` 이 붙어서 떼어 낸다(그대로 두면 `>=8` 을 못 넘는다).
+  static String? _foundVersion(String cli, String text) {
+    final v = readVersion(text);
+    return cli == 'java' && v != null && v.startsWith('1.') ? v.substring(2) : v;
+  }
+
   @override
   Future<List<EnvCheckResult>> check(List<Requirement> requires) async =>
       List.unmodifiable(await Future.wait([for (final r in requires) _check(r)]));
@@ -63,6 +92,7 @@ class SystemEnvChecker implements EnvChecker {
       return switch (requirement) {
         CliRequirement() => await _cli(requirement),
         DockerRequirement() => await _docker(requirement),
+        SdkRequirement() => await _sdk(requirement),
       };
     } on Object catch (e) {
       // 약속: 점검 중 문제는 예외 대신 결과로 돌려준다.
@@ -71,26 +101,32 @@ class SystemEnvChecker implements EnvChecker {
   }
 
   Future<EnvCheckResult> _cli(CliRequirement r) async {
+    // 실제로 실행한 명령. python 은 맥·리눅스에서 python3 로만 있을 수 있다.
+    var ran = r.cli;
     EnvCheckResult result(EnvStatus status, {String? found, String? message}) => EnvCheckResult(
           requirement: r,
           status: status,
           foundVersion: found,
           message: message,
-          installPath: status == EnvStatus.notInstalled ? null : _where(r.cli),
+          installPath: status == EnvStatus.notInstalled ? null : _where(ran),
         );
     final cli = r.cli;
 
     if (!_safeName.hasMatch(cli) || cli.startsWith('.')) {
       return result(EnvStatus.checkFailed, message: '명령 이름에는 영문·숫자·. - _ 만 쓸 수 있어요: "$cli"');
     }
-    final output = await _call(cli, _versionArgs[cli] ?? const ['--version'], limit: cliTimeout);
+    var output = await _call(cli, _versionArgs[cli] ?? const ['--version'], limit: cliTimeout);
+    if (output is _NotFound && _fallbacks[cli] != null) {
+      ran = _fallbacks[cli]!;
+      output = await _call(ran, _versionArgs[cli] ?? const ['--version'], limit: cliTimeout);
+    }
     switch (output) {
       case _NotFound():
         return result(EnvStatus.notInstalled, message: '$cli 명령을 찾을 수 없어요. 설치했다면 PATH 에 들어 있는지 확인해 주세요.');
       case _Failed(:final message):
         return result(EnvStatus.checkFailed, message: message);
       case _Output(:final text, :final exitCode):
-        final found = readVersion(text);
+        final found = _foundVersion(cli, text);
         // 실패로 끝났고 버전도 없으면 설치됐다고 볼 수 없다(예: Java 가 없는 macOS 의 /usr/bin/java).
         if (exitCode != 0 && found == null) {
           final said = text.split('\n').map((l) => l.trim()).firstWhere((l) => l.isNotEmpty, orElse: () => '');
@@ -124,6 +160,68 @@ class SystemEnvChecker implements EnvChecker {
       _Output(:final text) => EnvCheckResult(
           requirement: r, status: EnvStatus.passed, foundVersion: readVersion(text) ?? text.trim(), installPath: _where('docker')),
     };
+  }
+
+  /// 개발 키트. Android SDK 는 폴더를, Xcode 는 `xcodebuild -version` 을 본다(#306).
+  Future<EnvCheckResult> _sdk(SdkRequirement r) async => switch (r.kind) {
+        SdkRequirement.android => _androidSdk(r),
+        SdkRequirement.xcode => await _xcode(r),
+        _ => EnvCheckResult(requirement: r, status: EnvStatus.checkFailed, message: '알 수 없는 개발 키트예요: ${r.kind}'),
+      };
+
+  EnvCheckResult _androidSdk(SdkRequirement r) {
+    final sep = Platform.pathSeparator;
+    final home = _environment['HOME'] ?? _environment['USERPROFILE'];
+    final local = _environment['LOCALAPPDATA'];
+    // Flutter 와 같은 순서: 환경 변수 → Android Studio 가 기본으로 까는 곳.
+    final named = [
+      for (final key in const ['ANDROID_HOME', 'ANDROID_SDK_ROOT']) if (_environment[key]?.trim() case final v? when v.isNotEmpty) v,
+    ];
+    final candidates = [
+      ...named,
+      if (local != null && local.isNotEmpty) '$local${sep}Android${sep}Sdk',
+      if (home != null && home.isNotEmpty) ...['$home${sep}Library${sep}Android${sep}sdk', '$home${sep}Android${sep}Sdk'],
+    ];
+    var empty = false;
+    for (final dir in candidates) {
+      if (!_dirExists(dir)) continue;
+      // Android Studio 를 지워도 SDK 폴더는 남을 수 있다. 빌드에 꼭 쓰는 platform-tools 까지 본다.
+      if (!_dirExists('$dir${sep}platform-tools')) {
+        empty = true;
+        continue;
+      }
+      final props = _readText('$dir${sep}platform-tools${sep}source.properties');
+      final revision = props == null ? null : RegExp(r'^Pkg\.Revision=(.+)$', multiLine: true).firstMatch(props)?.group(1)?.trim();
+      return EnvCheckResult(requirement: r, status: EnvStatus.passed, foundVersion: revision, installPath: dir);
+    }
+    return EnvCheckResult(
+      requirement: r,
+      status: EnvStatus.notInstalled,
+      message: empty
+          ? 'SDK 폴더는 있지만 platform-tools 가 없어요. Android Studio 의 SDK Manager 에서 설치해 주세요.'
+          : named.isEmpty
+          ? 'Android SDK 폴더를 찾지 못했어요. Android Studio 를 설치하거나 ANDROID_HOME 을 SDK 폴더로 정해 주세요.'
+          : 'ANDROID_HOME 이 가리키는 폴더가 없어요. 폴더 위치를 다시 확인해 주세요.',
+    );
+  }
+
+  Future<EnvCheckResult> _xcode(SdkRequirement r) async {
+    // Xcode 는 맥에만 있다. 윈도우에서는 확인할 게 없어서 막지 않는다.
+    if (!_isMacOS) return EnvCheckResult(requirement: r, status: EnvStatus.passed, message: 'Xcode 는 macOS 에서만 확인해요.');
+    final output = await _call('xcodebuild', const ['-version'], limit: cliTimeout);
+    switch (output) {
+      case _NotFound():
+        return EnvCheckResult(requirement: r, status: EnvStatus.notInstalled, message: 'Xcode 를 찾을 수 없어요. App Store 에서 Xcode 를 설치해 주세요.');
+      case _Failed(:final message):
+        return EnvCheckResult(requirement: r, status: EnvStatus.checkFailed, message: message);
+      case _Output(:final text, :final exitCode):
+        final found = readVersion(text);
+        // 명령줄 도구만 있으면 xcodebuild 가 있어도 Xcode 앱이 없어 실패한다.
+        if (exitCode != 0 || found == null) {
+          return EnvCheckResult(requirement: r, status: EnvStatus.notInstalled, message: 'Xcode 앱이 설치돼 있지 않아요. App Store 에서 Xcode 를 설치해 주세요.');
+        }
+        return EnvCheckResult(requirement: r, status: EnvStatus.passed, foundVersion: found, installPath: _where('xcodebuild'));
+    }
   }
 
   /// 설치 위치. 찾다가 문제가 생겨도 점검은 계속한다.

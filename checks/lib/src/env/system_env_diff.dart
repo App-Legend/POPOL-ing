@@ -104,6 +104,7 @@ class SystemEnvDiff implements EnvDiff {
   static String _toolName(Requirement r) => switch (r) {
         CliRequirement(:final cli) => cli,
         DockerRequirement() => 'docker',
+        SdkRequirement(:final kind) => kind,
       };
 
   /// 비교할 값. 확인하지 못했으면 null(이름째 뺀다), 미설치면 `(null,)`.

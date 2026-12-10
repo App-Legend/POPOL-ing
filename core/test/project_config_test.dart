@@ -428,4 +428,26 @@ void main() {
     ]);
     expect(r.map((x) => x.toMap()), [const CliRequirement('npm').toMap()]);
   });
+
+  group('sdk 칸(#306)', () {
+    Map<String, Object?> withRequires(List<Object?> requires) => {'version': 1, 'requires': requires};
+
+    test('android·xcode 를 읽고 그대로 되돌린다', () {
+      final c = ProjectConfig.fromMap(withRequires([
+        {'sdk': 'android'},
+        {'sdk': 'xcode'},
+      ]));
+      expect(c.requires.map((r) => r.toMap()), [
+        {'sdk': 'android'},
+        {'sdk': 'xcode'},
+      ]);
+      expect(c.requires.first, isA<SdkRequirement>().having((r) => r.kind, 'kind', 'android'));
+    });
+
+    test('모르는 종류나 다른 키와 섞으면 그 칸을 짚어 준다', () {
+      expect(issuePaths(withRequires([{'sdk': 'ios'}])), ['requires[0].sdk']);
+      expect(issuePaths(withRequires([{'sdk': 'android', 'cli': 'node'}])), ['requires[0]']);
+      expect(issuePaths(withRequires([{'sdk': 'android', 'docker': true}])), ['requires[0]']);
+    });
+  });
 }
