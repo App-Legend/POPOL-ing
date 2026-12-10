@@ -698,6 +698,21 @@ void main() {
     expect((await o.runAll('demo')).succeeded, isTrue);
   });
 
+  test('Docker 가 꺼져 있으면 항목별 시작도 시작 실패 없이 건너뛴다 (AT-08, #303)', () async {
+    final env = FakeEnvChecker(dockerRunning: false);
+    final o = orchestrator(demo(tempProject()), env: env);
+    addTearDown(() => o.stopAll('demo'));
+    const db = ItemRef(projectId: 'demo', serviceId: 'db');
+    final r = await o.start(db);
+    expect(r.outcome, ItemOutcome.skipped);
+    expect(r.reason, '시작할 수 없음 · Docker 데몬 미실행');
+    expect(o.stateOf(db), ItemState.stopped, reason: '시작 실패가 아니라 중지 그대로');
+    expect(await o.dockerOff(), isTrue);
+    env.dockerRunning = true;
+    expect((await o.start(db)).outcome, ItemOutcome.ok);
+    expect(await o.dockerOff(), isFalse);
+  });
+
   test('앱을 다시 켜도 마지막 전체 실행이 Docker 꺼짐으로 막혔으면 그대로 알린다 (AT-08)', () async {
     final store = tempStore();
     final project = demo(tempProject());
