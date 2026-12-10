@@ -182,7 +182,8 @@ void main() {
       await show(tester, run, FakeLlmClient(failWith: failure), s, key: ValueKey(failure));
       await summarize(tester);
       final text = llmErrorText(failure);
-      expect(find.text(text.title), findsOneWidget, reason: '$failure');
+      // 인터넷 문제는 제목 대신 마스코트와 공통 문구로 알린다
+      expect(find.text(failure == LlmFailure.network ? offlineText : text.title), findsOneWidget, reason: '$failure');
       expect(btn(text.action), findsOneWidget, reason: '$failure');
     }
   });
@@ -296,7 +297,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text(working), findsNothing);
-    expect(find.text(llmErrorText(LlmFailure.network).title), findsOneWidget);
+    expect(find.text(offlineText), findsOneWidget);
     expect(btn('다시 시도'), findsOneWidget);
   });
 

@@ -131,6 +131,18 @@ class _ItemLogViewState extends State<ItemLogView> {
     });
   }
 
+  /// 위로 올리면 자동 스크롤을 끄고, 맨 아래까지 내려오면 다시 켠다. 켜 둔 채 위로 올리면 새 줄마다 아래로 끌려가 화면이 튄다.
+  bool _followUserScroll(ScrollUpdateNotification n) {
+    final delta = n.scrollDelta ?? 0;
+    final atEnd = n.metrics.pixels >= n.metrics.maxScrollExtent - 8;
+    if (delta < 0 && _autoScroll) {
+      setState(() => _autoScroll = false);
+    } else if (delta > 0 && !_autoScroll && atEnd) {
+      setState(() => _autoScroll = true);
+    }
+    return false;
+  }
+
   void _scrollToEnd() {
     if (!_autoScroll) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -328,7 +340,9 @@ class _ItemLogViewState extends State<ItemLogView> {
                     child: SelectionArea(
                       child: DefaultTextStyle(
                         style: mono.copyWith(fontSize: 12.5, height: 1.8, color: C.logText),
-                        child: ListView.builder(
+                        child: NotificationListener<ScrollUpdateNotification>(
+                          onNotification: _followUserScroll,
+                          child: ListView.builder(
                           controller: _scroll,
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           itemCount: visible.length,
@@ -345,6 +359,7 @@ class _ItemLogViewState extends State<ItemLogView> {
                               child: DefaultTextStyle.merge(style: const TextStyle(color: Color(0xFFFFC9C9)), child: line),
                             );
                           },
+                        ),
                         ),
                       ),
                     ),

@@ -191,6 +191,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('git-refresh')));
       await tester.pumpAndSettle();
       expect(find.textContaining('원격 확인 실패'), findsOneWidget);
+      expect(find.text('인터넷 연결 확인해주세요.'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('git-refresh')));
       await tester.pumpWidget(const SizedBox());
