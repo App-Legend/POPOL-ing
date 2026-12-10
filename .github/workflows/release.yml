@@ -1,6 +1,7 @@
 name: Release
 
-# v1.0.0 같은 태그를 올리면 설치 파일을 만들어 릴리즈 초안에 붙인다. 공개는 GitHub 에서 직접 누른다.
+# v0.9.0 같은 태그를 올리면 설치 파일을 만들어 릴리즈 초안에 붙인다. 공개는 GitHub 에서 직접 누른다.
+# main 에 병합돼 CI 를 통과한 커밋에만 만든다(gate).
 on:
   push:
     tags: ['v*']
@@ -9,8 +10,28 @@ env:
   FLUTTER_VERSION: 3.47.6
 
 jobs:
+  gate:
+    name: 릴리즈 조건 확인
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: main 에 병합된 커밋인지
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::main 에 병합된 커밋에만 릴리즈를 만들어요. 태그를 지우고 main 의 커밋에 다시 올려 주세요."; exit 1; }
+      - name: 그 커밋의 CI 통과 확인
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ok=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success" --jq '.total_count')
+          [ "$ok" -ge 1 ] || { echo "::error::이 커밋에서 CI 가 통과한 기록이 없어요."; exit 1; }
+
   build:
     name: ${{ matrix.target }} 설치 파일
+    needs: gate
     strategy:
       matrix:
         target: [macos, windows]
