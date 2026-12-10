@@ -133,7 +133,7 @@ void main() {
     final criteria = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('criterion-'));
     expect(find.descendant(of: criteria, matching: find.text('검사 전')), findsNWidgets(6));
     expect(find.text('메모리·성능'), findsOneWidget);
-    expect(find.text('프로젝트를 6가지 기준으로 살펴보고 좋음·주의·위험으로 알려 줘요.'), findsOneWidget);
+    expect(find.textContaining('6가지 기준으로 살펴보고'), findsNothing, reason: '제목 아래 안내 문장은 두지 않는다');
     expect(find.text('검사 기록 없음 · 검사 전'), findsWidgets);
     expect(btn('AI 검사 시작'), findsNothing);
     expect(find.textContaining('규칙 검사가 아직 준비 중'), findsOneWidget);
