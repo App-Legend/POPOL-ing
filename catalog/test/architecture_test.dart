@@ -18,7 +18,7 @@ final _shop = ProjectAnalysis(
   ],
   databases: const [
     FoundThing(name: 'MySQL', evidence: [
-      Evidence(path: 'docker-compose.yml', detail: 'mysql:8'),
+      Evidence(path: 'docker-compose.yml', detail: 'mysql: mysql:8'), // 분석기는 `서비스 이름: 이미지`로 남긴다
       Evidence(path: 'backend/build.gradle', detail: 'mysql-connector-j'),
     ]),
   ],
@@ -27,6 +27,17 @@ final _shop = ProjectAnalysis(
   ],
   analyzedAt: _at,
 );
+
+/// [_shop] 에서 Compose 의 MySQL 근거 단서만 [detail] 로 바꾼다.
+ProjectAnalysis _withComposeDb(String detail) => ProjectAnalysis(
+      stack: _shop.stack,
+      parts: _shop.parts,
+      databases: [
+        FoundThing(name: 'MySQL', evidence: [Evidence(path: 'docker-compose.yml', detail: detail), _shop.databases.single.evidence.last]),
+      ],
+      externals: _shop.externals,
+      analyzedAt: _at,
+    );
 
 const _shopConfig = ProjectConfig(services: [
   ComposeService(id: 'mysql', file: 'docker-compose.yml', services: ['mysql'], ports: [3306]),
@@ -66,7 +77,7 @@ void main() {
       final d = buildArchitecture(_shop, _shopConfig);
       expect(d.boxes.singleWhere((b) => b.id == 'part:backend').evidence.map((e) => e.path), ['backend/build.gradle']);
       expect(d.boxes.singleWhere((b) => b.id == 'db:MySQL').evidence.map((e) => e.toString()),
-          ['docker-compose.yml (mysql:8)', 'backend/build.gradle (mysql-connector-j)']);
+          ['docker-compose.yml (mysql: mysql:8)', 'backend/build.gradle (mysql-connector-j)']);
     });
   });
 
@@ -78,17 +89,63 @@ void main() {
       expect(d.boxes.singleWhere((b) => b.id == 'part:backend').ports, [8080]);
     });
 
-    test('Compose 항목은 서비스 이름에 DB 이미지 이름이 들어 있으면 그 DB 상자에', () {
+    test('Compose 항목은 근거에 적힌 서비스 이름과 같으면 그 DB 상자에', () {
       final d = buildArchitecture(_shop, _shopConfig);
       final db = d.boxes.singleWhere((b) => b.id == 'db:MySQL');
       expect(db.serviceIds, ['mysql']);
       expect(db.ports, [3306]);
     });
 
-    test('Compose 서비스 이름이 DB 와 상관없으면(예: db) 잇지 않는다 — 틀린 상태보다 없는 상태', () {
+    test('서비스 이름이 DB 와 상관없어도(예: db) 근거에 그 이름이 적혀 있으면 그 DB 상자에', () {
       const config = ProjectConfig(services: [ComposeService(id: 'db', file: 'docker-compose.yml', services: ['db'], ports: [3306])]);
-      final d = buildArchitecture(_shop, config);
+      final db = buildArchitecture(_withComposeDb('db: mysql:8'), config).boxes.singleWhere((b) => b.id == 'db:MySQL');
+      expect(db.serviceIds, ['db']);
+      expect(db.ports, [3306]);
+    });
+
+    test('근거에 서비스 이름이 있으면 이름이 비슷하기만 한 서비스(mysql-admin)는 잇지 않는다', () {
+      const config = ProjectConfig(services: [ComposeService(id: 'mysql-admin', file: 'docker-compose.yml', services: ['mysql-admin'])]);
+      final d = buildArchitecture(_withComposeDb('db: mysql:8'), config);
       expect(d.boxes.singleWhere((b) => b.id == 'db:MySQL').serviceIds, isEmpty);
+    });
+
+    test('다른 Compose 파일의 같은 이름 서비스는 잇지 않는다', () {
+      const config = ProjectConfig(services: [ComposeService(id: 'db', file: 'infra/docker-compose.yml', services: ['db'])]);
+      final d = buildArchitecture(_withComposeDb('db: mysql:8'), config);
+      expect(d.boxes.singleWhere((b) => b.id == 'db:MySQL').serviceIds, isEmpty);
+    });
+
+    test('예전에 저장한 분석(근거에 이미지만)은 서비스 이름에 DB 이미지 이름이 들어 있으면 그 DB 상자에', () {
+      final db = buildArchitecture(_withComposeDb('mysql:8'), _shopConfig).boxes.singleWhere((b) => b.id == 'db:MySQL');
+      expect(db.serviceIds, ['mysql']);
+    });
+
+    test('예전에 저장한 분석에서 서비스 이름이 DB 와 상관없으면(예: db) 잇지 않는다 — 틀린 상태보다 없는 상태', () {
+      const config = ProjectConfig(services: [ComposeService(id: 'db', file: 'docker-compose.yml', services: ['db'], ports: [3306])]);
+      final d = buildArchitecture(_withComposeDb('mysql:8'), config);
+      expect(d.boxes.singleWhere((b) => b.id == 'db:MySQL').serviceIds, isEmpty);
+    });
+
+    test('하위 폴더의 이름 변형 Compose 파일(infra/docker-compose.dev.yml)도 Compose 로 본다', () {
+      final analysis = ProjectAnalysis(
+        parts: _shop.parts,
+        databases: const [
+          FoundThing(name: 'MySQL', evidence: [Evidence(path: 'infra/docker-compose.dev.yml', detail: 'db: mysql:8')]),
+        ],
+        analyzedAt: _at,
+      );
+      const config = ProjectConfig(services: [ComposeService(id: 'db', file: './infra/docker-compose.dev.yml', services: ['db'], ports: [3306])]);
+      final d = buildArchitecture(analysis, config);
+      final db = d.boxes.singleWhere((b) => b.id == 'db:MySQL');
+      expect(db.serviceIds, ['db']);
+      expect(db.place, ArchPlace.docker);
+      expect(d.arrows.where((a) => a.to == 'db:MySQL'), isEmpty, reason: 'Compose 파일은 DB 를 정의할 뿐 쓰는 곳이 아니다');
+    });
+
+    test('Compose 근거 단서를 서비스 이름과 이미지로 나눈다', () {
+      expect(composeDbDetail('db: mysql:8'), (service: 'db', image: 'mysql:8'));
+      expect(composeDbDetail('mysql:8'), (service: null, image: 'mysql:8'), reason: '예전 분석');
+      expect(composeDbDetail('cache: bitnami/redis:7.2'), (service: 'cache', image: 'bitnami/redis:7.2'));
     });
 
     test('Compose 서비스 이름이 부분 폴더 이름과 같으면 그 부분 상자에', () {
@@ -97,34 +154,85 @@ void main() {
       expect(d.boxes.singleWhere((b) => b.id == 'part:backend').serviceIds, ['backend']);
     });
 
-    test('원격 항목과 어디에도 맞지 않는 항목은 상자를 만들지 않는다', () {
+    test('분석이 못 알아본 실행 항목도 이름만으로 상자를 두고, 원격 항목은 클라우드 상자(역할은 짐작하지 않는다)', () {
       const config = ProjectConfig(services: [
         RemoteService(id: 'storage', ready: HttpReady(url: 'https://example.com')),
-        ProcessService(id: 'docs', command: ['npm', 'start'], cwd: 'docs'),
+        ProcessService(id: 'docs', command: ['npm', 'start'], cwd: 'docs', ports: [4000]),
       ]);
       final d = buildArchitecture(_shop, config);
-      expect(d.boxes.where((b) => b.kind != ArchKind.user).length, 4);
-      expect(d.boxes.expand((b) => b.serviceIds), isEmpty);
+      expect(d.boxes.where((b) => b.kind != ArchKind.user).length, 6, reason: '분석 상자 4개 + 못 알아본 항목 2개');
+      final docs = d.boxes.singleWhere((b) => b.id == 'svc:docs');
+      expect((docs.kind, docs.column, docs.title, docs.place), (ArchKind.part, ArchColumn.server, 'docs', ArchPlace.local));
+      expect(docs.path, 'docs');
+      expect(docs.serviceIds, ['docs']);
+      expect(docs.ports, [4000]);
+      expect(docs.evidence.single.path, 'popoling.yaml');
+      final storage = d.boxes.singleWhere((b) => b.id == 'svc:storage');
+      expect((storage.kind, storage.column, storage.place), (ArchKind.external, ArchColumn.data, ArchPlace.cloud));
+      expect(storage.evidence.single.detail, isNot(contains('example.com')), reason: '원격 주소는 상자에 담지 않는다');
+    });
+
+    test('12/09 로그 탭 실행 흐름의 항목이 구조 탭에도 같은 이름으로 모두 나온다(분석이 폴더를 못 찾은 샘플)', () {
+      const config = ProjectConfig(services: [
+        ComposeService(id: 'db', file: './docker-compose.yml'),
+        ProcessService(id: 'api', command: ['node', 'server.js'], cwd: './api', ports: [3001], dependsOn: ['db']),
+        ProcessService(id: 'web', command: ['node', 'server.js'], cwd: './web', ports: [3000], dependsOn: ['api']),
+      ]);
+      final a = ProjectAnalysis(
+        databases: const [FoundThing(name: 'PostgreSQL', evidence: [Evidence(path: 'docker-compose.yml', detail: 'db: postgres:16')])],
+        analyzedAt: _at,
+      );
+      final d = buildArchitecture(a, config);
+      expect({for (final b in d.boxes) if (b.kind != ArchKind.user) b.serviceIds.join()}, {'db', 'api', 'web'});
+      expect(d.boxes.where((b) => b.id.startsWith('svc:')).map((b) => b.title), ['api', 'web']);
+      expect(d.arrows.where((x) => x.why == ArrowWhy.dependsOn).map((x) => (x.from, x.to)), [('svc:web', 'svc:api')], reason: '부분 → 부분만, DB 로는 긋지 않는다');
+    });
+
+    test('12/09 아직 확인 전이면 등록 분석의 실행 항목 초안으로 상자를 만들되 포트·상태는 붙이지 않는다', () {
+      final a = ProjectAnalysis(
+        services: const [ProcessService(id: 'api', command: ['node', 'a.js'], cwd: 'api', ports: [3001])],
+        analyzedAt: _at,
+      );
+      final d = buildArchitecture(a, null);
+      final api = d.boxes.singleWhere((b) => b.id == 'svc:api');
+      expect(api.serviceIds, isEmpty, reason: '실행 중이라는 표시를 하지 않는다');
+      expect(api.ports, isEmpty);
+      expect(api.evidence.single.path, '등록 분석 초안');
     });
   });
 
   group('화살표 (근거가 확실할 때만)', () {
-    test('dependsOn: 의존하는 상자 → 의존받는 상자', () {
+    test('dependsOn: 부분 → 부분만 긋는다 (시작 순서라 DB·외부 연결로는 긋지 않는다)', () {
       final d = buildArchitecture(_shop, _shopConfig);
-      expect(d.arrows.where((a) => a.why == ArrowWhy.dependsOn).map((a) => (a.from, a.to)), unorderedEquals([
-        ('part:backend', 'db:MySQL'),
+      expect(d.arrows.where((a) => a.why == ArrowWhy.dependsOn).map((a) => (a.from, a.to)), [
         ('part:frontend', 'part:backend'),
-      ]));
+      ]);
     });
 
     test('DB·외부 연결의 근거 파일이 부분 폴더 안에 있으면 부분 → 그것', () {
       final d = buildArchitecture(_shop, _shopConfig);
       expect(d.arrows.where((a) => a.why == ArrowWhy.evidence).map((a) => (a.from, a.to)), unorderedEquals([
+        ('part:backend', 'db:MySQL'),
         ('part:backend', 'ext:AWS S3'),
       ]));
     });
 
-    test('같은 두 상자 사이 화살표는 하나만 (dependsOn 이 먼저)', () {
+    test('분석기가 만든 설정(로컬 항목이 모두 Compose 를 먼저 기다림)이어도 화면 → DB 선은 긋지 않는다', () {
+      // 규칙 분석(FR-23)은 내 컴퓨터에서 띄우는 항목을 모두 Compose 항목 뒤에 세운다. 쓰는 관계가 아니라 시작 순서다.
+      const config = ProjectConfig(services: [
+        ComposeService(id: 'mysql', file: './docker-compose.yml', services: ['mysql'], ports: [3306]),
+        ProcessService(id: 'backend', command: ['./gradlew', 'bootRun'], cwd: 'backend', ports: [8080], dependsOn: ['mysql']),
+        ProcessService(id: 'frontend', command: ['npm', 'run', 'dev'], cwd: 'frontend', ports: [5173], dependsOn: ['mysql']),
+      ]);
+      final d = buildArchitecture(_shop, config);
+      expect(d.arrows.map((a) => (a.from, a.to)), unorderedEquals([
+        ('user', 'part:frontend'),
+        ('part:backend', 'db:MySQL'),
+        ('part:backend', 'ext:AWS S3'),
+      ]));
+    });
+
+    test('같은 두 상자 사이 화살표는 하나만', () {
       final d = buildArchitecture(_shop, _shopConfig);
       expect(d.arrows.where((a) => a.from == 'part:backend' && a.to == 'db:MySQL').length, 1);
     });
@@ -150,14 +258,14 @@ void main() {
       expect(buildArchitecture(a, null).arrows.where((a) => a.why == ArrowWhy.evidence).map((a) => (a.from, a.to)), [('part:server', 'db:PostgreSQL')]);
     });
 
-    test('dependsOn 의 양쪽이 같은 상자거나 한쪽이 상자에 없으면 긋지 않는다', () {
+    test('dependsOn 의 양쪽이 같은 상자면 긋지 않고, 이름만으로 둔 상자와는 긋는다', () {
       const config = ProjectConfig(services: [
         ProcessService(id: 'api', command: ['a'], cwd: 'backend'),
         ProcessService(id: 'worker', command: ['b'], cwd: 'backend', dependsOn: ['api']),
         ProcessService(id: 'docs', command: ['c'], cwd: 'docs', dependsOn: ['api']),
       ]);
       final a = ProjectAnalysis(parts: [_part('backend', PartRole.backend, const [], 'backend/build.gradle')], analyzedAt: _at);
-      expect(buildArchitecture(a, config).arrows, isEmpty);
+      expect(buildArchitecture(a, config).arrows.map((x) => (x.from, x.to, x.why)), [('svc:docs', 'part:backend', ArrowWhy.dependsOn)]);
     });
   });
 
@@ -288,9 +396,49 @@ void main() {
     });
   });
 
-  test('분석 결과가 비어 있으면 상자도 화살표도 없다', () {
+  group('AI 근거(AI-01, 단서 AI)는 확실한 근거가 아니라 선·잇기에 쓰지 않는다', () {
+    ProjectAnalysis withAi({List<FoundThing> databases = const [], List<FoundThing> externals = const [], List<ProjectPart>? parts}) => ProjectAnalysis(
+          parts: parts ?? _shop.parts,
+          databases: [..._shop.databases, ...databases],
+          externals: [..._shop.externals, ...externals],
+          analyzedAt: _at,
+        );
+
+    test('AI 가 댄 근거 파일이 부분 폴더 안이어도 화살표를 긋지 않는다', () {
+      final d = buildArchitecture(
+        withAi(
+          databases: const [FoundThing(name: 'Redis', evidence: [Evidence(path: 'backend/src/main/resources/application.yml', detail: 'AI')])],
+          externals: const [FoundThing(name: 'Stripe', evidence: [Evidence(path: 'frontend/src/pay.ts', detail: 'AI')])],
+        ),
+        _shopConfig,
+      );
+      expect(d.arrows.where((a) => a.to == 'db:Redis' || a.to == 'ext:Stripe'), isEmpty);
+    });
+
+    test('근거 경로가 (AI) 여도 루트 폴더 상자에서 긋지 않는다', () {
+      final d = buildArchitecture(
+        withAi(
+          parts: [_part('.', PartRole.backend, const ['Node.js'], 'package.json')],
+          databases: const [FoundThing(name: 'Redis', evidence: [Evidence(path: '(AI)', detail: 'AI')])],
+        ),
+        null,
+      );
+      expect(d.arrows.where((a) => a.to == 'db:Redis'), isEmpty);
+    });
+
+    test('AI 근거로는 Compose 항목을 DB 상자에 잇지 않는다(이름에 ai 가 들어간 mail 등)', () {
+      const config = ProjectConfig(services: [ComposeService(id: 'mail', file: 'docker-compose.yml', services: ['mail'], ports: [1025])]);
+      final d = buildArchitecture(withAi(databases: const [FoundThing(name: 'Redis', evidence: [Evidence(path: 'docker-compose.yml', detail: 'AI')])]), config);
+      expect(d.boxes.singleWhere((b) => b.id == 'db:Redis').serviceIds, isEmpty);
+    });
+  });
+
+  test('분석 결과가 비어 있어도 실행 항목은 상자로 나오고, 분석도 항목도 없으면 아무것도 없다', () {
     final d = buildArchitecture(ProjectAnalysis(analyzedAt: _at), _shopConfig);
-    expect(d.boxes, isEmpty);
-    expect(d.arrows, isEmpty);
+    expect(d.boxes.every((b) => b.id.startsWith('svc:')), isTrue, reason: '분석이 못 알아본 항목은 이름만으로 둔 상자');
+    expect(d.boxes.length, _shopConfig.services.length);
+    final empty = buildArchitecture(ProjectAnalysis(analyzedAt: _at), null);
+    expect(empty.boxes, isEmpty);
+    expect(empty.arrows, isEmpty);
   });
 }

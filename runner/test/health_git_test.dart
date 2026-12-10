@@ -69,7 +69,7 @@ void main() {
   testWidgets('health failure row', (tester) async {
     await _pump(tester, HealthSection(projectId: _id, qa: FakeQaRunner(projects, failing: {'API 헬스'})));
     expect(find.text('아직 헬스체크 결과가 없어요.'), findsOneWidget);
-    await tester.tap(find.text('다시 검사 · F5'));
+    await tester.tap(find.text('다시 검사'));
     await tester.pumpAndSettle();
     expect(find.text('실패 1'), findsOneWidget);
     expect(find.text('API 헬스'), findsOneWidget);
@@ -77,14 +77,14 @@ void main() {
 
   testWidgets('health summary slot gets the run', (tester) async {
     await _pump(tester, HealthSection(projectId: _id, qa: FakeQaRunner(projects), summary: (_, run) => Text('요약 ${run.results.length}')));
-    await tester.tap(find.text('다시 검사 · F5'));
+    await tester.tap(find.text('다시 검사'));
     await tester.pumpAndSettle();
     expect(find.textContaining('요약 '), findsOneWidget);
   });
 
   testWidgets('health error', (tester) async {
     await _pump(tester, HealthSection(projectId: _id, qa: _BrokenQa()));
-    await tester.tap(find.text('다시 검사 · F5'));
+    await tester.tap(find.text('다시 검사'));
     await tester.pumpAndSettle();
     expect(find.text('헬스체크를 하지 못했어요'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -191,6 +191,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('git-refresh')));
       await tester.pumpAndSettle();
       expect(find.textContaining('원격 확인 실패'), findsOneWidget);
+      expect(find.text('인터넷 연결 확인해주세요.'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('git-refresh')));
       await tester.pumpWidget(const SizedBox());

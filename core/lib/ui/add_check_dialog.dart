@@ -1,21 +1,24 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:popoling_core/models.dart';
-import 'package:popoling_core/ui.dart';
+import '../models/check_config.dart';
+import 'theme.dart';
+import 'widgets.dart';
 
 /// 헬스체크 [검사할 주소 추가] 창(FR-10, #95). 고른 값을 [CheckConfig] 로 돌려준다. 저장은 부르는 쪽이 한다.
 ///
 /// [fillName] 을 주면 그 이름의 '설정 필요' 검사에 주소를 채운다(이름은 바꿀 수 없다).
+/// [suggestedName] 은 새 검사 이름칸에 미리 적어 둘 이름이다(고칠 수 있다).
 /// [takenNames] 는 이미 있는 검사 이름이다. 같은 이름으로 새로 추가할 수 없다.
-Future<CheckConfig?> showAddCheckDialog(BuildContext context, {String? fillName, Set<String> takenNames = const {}}) =>
+Future<CheckConfig?> showAddCheckDialog(BuildContext context, {String? fillName, String? suggestedName, Set<String> takenNames = const {}}) =>
     showDialog<CheckConfig>(
       context: context,
-      builder: (_) => Dialog(child: AddCheckForm(fillName: fillName, takenNames: takenNames)),
+      builder: (_) => Dialog(child: AddCheckForm(fillName: fillName, suggestedName: suggestedName, takenNames: takenNames)),
     );
 
 class AddCheckForm extends StatefulWidget {
-  const AddCheckForm({super.key, this.fillName, this.takenNames = const {}});
+  const AddCheckForm({super.key, this.fillName, this.suggestedName, this.takenNames = const {}});
 
   final String? fillName;
+  final String? suggestedName;
   final Set<String> takenNames;
 
   @override
@@ -23,7 +26,7 @@ class AddCheckForm extends StatefulWidget {
 }
 
 class _AddCheckFormState extends State<AddCheckForm> {
-  late final _name = TextEditingController(text: widget.fillName ?? '');
+  late final _name = TextEditingController(text: widget.fillName ?? widget.suggestedName ?? '');
   final _url = TextEditingController();
   final _port = TextEditingController();
   final _host = TextEditingController();
@@ -74,7 +77,15 @@ class _AddCheckFormState extends State<AddCheckForm> {
     if (check != null) closeDialog(context, check);
   }
 
-  Widget _input(String label, TextEditingController c, {String? hint, Key? key, bool enabled = true}) => Column(
+  /// 주소가 이 컴퓨터 밖이면 그 서버 이름. 아직 주소 모양이 아니거나 이 컴퓨터면 null.
+  static String? _remoteHost(String text) {
+    final uri = Uri.tryParse(text.trim());
+    if (uri == null || !(uri.isScheme('http') || uri.isScheme('https')) || uri.host.isEmpty) return null;
+    final h = uri.host;
+    return h == 'localhost' || h == '127.0.0.1' || h == '::1' || h == '0.0.0.0' ? null : h;
+  }
+
+  Widget _input(String label, TextEditingController c, {String? hint, Key? key, bool enabled = true, ValueChanged<String>? onChanged}) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 6,
         children: [
@@ -85,6 +96,7 @@ class _AddCheckFormState extends State<AddCheckForm> {
             enabled: enabled,
             style: const TextStyle(fontSize: 14),
             decoration: InputDecoration(isDense: true, border: const OutlineInputBorder(), hintText: hint),
+            onChanged: onChanged,
             onSubmitted: (_) => _save(),
           ),
         ],
@@ -107,7 +119,11 @@ class _AddCheckFormState extends State<AddCheckForm> {
           }),
         ),
         if (_byUrl) ...[
-          _input('주소', _url, hint: 'http://localhost:8080/health', key: const ValueKey('check-url')),
+          _input('주소', _url, hint: 'http://localhost:8080/health', key: const ValueKey('check-url'), onChanged: (_) => setState(() {})),
+          if (_remoteHost(_url.text) case final host?)
+            Text('검사하면 이 컴퓨터 밖의 서버($host)로 요청을 보내요.', key: const ValueKey('check-remote-note'), style: const TextStyle(fontSize: 13.5, color: C.muted, height: 1.5)),
+          const Text(r'토큰이 필요하면 주소에 직접 적지 말고 ${API_TOKEN} 처럼 이름으로 적어요. 값은 프로젝트 폴더의 .env 에서 가져와요.',
+              key: ValueKey('check-env-hint'), style: TextStyle(fontSize: 13.5, color: C.muted, height: 1.5)),
           _input('기대 응답 코드 (선택)', _status, hint: '비워 두면 200~399 를 통과로 봐요', key: const ValueKey('check-status')),
         ] else ...[
           _input('포트', _port, hint: '3306', key: const ValueKey('check-port')),

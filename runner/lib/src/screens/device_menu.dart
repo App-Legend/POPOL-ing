@@ -65,7 +65,7 @@ class DeviceMenu extends StatelessWidget {
   /// 좁은 머리에서는 이름 없이 아이콘만 둔다(이름은 툴팁).
   final bool iconOnly;
 
-  static String _kind(MobileTarget t) => t.off ? '꺼진 에뮬레이터' : t.emulator ? '켜진 에뮬레이터' : '연결된 휴대폰';
+  static String _kind(MobileTarget t) => t.platform == 'desktop' ? '이 컴퓨터' : t.platform == 'web' ? '브라우저' : t.off ? '꺼진 에뮬레이터' : t.emulator ? '켜진 에뮬레이터' : '연결된 휴대폰';
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: model, builder: (context, _) => _menu(context));

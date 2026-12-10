@@ -50,7 +50,22 @@ void register(
       // [직접 적기]: 프로젝트 화면으로 가서 설정 탭을 고른다
       onEdit: () => Navigator.pushNamed(context, '/dashboard', arguments: p.id),
     ),
+    // 개발 홈 카드: 상태와 안내만 보여 주고 다시 분석 버튼은 두지 않는다(카드는 짧게).
+    cardSetup: (context, p) => SetupStatus(
+      project: p,
+      controller: _setup(app),
+      ai: _tryRead<AiProjectAnalyzer>(app),
+      onEdit: () => Navigator.pushNamed(context, '/dashboard', arguments: p.id),
+      showActions: false,
+    ),
     headline: (_, p) => AnalysisHeadline(project: p, store: app.read<ProjectAnalysisStore>()),
+    aiMore: (context, p) async {
+      final ai = _tryRead<AiProjectAnalyzer>(app);
+      final base = await app.read<ProjectAnalysisStore>().get(p.id);
+      if (ai == null || base == null || !context.mounted) return;
+      final r = await ai.analyze(context, p.folderPath, base);
+      if (r != null) await _setup(app).merge(p, r);
+    },
   ));
   app.route('/add-project', (_) {
     final home = homeFolder();

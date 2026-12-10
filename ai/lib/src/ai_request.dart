@@ -256,8 +256,12 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
   Widget _waiting(String text, TextStyle body) => Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [const RunnerLoader(size: 24), Flexible(child: Text(text, style: body))]);
 
   List<Widget> _error(LlmErrorText text, TextStyle body) => [
-        Text(text.title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-        Text(text.body, style: body),
+        if (_failure == LlmFailure.network)
+          const OfflineNotice(detail: 'AI 말고 다른 기능은 그대로 쓸 수 있어요.')
+        else ...[
+          Text(text.title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+          Text(text.body, style: body),
+        ],
         Align(alignment: Alignment.centerRight, child: Btn(text.action, onPressed: () => _onErrorAction(_failure!))),
       ];
 }

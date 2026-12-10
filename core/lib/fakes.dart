@@ -19,6 +19,7 @@ export 'fakes/fake_project_analyzer.dart';
 export 'fakes/fake_project_discovery.dart';
 export 'fakes/fake_project_repository.dart';
 export 'fakes/fake_project_scan.dart';
+export 'fakes/fake_project_secrets.dart';
 export 'fakes/fake_qa_runner.dart';
 export 'fakes/fake_runtime_query.dart';
 export 'fakes/sample_projects.dart';

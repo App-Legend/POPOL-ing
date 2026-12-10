@@ -98,13 +98,6 @@ class _SlowRunAll extends FakeOrchestrator {
 
   final gate = Completer<void>();
   var stopAlls = 0;
-  var cancels = 0;
-
-  @override
-  Future<void> cancelRun(String projectId) async {
-    cancels++;
-    if (!gate.isCompleted) gate.complete();
-  }
 
   @override
   Future<RunSummary> runAll(String projectId) async {
@@ -422,7 +415,7 @@ void main() {
       await pumpScreen(tester, dashboard(FakeOrchestrator(projects)));
       tester.view.physicalSize = const Size(1800, 1600);
       await tester.pumpAndSettle();
-      final body = tester.getTopRight(find.text('누르면 그 항목의 로그를 보여줘요')).dx;
+      final body = tester.getTopRight(find.byKey(const ValueKey('flow'))).dx; // 본문 오른쪽 끝
       expect(tester.getTopRight(tip('전체 실행')).dx, closeTo(body, 1));
       await tester.tap(find.byKey(const ValueKey('fold-head')));
       await tester.pumpAndSettle();
@@ -489,6 +482,25 @@ void main() {
       expect(find.textContaining('첫 줄', findRichText: true), findsNothing);
       expect(find.text('화면에서 지움 · 새 출력부터 표시'), findsOneWidget);
       expect(await logs.tail(const ItemRef(projectId: 'my-team-project', serviceId: 'api')), isNotEmpty, reason: '파일은 그대로');
+    });
+
+    testWidgets('로그: 위로 올리면 자동 스크롤이 꺼지고, 맨 아래로 내려오면 다시 켜진다', (tester) async {
+      final logs = _FakeLogs({'api': [for (var i = 0; i < 60; i++) '2026-11-24T10:00:${(i % 60).toString().padLeft(2, '0')}.000 out | 줄 $i']});
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), logs: logs));
+      await tester.tap(find.byKey(const ValueKey('flow-api')));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('자동 스크롤 켜짐'), findsOneWidget);
+
+      final line = find.textContaining('줄 59', findRichText: true);
+      await tester.drag(line, const Offset(0, 200)); // 손가락을 내리면 위쪽 줄이 보인다
+      await tester.pump();
+      expect(find.text('자동 스크롤 꺼짐'), findsOneWidget);
+
+      await tester.drag(find.descendant(of: find.byType(SelectionArea), matching: find.byType(Scrollable)).first, const Offset(0, -2000));
+      await tester.pump();
+      expect(find.text('자동 스크롤 켜짐'), findsOneWidget);
     });
 
     testWidgets('실행 중이면 사각형 정지 아이콘, 아니면 재생 아이콘', (tester) async {
@@ -891,16 +903,13 @@ void main() {
       expect(find.textContaining('전체 실행을 준비하고'), findsNothing);
     });
 
-    testWidgets('전체 실행 중에는 [시작 취소]가 보이고 누르면 실행을 끊는다 (AT-27)', (tester) async {
+    testWidgets('전체 실행 중에는 [시작 취소] 없이 [전체 종료]만 보인다 (AT-27)', (tester) async {
       final runner = _SlowRunAll(projects);
       await pumpScreen(tester, dashboard(runner));
-      expect(tip('시작 취소'), findsNothing);
       await tester.tap(tip('전체 실행'));
       await tester.pump();
-      await tester.tap(tip('시작 취소'));
-      await tester.pumpAndSettle();
-      expect(runner.cancels, 1);
-      expect(tip('시작 취소'), findsNothing, reason: '실행이 끝나면 버튼이 돌아온다');
+      expect(tip('시작 취소'), findsNothing);
+      expect(tip('전체 종료'), findsOneWidget);
     });
 
     testWidgets('전체 실행에서 준비 시간을 넘긴 항목은 알림 줄에 이유와 [더 기다리기]·[끄기]를 보여 준다 (AT-05)', (tester) async {
@@ -1102,7 +1111,7 @@ void main() {
       expect(find.descendant(of: card, matching: find.text('밖에서 켜짐')), findsOneWidget);
       expect(find.descendant(of: card, matching: find.byTooltip('시작')), findsNothing);
       expect(find.descendant(of: card, matching: find.byTooltip('중지')), findsNothing);
-      expect(find.textContaining('터미널에서 끈 뒤 새로고침(F5)'), findsOneWidget);
+      expect(find.textContaining('터미널에서 끈 뒤 새로고침'), findsOneWidget);
     });
 
     testWidgets('기록을 지울 수 없는 실행기면 [기록 지우고 다시 시작] 없이 안내만 보여 준다', (tester) async {
@@ -1304,16 +1313,19 @@ void main() {
       await tester.tap(find.descendant(of: find.byKey(const ValueKey('flow-web')), matching: find.byTooltip('시작')));
       await tester.pumpAndSettle();
       expect(find.text('포트 사용 중'), findsOneWidget);
-      expect(find.text('포트 5173 를 내 프로젝트 shop-clone / web 항목이 쓰고 있어요.'), findsOneWidget);
+      expect(find.text('web · 포트 5173 · shop-clone 프로젝트에서 사용 중'), findsOneWidget);
+      expect(find.text('그 프로젝트로 이동'), findsOneWidget);
 
-      await tester.tap(find.text('shop-clone / web 중지'));
+      await tester.tap(find.text('중지하고 web 시작'));
       await tester.pumpAndSettle();
       expect(find.text('다른 프로젝트의 shop-clone / web을 중지할까요?'), findsOneWidget);
       expect(runner.stopped, isEmpty, reason: '확인하기 전에는 멈추지 않는다');
+      runner.busyAfterEnd = false;
       await tester.tap(find.widgetWithText(FilledButton, '중지'));
       await tester.pumpAndSettle();
       expect(runner.stopped, [_shopWeb]);
-      expect(find.text('shop-clone / web 중지'), findsNothing);
+      expect(runner.starts, 2, reason: '주인을 멈추면 바로 시작한다');
+      expect(find.text('중지하고 web 시작'), findsNothing);
     });
 
     testWidgets('외부 프로그램이 포트를 쓰면 확인 창을 거쳐 종료하고 시작한다 (AT-03)', (tester) async {
@@ -1322,7 +1334,7 @@ void main() {
       await pumpScreen(tester, dashboard(runner, ports: ports));
       await tester.tap(find.descendant(of: find.byKey(const ValueKey('flow-web')), matching: find.byTooltip('시작')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('/ web 중지'), findsNothing);
+      expect(find.textContaining('중지하고'), findsNothing);
       expect(find.text('포트 5173 를 다른 프로그램 java (PID 99)이 쓰고 있어요.'), findsOneWidget);
 
       await tester.tap(find.text('java (PID 99) 종료하고 web 시작'));

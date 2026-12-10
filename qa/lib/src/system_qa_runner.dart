@@ -4,6 +4,7 @@
 import 'dart:io';
 
 import 'package:popoling_core/contracts.dart';
+import 'package:popoling_core/env_refs.dart';
 
 import 'qa_history_store.dart';
 
@@ -44,7 +45,7 @@ class SystemQaRunner implements QaRunner {
     final startedAt = _now();
     final checks = project.config?.checks ?? const <CheckConfig>[];
     // 한 줄로 하나씩 검사한다. 같은 서버에 한꺼번에 몰리지 않게, 결과 순서도 checks 그대로.
-    final results = <QaResult>[for (final check in checks) await _check(check)];
+    final results = <QaResult>[for (final check in checks) await _check(project, check)];
     final run = QaRun(projectId: projectId, startedAt: startedAt, trigger: trigger, results: List.unmodifiable(results));
     try {
       await _store.add(run);
@@ -57,13 +58,30 @@ class SystemQaRunner implements QaRunner {
   @override
   Future<List<QaRun>> history(String projectId) => _store.read(projectId);
 
-  Future<QaResult> _check(CheckConfig check) async {
-    final url = check.url;
+  Future<QaResult> _check(Project project, CheckConfig check) async {
+    final rawUrl = check.url;
+    // 주소의 ${이름} 은 프로젝트 .env 값으로 바꿔 요청만 보낸다. 결과·이력에는 값 대신 ${이름} 만 남긴다(FR-18).
+    var used = const <String, String>{};
+    var url = rawUrl;
+    if (rawUrl != null && envRef.hasMatch(rawUrl)) {
+      final r = expandEnvRefs(rawUrl, readEnvMap('${project.folderPath}${Platform.pathSeparator}.env'));
+      if (r.missing.isNotEmpty) {
+        return QaResult(
+          name: check.name,
+          status: QaStatus.failed,
+          checkedAt: _now(),
+          target: 'GET $rawUrl',
+          failureReason: '프로젝트 폴더의 .env 에 ${r.missing.join(', ')} 값이 없어요. .env 에 적은 뒤 다시 검사해 주세요.',
+        );
+      }
+      used = r.used;
+      url = r.text;
+    }
     final port = check.port;
     if (url == null && port == null) {
       return QaResult(name: check.name, status: QaStatus.needsSetup, checkedAt: _now());
     }
-    final target = url != null ? 'GET $url' : '${check.host ?? 'localhost'}:$port';
+    final target = url != null ? 'GET ${hideEnvValues(url, used)}' : '${check.host ?? 'localhost'}:$port';
     final ProbeResult probe;
     try {
       probe = url != null
@@ -84,10 +102,10 @@ class SystemQaRunner implements QaRunner {
       name: check.name,
       status: probe.ok ? QaStatus.passed : QaStatus.failed,
       checkedAt: _now(),
-      target: probe.target,
+      target: hideEnvValues(probe.target, used),
       statusCode: probe.statusCode,
       elapsed: probe.elapsed,
-      failureReason: probe.ok ? null : probe.failureReason,
+      failureReason: probe.ok || probe.failureReason == null ? null : hideEnvValues(probe.failureReason!, used),
     );
   }
 }

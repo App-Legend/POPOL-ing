@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/models.dart';
+import 'package:popoling_core/ui.dart' show offlineText;
 import 'package:popoling_runner/src/git/git_adapter.dart';
 import 'package:popoling_runner/src/screens/branch_graph.dart';
 import 'package:popoling_runner/src/screens/ci_panel.dart';
@@ -182,7 +183,7 @@ void main() {
     await t.pumpWidget(MaterialApp(home: Scaffold(body: CiPanel(ci: _ThrowingCi(), folder: '/repo', copy: (_) async {}, openUrl: (_) async {}))));
     await t.pumpAndSettle();
     expect(find.byType(LinearProgressIndicator), findsNothing);
-    expect(find.text('인터넷에 연결되지 않아 CI 결과를 읽지 못했어요'), findsOneWidget);
+    expect(find.text(offlineText), findsOneWidget);
   });
 
   group('브랜치 흐름과 한 칸 (목업 6-1·6-2)', () {

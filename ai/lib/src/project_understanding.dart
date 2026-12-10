@@ -17,12 +17,16 @@ import 'reply_json.dart';
 /// - [보내기] 를 누르기 전에는 아무것도 보내지 않는다. 취소·오류·못 읽은 답이면 null(오류는 화면 아래에 알린다).
 /// - 실행 방법은 돌려주기만 한다. 저장은 부르는 쪽(A)이 [실행 방법 확인] 창을 거쳐 한다.
 class GeminiProjectAnalyzer implements AiProjectAnalyzer {
-  GeminiProjectAnalyzer({required this.client, required this.projects, required this.scan, this.keys, this.clock, this.readText = _readFile});
+  GeminiProjectAnalyzer(
+      {required this.client, required this.projects, required this.scan, this.keys, this.envSecrets, this.clock, this.readText = _readFile});
 
   final LlmClient client;
   final ProjectRepository projects;
   final ProjectScan scan;
   final ApiKeyStore? keys;
+
+  /// 그 프로젝트 `.env` 값(#225). 값이 든 줄을 가린다. 없으면 API 키와 줄 모양으로만 가린다.
+  final ProjectSecrets? envSecrets;
   final DateTime Function()? clock;
 
   /// 파일 글을 읽는다. 없거나 못 읽으면 null. 테스트에서 바꿔 끼운다.
@@ -68,7 +72,7 @@ class GeminiProjectAnalyzer implements AiProjectAnalyzer {
     final prepared = prepareUnderstanding(
       files,
       base,
-      secrets: [?await keys?.read()],
+      secrets: [?await keys?.read(), ...await envValuesOf(envSecrets, project.id)],
       hideLines: {for (final s in report?.secretLines ?? const <SecretLine>[]) '$s'},
     );
     final String? reply;
@@ -243,6 +247,7 @@ ProjectAnalysis mergeUnderstanding(ProjectAnalysis base, AiUnderstanding ai, Dat
     externals: things(base.externals, ai.externals),
     apis: [...base.apis, for (final r in ai.apis) if (apiSeen.add('${r.method} ${r.path}')) r],
     services: services,
+    skipped: base.services.isNotEmpty ? base.skipped : const [], // AI 가 새로 준 실행 항목이면 규칙이 뺀 항목 안내는 맞지 않는다
     requires: requirementsFor(services),
     sources: {...base.sources, AnalysisSource.ai},
     analyzedAt: at,

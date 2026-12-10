@@ -96,7 +96,7 @@ enum ArrowWhy {
   /// 사용자가 화면을 연다
   entry,
 
-  /// `popoling.yaml` 의 `dependsOn`
+  /// `popoling.yaml` 의 `dependsOn`. 부분 → 부분만(시작 순서라 DB·외부 연결로는 긋지 않는다).
   dependsOn,
 
   /// DB·외부 연결의 근거 파일이 그 부분 폴더 안에 있다
@@ -121,8 +121,9 @@ class ArchDiagram {
   bool get isEmpty => boxes.every((b) => b.kind == ArchKind.user);
 }
 
-/// Compose 파일 이름. DB 를 정의할 뿐 쓰는 곳은 아니라 화살표 근거로 쓰지 않는다.
-const _composeFiles = {'compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'};
+/// Compose 파일 이름: 표준 이름과 이름 변형(`docker-compose.dev.yml`). 등록 분석(FR-23)이 읽는 파일과 같다.
+/// DB 를 정의할 뿐 쓰는 곳은 아니라 화살표 근거로 쓰지 않는다.
+final _composeFile = RegExp(r'^(?:docker-)?compose(?:\.[^/]+)?\.ya?ml$');
 
 /// 웹 요청(HTTP)을 받는 서버 프레임워크. 화면 → 이 백엔드는 `HTTP`.
 const _webServers = {'Spring Boot', 'Express', 'NestJS', 'FastAPI', 'Django', 'Flask', 'Next.js'};
@@ -147,22 +148,25 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
   final parts = [
     for (final p in analysis.parts) (path: _norm(p.path), part: p),
   ];
-  final services = config?.services ?? const <ServiceConfig>[];
+  // 실행 항목은 로그 탭 '실행 흐름'과 같은 popoling.yaml 의 항목이다. 아직 확인 전이라 없으면 등록 분석의 초안(포트·상태는 붙이지 않는다).
+  final configured = config?.services ?? const <ServiceConfig>[];
+  final isDraft = configured.isEmpty;
+  final services = isDraft ? analysis.services : configured;
 
-  // 실행 항목 → 상자 id
+  // 실행 항목 → 상자 id. 분석이 알아본 폴더·DB 상자에 못 붙으면 항목 이름으로 상자를 따로 둔다(`svc:`).
   final serviceBox = <String, String>{};
   for (final s in services) {
-    if (_boxOfService(s, parts, analysis.databases) case final id?) serviceBox[s.id] = id;
+    serviceBox[s.id] = _boxOfService(s, parts, analysis.databases) ?? 'svc:${s.id}';
   }
   final composeBoxes = {
     for (final s in services)
       if (s is ComposeService && serviceBox[s.id] != null) serviceBox[s.id]!,
   };
 
-  List<String> idsFor(String boxId) => [for (final s in services) if (serviceBox[s.id] == boxId) s.id];
+  List<String> idsFor(String boxId) => isDraft ? const [] : [for (final s in services) if (serviceBox[s.id] == boxId) s.id];
   List<int> portsFor(String boxId) => {
         for (final s in services)
-          if (serviceBox[s.id] == boxId) ...switch (s) {
+          if (!isDraft && serviceBox[s.id] == boxId) ...switch (s) {
             ProcessService(:final ports) => ports,
             ComposeService(:final ports) => ports,
             RemoteService() => const <int>[],
@@ -188,6 +192,26 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
         ports: portsFor('part:$path'),
       ),
   ];
+  // 분석이 못 알아본 실행 항목: 역할을 짐작하지 않고 이름만으로 상자를 둔다(틀린 역할보다 없는 역할이 낫다)
+  final serviceBoxes = [
+    for (final s in services)
+      if (serviceBox[s.id]!.startsWith('svc:'))
+        ArchBox(
+          id: serviceBox[s.id]!,
+          kind: s is RemoteService ? ArchKind.external : ArchKind.part,
+          column: s is RemoteService ? ArchColumn.data : ArchColumn.server,
+          title: s.id,
+          place: switch (s) {
+            ComposeService() => ArchPlace.docker,
+            RemoteService() => ArchPlace.cloud,
+            ProcessService() => ArchPlace.local,
+          },
+          path: s is ProcessService && _norm(s.cwd) != '.' && !_norm(s.cwd).startsWith('/') && !RegExp(r'^[A-Za-z]:').hasMatch(_norm(s.cwd)) ? _norm(s.cwd) : null,
+          evidence: [Evidence(path: isDraft ? '등록 분석 초안' : 'popoling.yaml', detail: '실행 항목 ${s.id}')],
+          serviceIds: idsFor(serviceBox[s.id]!),
+          ports: portsFor(serviceBox[s.id]!),
+        ),
+  ];
   final clients = partBoxes.where((b) => b.column == ArchColumn.client).toList();
 
   final boxes = <ArchBox>[
@@ -200,6 +224,7 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
         place: ArchPlace.none,
       ),
     ...partBoxes,
+    ...serviceBoxes,
     for (final db in analysis.databases)
       ArchBox(
         id: 'db:${db.name}',
@@ -237,21 +262,24 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
     add('user', c.id, ArrowWhy.entry);
   }
 
-  // 1. dependsOn
+  // 1. dependsOn: 부분 → 부분만. dependsOn 은 쓰는 관계가 아니라 시작 순서다.
+  //    규칙 분석(FR-23)은 내 컴퓨터에서 띄우는 항목을 모두 Compose 항목 뒤에 세워서, DB 로 그으면 화면 → DB 같은 틀린 선이 생긴다.
+  //    부분 → DB·외부 연결은 아래 근거 파일로만 긋는다.
+  bool isPart(String? id) => id != null && byId[id]?.kind == ArchKind.part;
   for (final s in services) {
     final from = serviceBox[s.id];
-    if (from == null) continue;
+    if (!isPart(from)) continue;
     for (final d in s.dependsOn) {
-      if (serviceBox[d] case final to?) add(from, to, ArrowWhy.dependsOn);
+      if (serviceBox[d] case final to? when isPart(to)) add(from!, to, ArrowWhy.dependsOn);
     }
   }
 
-  // 2. 근거 파일이 부분 폴더 안에 있으면 부분 → DB·외부 연결
+  // 2. 근거 파일이 부분 폴더 안에 있으면 부분 → DB·외부 연결. AI 가 댄 근거는 추정이라 쓰지 않는다.
   void byEvidence(String prefix, List<FoundThing> things) {
     for (final t in things) {
       for (final e in t.evidence) {
         final file = _norm(e.path);
-        if (_isCompose(file)) continue;
+        if (_isCompose(file) || _isAi(e)) continue;
         if (_deepestPart(file, parts) case final p?) add('part:$p', '$prefix:${t.name}', ArrowWhy.evidence);
       }
     }
@@ -273,7 +301,7 @@ String? _label(ArchBox from, ArchBox to, ProjectAnalysis analysis) {
   // 그 부분 폴더 안에서 찾은 근거만 본다
   final inside = [
     for (final e in to.evidence)
-      if (!_isCompose(e.path) && _inPart(_norm(e.path), from.path!)) e,
+      if (!_isCompose(e.path) && !_isAi(e) && _inPart(_norm(e.path), from.path!)) e,
   ];
   if (inside.isEmpty) return null;
   if (to.kind == ArchKind.external) return inside.any((e) => !e.path.contains('.env')) ? 'SDK' : null;
@@ -302,20 +330,26 @@ String? _boxOfService(ServiceConfig s, List<({String path, ProjectPart part})> p
       final dir = _norm(cwd);
       return parts.any((p) => p.path == dir) ? 'part:$dir' : null;
     case ComposeService(:final id, :final services):
-      final names = {id, ...services}.map((n) => n.toLowerCase());
+      final names = {id, ...services}.map((n) => n.toLowerCase()).toSet();
+      // 같은 Compose 파일의 DB 근거. AI 가 댄 근거(단서 `AI`)는 서비스·이미지를 담지 않아 쓰지 않는다.
+      final composeDbs = [
+        for (final db in databases)
+          for (final e in db.evidence)
+            if (e.detail != null && !_isAi(e) && _isCompose(e.path) && _norm(e.path) == _norm(s.file)) (db: db.name, detail: composeDbDetail(e.detail!)),
+      ];
+      // 근거에 적힌 서비스 이름과 같으면 그 DB(예: db: mysql:8 → db). 이름이 DB 종류와 상관없어도 잇는다.
+      for (final c in composeDbs) {
+        if (c.detail.service case final svc? when names.contains(svc.toLowerCase())) return 'db:${c.db}';
+      }
       // 부분 폴더 이름과 같은 Compose 서비스(예: backend)
       for (final p in parts) {
         if (p.path != '.' && names.contains(p.path.split('/').last.toLowerCase())) return 'part:${p.path}';
       }
-      // 서비스 이름에 DB 이미지 이름이 들어 있는 경우(예: mysql, my-postgres)
-      for (final db in databases) {
-        for (final e in db.evidence) {
-          final image = e.detail;
-          if (image == null || !_isCompose(e.path)) continue;
-          if (_norm(e.path) != _norm(s.file)) continue;
-          final base = image.split(':').first.split('/').last.toLowerCase();
-          if (base.isNotEmpty && names.any((n) => n.contains(base))) return 'db:${db.name}';
-        }
+      // 예전에 저장한 분석은 근거에 이미지뿐이다: 서비스 이름에 DB 이미지 이름이 들어 있으면(예: mysql, my-postgres)
+      for (final c in composeDbs) {
+        if (c.detail.service != null) continue;
+        final base = c.detail.image.split(':').first.split('/').last.toLowerCase();
+        if (base.isNotEmpty && names.any((n) => n.contains(base))) return 'db:${c.db}';
       }
       return null;
     case RemoteService():
@@ -323,7 +357,17 @@ String? _boxOfService(ServiceConfig s, List<({String path, ProjectPart part})> p
   }
 }
 
-bool _isCompose(String path) => _composeFiles.contains(_norm(path).split('/').last);
+/// AI-01([AI로 더 파악하기])이 더한 근거. 단서가 `AI` 다. 파일을 보고 추정한 것이라 확실한 근거가 아니다(FR-24: 화살표는 근거가 확실할 때만).
+bool _isAi(Evidence e) => e.detail == 'AI';
+
+/// Compose 로 찾은 DB 근거의 단서(`db: mysql:8`)를 서비스 이름과 이미지로 나눈다.
+/// 예전에 저장한 분석은 이미지뿐(`mysql:8`)이라 [service] 가 null 이다. 이미지 이름에는 `: `(쌍점 뒤 빈칸)가 없다.
+({String? service, String image}) composeDbDetail(String detail) {
+  final i = detail.indexOf(': ');
+  return i < 0 ? (service: null, image: detail) : (service: detail.substring(0, i), image: detail.substring(i + 2));
+}
+
+bool _isCompose(String path) => _composeFile.hasMatch(_norm(path).split('/').last.toLowerCase());
 
 bool _inPart(String file, String part) => part == '.' || file == part || file.startsWith('$part/');
 

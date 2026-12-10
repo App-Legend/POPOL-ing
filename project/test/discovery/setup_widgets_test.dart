@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:popoling_core/contracts.dart' show AiProjectAnalyzer;
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/models.dart';
 import 'package:popoling_project/src/discovery/setup_controller.dart';
@@ -33,9 +35,9 @@ void main() {
   });
   tearDown(() => folder.deleteSync(recursive: true));
 
-  Future<void> pump(WidgetTester t, {FakeAiProjectAnalyzer? ai, VoidCallback? onEdit}) async {
+  Future<void> pump(WidgetTester t, {AiProjectAnalyzer? ai, VoidCallback? onEdit, bool showActions = true}) async {
     await t.pumpWidget(MaterialApp(
-      home: Scaffold(body: SetupStatus(project: p, controller: c, ai: ai, onEdit: onEdit ?? () {})),
+      home: Scaffold(body: SetupStatus(project: p, controller: c, ai: ai, onEdit: onEdit ?? () {}, showActions: showActions)),
     ));
   }
 
@@ -46,6 +48,50 @@ void main() {
     expect(find.text('실행 방법 확인 필요'), findsOneWidget);
     expect(find.text('React · MySQL'), findsOneWidget);
     expect(find.text('실행 방법 확인'), findsOneWidget);
+  });
+
+  testWidgets('12/09 실행 방법을 못 찾아 AI 로 파악하는 동안 로딩이 보이고 끝나면 버튼이 돌아온다', (t) async {
+    analyzer.byFolder[folder.path] = ProjectAnalysis(stack: const ['React'], sources: const {AnalysisSource.rules}, analyzedAt: DateTime(2026, 12, 9));
+    final gate = Completer<ProjectAnalysis?>();
+    await pump(t, ai: _GatedAi(gate));
+    await t.pumpAndSettle();
+    await t.tap(find.text('AI로 파악하기'));
+    await t.pump();
+    expect(find.text('AI가 프로젝트를 읽고 있어요…'), findsOneWidget);
+    expect(find.text('AI로 파악하기'), findsNothing);
+    gate.complete(null);
+    await t.pumpAndSettle();
+    expect(find.text('AI가 프로젝트를 읽고 있어요…'), findsNothing);
+    expect(find.text('AI로 파악하기'), findsOneWidget);
+  });
+
+  testWidgets('#315 뺀 항목이 있으면 확인 창에 이름과 이유가 보이고, 없으면 안 보인다', (t) async {
+    analyzer.byFolder[folder.path] = ProjectAnalysis(
+      stack: const ['React'],
+      services: const [ProcessService(id: 'web', command: ['npm', 'run', 'dev'], ports: [5173])],
+      skipped: const [SkippedService(id: 'api', reason: '서로 기다리는 순환')],
+      sources: const {AnalysisSource.rules},
+      analyzedAt: DateTime(2026, 12, 9),
+    );
+    await pump(t);
+    await t.pumpAndSettle();
+    await t.tap(find.text('실행 방법 확인'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('자동으로 찾은 항목 중 1개는 설정이 맞지 않아 뺐어요: api(서로 기다리는 순환)'), findsOneWidget);
+    expect(find.textContaining('규칙으로 찾았어요'), findsOneWidget);
+  });
+
+  testWidgets('#315 실행 항목이 전부 빠져 못 찾음이면 카드에 이유와 [직접 적기] 안내가 보인다', (t) async {
+    analyzer.byFolder[folder.path] = ProjectAnalysis(
+      stack: const ['React'],
+      skipped: const [SkippedService(id: 'web', reason: '이름이 같은 항목이 있음')],
+      sources: const {AnalysisSource.rules},
+      analyzedAt: DateTime(2026, 12, 9),
+    );
+    await pump(t);
+    await t.pumpAndSettle();
+    expect(find.text('실행 방법 못 찾음'), findsOneWidget);
+    expect(find.textContaining('web(이름이 같은 항목이 있음). [직접 적기]로 고칠 수 있어요.'), findsOneWidget);
   });
 
   testWidgets('[실행 방법 확인] → 창에 명령 목록, [취소] 하면 저장 안 됨', (t) async {
@@ -140,6 +186,27 @@ void main() {
     expect(find.text('실행 방법 확인 필요'), findsOneWidget);
   });
 
+  testWidgets('카드 모드(showActions: false)에서는 버튼이 없고 상태와 기술 스택만 보인다', (t) async {
+    analyzer.byFolder.clear();
+    await pump(t, ai: FakeAiProjectAnalyzer(), showActions: false);
+    await t.pumpAndSettle();
+    expect(find.text('실행 방법 못 찾음'), findsOneWidget);
+    expect(find.text('다시 분석'), findsNothing);
+    expect(find.text('AI로 파악하기'), findsNothing);
+    expect(find.text('직접 적기'), findsNothing);
+    expect(find.textContaining('프로젝트 화면에서 다시 찾거나'), findsOneWidget);
+  });
+
+  testWidgets('카드 모드에서도 실행 방법 확인은 그대로 누를 수 있다', (t) async {
+    await pump(t, showActions: false);
+    await t.pumpAndSettle();
+    expect(find.text('실행 방법 확인 필요'), findsOneWidget);
+    expect(find.text('실행 방법 확인'), findsOneWidget, reason: '남이 만든 설정은 실행 전에 확인받아야 한다');
+    await t.tap(find.text('실행 방법 확인'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('명령: npm run dev'), findsOneWidget);
+  });
+
   testWidgets('AnalysisHeadline 은 카테고리 뱃지와 API 개수를 보이고(스택은 빼고) 저장소가 바뀌면 갱신', (t) async {
     await t.pumpWidget(MaterialApp(home: Scaffold(body: AnalysisHeadline(project: p, store: store))));
     await t.pumpAndSettle();
@@ -157,4 +224,14 @@ void main() {
     expect(find.text('API 1개'), findsOneWidget);
     expect(find.text('React'), findsNothing, reason: '스택은 머리 뱃지에 이미 있다');
   });
+}
+
+/// 답이 올 때까지 기다리는 가짜 AI.
+class _GatedAi implements AiProjectAnalyzer {
+  _GatedAi(this.gate);
+
+  final Completer<ProjectAnalysis?> gate;
+
+  @override
+  Future<ProjectAnalysis?> analyze(BuildContext context, String folderPath, ProjectAnalysis base) => gate.future;
 }

@@ -102,4 +102,25 @@ void main() {
   test('FolderReader 는 폴더 밖 경로를 읽지 않는다', () async {
     expect(await FolderReader(dir.path).text('../etc/passwd'), isNull);
   });
+
+  test('표지 파일이 없는 폴더는 한 단계 더 본다: Frontend/hur_app · Backend/node_server (#290)', () async {
+    await writeFiles(dir, {
+      'Frontend/hur_app/pubspec.yaml': 'dependencies:\n  flutter:\n    sdk: flutter\n',
+      'Frontend/hur_app/windows/runner.txt': '',
+      'Backend/node_server/package.json': '{"dependencies":{"express":"4"}}',
+    });
+    final parts = await findParts(FolderReader(dir.path));
+    expect(parts.map((p) => p.path), ['Backend/node_server', 'Frontend/hur_app']);
+    expect(parts.map((p) => p.role), [PartRole.backend, PartRole.app]);
+  });
+
+  test('부분인 폴더 안은 더 내려가지 않고, docs·examples 안은 부분으로 보지 않는다', () async {
+    await writeFiles(dir, {
+      'web/package.json': '{"dependencies":{"react":"18"}}',
+      'web/server/package.json': '{"dependencies":{"express":"4"}}',
+      'examples/demo/package.json': '{}',
+      'apps/api/requirements.txt': 'flask\n',
+    });
+    expect((await findParts(FolderReader(dir.path))).map((p) => p.path), ['apps/api', 'web']);
+  });
 }

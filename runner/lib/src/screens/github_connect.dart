@@ -7,7 +7,7 @@ import '../github/open_url.dart';
 
 /// GitHub 연동(FR-20, 기획서 v1.7). Git 탭·앱 설정·처음 열 때 안내가 같은 창을 쓴다.
 const githubNotReady = 'GitHub 연동은 준비 중이에요';
-const githubOffline = '인터넷에 연결되지 않아 GitHub에 연결하지 못했어요';
+const githubOffline = offlineText;
 
 /// 연동 실패 이유를 화면 문구로.
 String loginFailureText(GitHubLoginFailed e) => switch (e.reason) {
@@ -18,6 +18,9 @@ String loginFailureText(GitHubLoginFailed e) => switch (e.reason) {
       LoginFailure.offline => githubOffline,
     };
 
+/// 알림 줄 안의 실패 문구. 인터넷 문제면 마스코트와 함께 보인다.
+Widget _failureView(String text) => text == githubOffline ? const OfflineNotice(size: 36) : Text(text);
+
 Future<void> _copy(String text) => Clipboard.setData(ClipboardData(text: text));
 
 /// 연동 창을 띄우고, 연동되면 true. 코드를 받지 못하면 알림 줄을 보이고 false.
@@ -27,10 +30,10 @@ Future<bool> connectGitHub(BuildContext context, GitHubCi ci,
   try {
     login = await ci.startLogin();
   } on GitHubLoginFailed catch (e) {
-    if (context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(loginFailureText(e))));
+    if (context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: _failureView(loginFailureText(e))));
     return false;
   } on Object {
-    if (context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text(githubOffline)));
+    if (context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: _failureView(githubOffline)));
     return false;
   }
   if (!context.mounted) return false;

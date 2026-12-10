@@ -10,10 +10,11 @@ import 'api_key_dialog.dart';
 import 'api_key_status.dart';
 import 'api_key_store.dart';
 import 'code_check.dart';
+import 'redact.dart';
 
 /// 8. AI 검사 = 프로젝트별 코드 점검(AI-04, 목업 v2 7-1~7-5, #108).
 ///
-/// 왼쪽 프로젝트 목록에서 고르면, 기준 3개마다 `좋음`·`주의`·`위험`과 이유·고칠 방법·"앱이 확인" 줄·근거를 보여 준다.
+/// 왼쪽 프로젝트 목록에서 고르면, 기준 6개마다 `좋음`·`주의`·`위험`(볼 것이 없으면 `확인 못 함`)과 이유·고칠 방법·"앱이 확인" 줄·근거를 보여 준다.
 /// 점수는 쓰지 않는다. 결과는 [store] 에 프로젝트마다 마지막 하나만 둔다.
 class CodeCheckScreen extends StatefulWidget {
   const CodeCheckScreen({
@@ -25,6 +26,7 @@ class CodeCheckScreen extends StatefulWidget {
     this.source,
     this.checkKey,
     this.history,
+    this.envSecrets,
     this.clock,
   });
 
@@ -39,6 +41,9 @@ class CodeCheckScreen extends StatefulWidget {
 
   /// AI 분석 기록(원인 분석·AI 요약·CI 원인). [검사 기록 지우기]가 그 프로젝트의 기록도 함께 지운다(#222). 없으면 검사 결과만.
   final AnalysisHistory? history;
+
+  /// 그 프로젝트 `.env` 값(#225). 값이 든 줄을 가린다. 없으면 API 키와 줄 모양으로만 가린다.
+  final ProjectSecrets? envSecrets;
 
   /// 지금 시각. 테스트에서 고정한다.
   final DateTime Function()? clock;
@@ -57,8 +62,8 @@ enum _Filter {
   final String label;
 }
 
-const _notSent = '.env처럼 비밀값만 담은 파일, API 키, node_modules·build 폴더, 고르지 않은 나머지 파일';
-const _sendNote = '보낼 파일은 앱이 규칙으로 최대 5개까지 골라요. 비밀값처럼 보이는 줄은 ●●●로 바꿔 보내요.';
+const _notSent = '.env처럼 비밀값만 담은 파일, API 키, node_modules·build 폴더, 고르지 않은 나머지 파일, 도구 설치 경로, 커밋 작성자 이름·이메일';
+const _sendNote = '코드 파일은 앱이 규칙으로 최대 5개까지 골라요. README·앱이 아는 실행 정보·최근 커밋 제목(30개까지)도 함께 보내요. 비밀값처럼 보이는 줄은 ●●●로 바꿔 보내요.';
 const _working = '보통 20초 안에 끝나요. 그동안 다른 일을 해도 돼요.';
 const _caution = '점수는 매기지 않아요. AI 결과는 틀릴 수 있어요. 근거를 확인한 뒤 판단해 주세요.';
 
@@ -70,7 +75,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
   late final StreamSubscription<List<Project>> _sub;
 
   /// 고른 프로젝트의 "앱이 확인" 줄.
-  Future<Map<CheckCriterion, List<String>>>? _findings;
+  Future<Map<CheckCriterion, List<AppFinding>>>? _findings;
 
   /// 고른 프로젝트에서 보낼 파일. 하나도 없으면 [AI 검사 시작] 대신 안내를 보여 준다.
   Future<List<CodeCheckFile>>? _files;
@@ -105,22 +110,28 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
     _selected = id;
     // 고를 때마다 새로 훑는다(그사이 파일이 바뀌었을 수 있어서). 보여 준 줄·보낼 파일은 같은 한 번의 결과다.
     if (id != null) widget.source?.forget(id);
-    _findings = id == null ? null : widget.source?.appFindings(id).catchError((Object _) => <CheckCriterion, List<String>>{});
+    _findings = id == null ? null : widget.source?.appFindings(id).catchError((Object _) => <CheckCriterion, List<AppFinding>>{});
     _files = id == null ? null : widget.source?.filesToSend(id).catchError((Object _) => <CodeCheckFile>[]);
   }
 
   Future<String> _content(String projectId) async {
     final source = widget.source!;
+    final extras = await source.extras(projectId).catchError((Object _) => const CheckExtras());
     final prepared = prepareCodeCheck(
       await source.filesToSend(projectId),
-      await (_findings ?? Future.value(const <CheckCriterion, List<String>>{})),
-      secrets: [?await widget.keys.read()],
+      await (_findings ?? Future.value(const <CheckCriterion, List<AppFinding>>{})),
+      readme: extras.readme,
+      runInfo: extras.runInfo,
+      commits: extras.commits,
+      secrets: [?await widget.keys.read(), ...await envValuesOf(widget.envSecrets, projectId)],
       hideLines: await source.hiddenLines(projectId),
     );
     _sent = prepared;
-    // 확인 창 미리보기 맨 위에 보낼 파일과 가린 곳을 보여 준다(기획서 §9 "AI 검사 보내기 확인").
+    // 확인 창 미리보기 맨 위에 보낼 것과 가린 곳을 보여 준다(기획서 §9 "AI 검사 보내기 확인").
     return [
       '[보낼 파일 ${prepared.files.length}개] ${prepared.files.join(', ')}',
+      '[README] ${prepared.readme ?? '없음'}',
+      '[커밋 ${prepared.commits.length}개]',
       '[가린 비밀값 ${prepared.hiddenAt.length}곳] ${prepared.hiddenAt.isEmpty ? '없음' : prepared.hiddenAt.join(', ')}',
       prepared.prompt,
     ].join('\n');
@@ -188,12 +199,14 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
       children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 16, children: [
           const Expanded(
+            flex: 2,
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
               Text('AI 검사', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
-              Text('프로젝트를 기준 3개로 살펴보고 좋음·주의·위험으로 알려 줘요.', style: TextStyle(fontSize: 14, color: C.text2)),
+              Text('프로젝트를 6가지 기준으로 살펴보고 좋음·주의·위험으로 알려 줘요.', style: TextStyle(fontSize: 14, color: C.text2)),
             ]),
           ),
-          Flexible(child: Align(alignment: Alignment.topRight, child: ApiKeyStatus(keys: widget.keys, client: widget.client, checkKey: widget.checkKey))),
+          // 키 상태는 넓은 자리를 받고 오른쪽 끝에 붙인다. 줄이 바뀌어도 [키 바꾸기]는 오른쪽 끝에 있다(#302)
+          Expanded(flex: 3, child: ApiKeyStatus(keys: widget.keys, client: widget.client, checkKey: widget.checkKey, alignEnd: true)),
         ]),
         if (projects == null)
           const Loading('프로젝트를 불러오는 중이에요…', 36, true)
@@ -262,18 +275,19 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
       Text(p.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
       if (r != null) ...[
         Text(r.mostUrgent, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-        Text(r.countsLabel, style: const TextStyle(fontSize: 13, color: C.text2)),
+        // 예전 결과(기준 3·4개)는 새 기준에 맞출 수 없어 검사 시각만 보여 준다(12/09)
+        Text(r.legacy ? '${_when(r.at)} 검사' : r.countsLabel, style: const TextStyle(fontSize: 13, color: C.text2)),
       ] else
         const Text('검사 기록 없음 · 검사 전', style: TextStyle(fontSize: 14, color: C.text2)),
-      FutureBuilder<Map<CheckCriterion, List<String>>>(
+      FutureBuilder<Map<CheckCriterion, List<AppFinding>>>(
         future: _findings,
         builder: (context, snap) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
           for (final c in CheckCriterion.values)
-            _criterion(c, r?.results.firstWhere((x) => x.criterion == c), snap.data?[c] ?? const []),
+            _criterion(c, r?.results.where((x) => x.criterion == c).firstOrNull, snap.data?[c] ?? const []),
         ]),
       ),
-      if (r != null) ...[
-        Text('보낸 것: 고른 파일 ${r.files.length}개 · 가린 비밀값 ${r.hiddenSecrets}개 · ${r.model} · ${_when(r.at)}', style: mono.copyWith(fontSize: 12, color: C.text2)),
+      if (r != null && !r.legacy) ...[
+        Text('보낸 것: ${r.sentLabel} · ${r.model} · ${_when(r.at)}', style: mono.copyWith(fontSize: 12, color: C.text2)),
         const Text(_caution, style: muted),
       ],
       if (widget.source == null)
@@ -326,14 +340,30 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           onDone: _saved,
         );
 
-  /// 기준 하나: 상태(글자로)·이유·고칠 방법·"앱이 확인" 줄·근거.
-  Widget _criterion(CheckCriterion c, CriterionResult? r, List<String> findings) {
+  /// 기준 하나: 상태(글자로)·이유·고칠 방법·`있음`인 질문 줄·"앱이 확인" 줄·근거·확인 못 한 질문 수(기획서 §2, 12/08).
+  ///
+  /// 이유가 `있음` 질문에서 왔으면 그 질문 줄에만 쓰고 머리에는 다시 쓰지 않는다. 질문 답이 없는 예전 결과는 이유·고칠 방법·근거를 그대로 보인다.
+  Widget _criterion(CheckCriterion c, CriterionResult? r, List<AppFinding> findings) {
     const small = TextStyle(fontSize: 13, color: C.text2, height: 1.5);
+    final evidenceStyle = mono.copyWith(fontSize: 12, color: C.text2);
+    final found = [for (final a in r?.answers ?? const <QuestionResult>[]) if (a.answer == QuestionAnswer.found) a];
+    final fromAnswer = r != null && found.any((a) => (a.reason ?? a.question.text) == r.reason);
+    Widget answer(QuestionResult a) => Column(
+          key: ValueKey('answer-${a.question.name}'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 2,
+          children: [
+            Text(a.reason ?? a.question.text, style: const TextStyle(fontSize: 14, height: 1.5)),
+            if (a.fix case final fix?) Text('고칠 방법 · $fix', style: small),
+            Text('근거 · ${a.evidence.join(', ')}', style: evidenceStyle),
+          ],
+        );
     final (label, tone) = switch (r?.level) {
       null => ('검사 전', C.idle),
       CheckLevel.danger => ('위험', C.bad),
       CheckLevel.caution => ('주의', C.warn),
       CheckLevel.good => ('좋음', C.ok),
+      CheckLevel.unchecked => ('확인 못 함', C.idle),
     };
     return Container(
       key: ValueKey('criterion-${c.name}'),
@@ -344,10 +374,16 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           Expanded(child: Text(c.label, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700))),
           StatusChip(label, tone),
         ]),
-        if (r != null) Text(r.reason, style: const TextStyle(fontSize: 14, height: 1.5)),
-        if (r?.fix case final fix?) Text('고칠 방법 · $fix', style: small),
-        Text(findings.isEmpty ? '앱이 확인 · 아직 규칙 검사 결과가 없어요' : '앱이 확인 · ${findings.join(' · ')}', style: small),
-        if (r != null && r.evidence.isNotEmpty) Text('근거 · ${r.evidence.join(', ')}', style: mono.copyWith(fontSize: 12, color: C.text2)),
+        if (r != null && !fromAnswer) ...[
+          Text(r.reason, style: const TextStyle(fontSize: 14, height: 1.5)),
+          if (r.fix case final fix?) Text('고칠 방법 · $fix', style: small),
+        ],
+        for (final a in found) answer(a),
+        if (c.appChecks)
+          Text(findings.isEmpty ? '앱이 확인 · 아직 규칙 검사 결과가 없어요' : '앱이 확인 · ${findings.map((f) => f.text).join(' · ')}', style: small),
+        if (r != null && !fromAnswer && r.evidence.isNotEmpty) Text('근거 · ${r.evidence.join(', ')}', style: evidenceStyle),
+        // 확인 못 함 상태면 이유가 이미 같은 말이라 개수 줄을 또 쓰지 않는다
+        if (r != null && r.level != CheckLevel.unchecked && r.uncheckedCount > 0) Text('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 ${r.uncheckedCount}개', style: small),
       ]),
     );
   }

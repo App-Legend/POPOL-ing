@@ -8,9 +8,11 @@ import 'architecture.dart';
 
 /// 프로젝트 화면의 `구조` 탭(FR-24, AT-43). 등록 분석 결과와 `popoling.yaml` 로 구조도를 그린다.
 ///
-/// 새로 분석하거나 AI 를 부르지 않는다. 분석이 새로 저장되거나 설정·실행 상태가 바뀌면 다시 그린다.
+/// 분석 결과가 있으면 그것과 popoling.yaml 만으로 그리고, AI 는 [AI로 더 파악하기]를 누를 때만 부른다.
+/// 분석 결과가 없으면 등록할 때와 같은 규칙 분석(AI 없음)을 그 자리에서 돌린다([setup]).
+/// 분석이 새로 저장되거나 설정·실행 상태가 바뀌면 다시 그린다.
 class ArchitectureTab extends StatefulWidget {
-  const ArchitectureTab({super.key, required this.projectId, required this.projects, required this.analyses, required this.runner});
+  const ArchitectureTab({super.key, required this.projectId, required this.projects, required this.analyses, required this.runner, this.setup});
 
   final String projectId;
   final ProjectRepository projects;
@@ -18,6 +20,9 @@ class ArchitectureTab extends StatefulWidget {
   /// 아직 붙지 않았으면 null. 그때는 "아직 구조를 파악하지 않았어요" 로 보인다.
   final ProjectAnalysisStore? analyses;
   final Orchestrator runner;
+
+  /// 등록 분석 위젯 자리(`project/` 가 채움). 없으면 분석이 없을 때 "아직 구조를 파악하지 않았어요"와 [다시 분석]만 보인다.
+  final ProjectSetupPanels? setup;
 
   @override
   State<ArchitectureTab> createState() => _ArchitectureTabState();
@@ -28,6 +33,8 @@ class _ArchitectureTabState extends State<ArchitectureTab> {
   Object? _error;
   ProjectAnalysis? _analysis;
   ProjectConfig? _config;
+  Project? _project;
+  bool _aiBusy = false;
   String? _selected;
   final _subs = <StreamSubscription<Object?>>[];
 
@@ -62,6 +69,7 @@ class _ArchitectureTabState extends State<ArchitectureTab> {
       final analysis = await widget.analyses?.get(widget.projectId);
       if (!mounted) return;
       setState(() {
+        _project = project;
         _config = project.config;
         _analysis = analysis;
         _error = null;
@@ -82,6 +90,36 @@ class _ArchitectureTabState extends State<ArchitectureTab> {
     _load();
   }
 
+  /// [AI로 더 파악하기]: 설정 탭의 같은 버튼과 같은 길(확인 창 → AI-01 → 저장). 기다리는 동안 캐릭터와 글자로 알린다.
+  Future<void> _ai() async {
+    final aiMore = widget.setup?.aiMore;
+    final project = _project;
+    if (aiMore == null || project == null || _aiBusy) return;
+    setState(() => _aiBusy = true);
+    try {
+      await aiMore(context, project);
+    } on Object {
+      // 확인 창·키 오류는 AI 쪽이 이미 알린다. 그 밖의 뜻밖의 오류도 조용히 끝내지 않는다
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('AI로 더 파악하지 못했어요. 잠시 뒤 다시 해 주세요.')));
+    } finally {
+      if (mounted) setState(() => _aiBusy = false);
+    }
+  }
+
+  /// 머리줄 오른쪽의 AI 버튼(AI 를 부르는 버튼은 이름에 AI 와 ✦). 자리가 없거나 프로젝트를 못 읽었으면 null.
+  Widget? _aiButton() {
+    if (widget.setup?.aiMore == null || _project == null) return null;
+    if (_aiBusy) {
+      return const Row(
+        key: ValueKey('arch-ai-busy'),
+        mainAxisSize: MainAxisSize.min,
+        spacing: 8,
+        children: [RunnerLoader(size: 24), Text('AI가 프로젝트를 읽고 있어요…', style: TextStyle(fontSize: 13, color: C.text2))],
+      );
+    }
+    return Btn('AI로 더 파악하기', key: const ValueKey('arch-ai'), icon: Icons.auto_awesome, small: true, onPressed: _ai);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const _Pad(child: Text('구조를 불러오는 중이에요…', style: TextStyle(color: C.muted)));
@@ -98,18 +136,36 @@ class _ArchitectureTabState extends State<ArchitectureTab> {
       );
     }
     final analysis = _analysis;
-    if (analysis == null) return const _Empty(title: '아직 구조를 파악하지 않았어요', body: '설정 탭에서 [다시 분석]을 누르면 폴더를 읽어 구조를 찾아요.');
+    final project = _project;
+    if (analysis == null) {
+      // 분석이 없으면 등록할 때와 같은 방식으로 그 자리에서 분석한다. 단계(기술 스택 → 구조 → 실행 방법)는 카드와 같은 위젯이 보여 준다.
+      if (widget.setup?.setup case final setup? when project != null) {
+        return _Pad(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+            const Text('구조를 파악하고 있어요', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const Text('등록할 때와 같은 방식으로 폴더를 읽어요. 내 컴퓨터에서 읽기만 하고 AI는 부르지 않아요.', style: TextStyle(color: C.text2)),
+            setup(context, project),
+          ]),
+        );
+      }
+      return const _Empty(title: '아직 구조를 파악하지 않았어요', body: '설정 탭에서 [다시 분석]을 누르면 폴더를 읽어 구조를 찾아요.');
+    }
     final diagram = buildArchitecture(analysis, _config);
     if (diagram.isEmpty) {
-      return const _Empty(title: '구조에서 찾은 부분이 없어요', body: '프론트엔드·백엔드·DB를 찾지 못했어요. 설정 탭에서 다시 분석하거나 [AI로 더 파악하기]를 써 보세요.');
+      return _Empty(title: '구조에서 찾은 부분이 없어요', body: '프론트엔드·백엔드·DB를 찾지 못했어요. 설정 탭에서 다시 분석하거나 [AI로 더 파악하기]를 써 보세요.', action: _aiButton());
     }
     final selected = diagram.boxes.where((b) => b.id == _selected).firstOrNull;
     return _Pad(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
-        Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          const Text('시스템 아키텍처', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-          Text('${_date(analysis.analyzedAt)} 분석 · 화살표 ${diagram.arrows.length}개', style: const TextStyle(fontSize: 13, color: C.muted)),
-          const Text('화살표는 근거가 확실한 곳만 그려요. 상자를 누르면 근거가 보여요.', style: TextStyle(fontSize: 13, color: C.muted)),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [
+          Expanded(
+            child: Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              const Text('시스템 아키텍처', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              Text('${_date(analysis.analyzedAt)} 분석 · 화살표 ${diagram.arrows.length}개', style: const TextStyle(fontSize: 13, color: C.muted)),
+              const Text('화살표는 근거가 확실한 곳만 그려요. 상자를 누르면 근거가 보여요.', style: TextStyle(fontSize: 13, color: C.muted)),
+            ]),
+          ),
+          ?_aiButton(),
         ]),
         _Diagram(
           diagram: diagram,
@@ -135,8 +191,11 @@ class _Pad extends StatelessWidget {
 }
 
 class _Empty extends StatelessWidget {
-  const _Empty({required this.title, required this.body});
+  const _Empty({required this.title, required this.body, this.action});
   final String title, body;
+
+  /// 빈 화면에서도 바로 누를 수 있는 버튼(예: [AI로 더 파악하기]).
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -145,32 +204,20 @@ class _Empty extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
         Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
         Text(body, style: const TextStyle(color: C.text2)),
-        if (opener != null) ...[const SizedBox(height: 4), Btn('다시 분석', icon: Icons.refresh, onPressed: () => opener.open('settings'))],
+        if (opener != null || action != null)
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            if (opener != null) Btn('다시 분석', icon: Icons.refresh, onPressed: () => opener.open('settings')),
+            ?action,
+          ]),
       ]),
     );
   }
 }
 
-/// 상태 라벨. 색만으로 구분하지 않게 글자를 함께 쓴다(기획서 §6).
+/// 상태 라벨. 항목 상태 칩(`stateChip`)을 그대로 쓰고, 항목이 여럿이면 이름을 앞에 붙인다.
 StatusChip _chip(ItemState s, String? name) {
-  final (label, tone) = switch (s) {
-    ItemState.stopped => ('중지', C.idle),
-    ItemState.starting => ('시작 중', C.warn),
-    ItemState.running => ('실행 중 · 준비 대기', C.warn),
-    ItemState.ready => ('준비 완료', C.ok),
-    ItemState.stopping => ('종료 중', C.warn),
-    ItemState.failed => ('실패', C.bad),
-    ItemState.connected => ('연결됨', C.ok),
-    ItemState.disconnected => ('연결 안 됨', C.bad),
-    ItemState.portBusy => ('포트 사용 중', C.port),
-    ItemState.unknown => ('확인 불가', C.idle),
-    ItemState.waiting => ('대기 중', C.idle),
-    ItemState.skipped => ('건너뜀', C.idle),
-    ItemState.startFailed => ('시작 실패', C.bad),
-    ItemState.readyTimeout => ('준비 시간 초과', C.bad),
-    ItemState.crashed => ('멈춤', C.bad),
-  };
-  return StatusChip(name == null ? label : '$name · $label', tone);
+  final chip = stateChip(s);
+  return name == null ? chip : StatusChip('$name · ${chip.label}', chip.tone, loading: chip.loading);
 }
 
 // 구조도 치수. 화면·서버·DB 칸은 [_colMin] 보다 좁아지지 않는다(상자 이름이 잘리지 않게).
@@ -575,7 +622,8 @@ class _BoxView extends StatelessWidget {
     final diagram = context.findAncestorStateOfType<_DiagramState>()!.widget.diagram;
     final many = box.serviceIds.length > 1;
     final user = box.kind == ArchKind.user;
-    final image = box.evidence.map((e) => e.detail).whereType<String>().where((d) => d.contains(':')).firstOrNull;
+    // Compose 근거(`db: mysql:8`)에서 이미지만 부제목에 쓴다
+    final image = box.evidence.map((e) => e.detail).whereType<String>().where((d) => d.contains(':')).map((d) => composeDbDetail(d).image).firstOrNull;
     return Semantics(
       button: true,
       selected: selected,

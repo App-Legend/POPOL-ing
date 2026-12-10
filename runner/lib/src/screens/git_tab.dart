@@ -178,7 +178,7 @@ class _GitTabState extends State<GitTab> {
               ),
             ]),
             Text.rich(compare, style: const TextStyle(fontSize: 14.5, color: C.text2)),
-            if (_fetchFailed) const Text('원격 확인 실패 · 인터넷 연결 확인 필요 · 위 숫자는 이전 확인 기준', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: C.text)),
+            if (_fetchFailed) const OfflineNotice(size: 44, detail: '원격 확인 실패 · 위 숫자는 이전 확인 기준'),
           ]),
         ),
         if (s.behind > 0 && _incoming.isNotEmpty)

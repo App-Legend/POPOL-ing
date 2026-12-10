@@ -66,8 +66,11 @@ class OrchestratorRunInfoSource implements RunInfoSource {
       final running = (p.config?.services ?? const <ServiceConfig>[])
           .where((s) => s is! RemoteService && _up.contains(_runner.stateOf(ItemRef(projectId: p.id, serviceId: s.id))))
           .length;
-      if (last != null || running > 0) {
-        info[p.id] = RunInfo(lastRunAt: last?.startedAt, lastSucceeded: last?.succeeded, running: running);
+      // 프로젝트 화면과 같은 칩을 만들 수 있게 항목마다의 상태를 함께 준다. 띄운 항목이 없으면 연결됨은 실행 중으로 세지 않는다.
+      final raw = [for (final s in p.config?.services ?? const <ServiceConfig>[]) _runner.stateOf(ItemRef(projectId: p.id, serviceId: s.id))];
+      final states = running > 0 ? raw : [for (final s in raw) s == ItemState.connected ? ItemState.stopped : s];
+      if (last != null || running > 0 || states.any((s) => s.isFailure || s == ItemState.portBusy)) {
+        info[p.id] = RunInfo(lastRunAt: last?.startedAt, lastSucceeded: last?.succeeded, running: running, states: states);
       }
     }
     return info;

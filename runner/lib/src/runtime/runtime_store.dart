@@ -154,9 +154,59 @@ Map<String, dynamic> _summaryToJson(RunSummary s) => {
             if (r.exitCode != null) 'exitCode': r.exitCode,
             if (r.forced) 'forced': true,
             if (r.stoppedByUser) 'stoppedByUser': true,
+            if (r.cause case final c?) 'cause': _causeToJson(c),
           },
       ],
     };
+
+/// 실패 원인을 저장한다. 앱을 다시 켜도 실패 안내 카드의 종류·근거가 남게(#219). 근거 줄은 이미 비밀값을 가린 뒤다.
+Map<String, dynamic> _causeToJson(FailureCause c) {
+  // 글자는 직접 적는다. runtimeType 은 난독화하거나 클래스 이름을 바꾸면 달라져 저장한 원인을 못 읽게 된다.
+  final (type, fields) = switch (c) {
+    CommandFailed(:final exitCode) => ('CommandFailed', {'exitCode': ?exitCode}),
+    Crashed(:final exitCode) => ('Crashed', {'exitCode': ?exitCode}),
+    ToolMissing(:final tool) => ('ToolMissing', {'tool': tool}),
+    EnvFileMissing(:final path) => ('EnvFileMissing', {'path': path}),
+    PortBusy(:final usage, :final owner) => (
+        'PortBusy',
+        {
+          'port': usage.port,
+          'pid': ?usage.pid,
+          'processName': ?usage.processName,
+          if (owner case final o?) 'owner': _itemToJson(o),
+        }
+      ),
+    ReadyTimeout(:final timeout) => ('ReadyTimeout', {'timeoutMs': timeout.inMilliseconds}),
+    ImageBuildFailed() => ('ImageBuildFailed', <String, dynamic>{}),
+    ImagePullFailed() => ('ImagePullFailed', <String, dynamic>{}),
+  };
+  return {'type': type, if (c.evidence.isNotEmpty) 'evidence': c.evidence, ...fields};
+}
+
+/// 모르는 종류(나중 버전이 저장한 것)나 깨진 값은 null: 실패 안내는 이유 한 줄만 보인다.
+FailureCause? _causeFromJson(Object? raw) {
+  if (raw is! Map<String, dynamic>) return null;
+  try {
+    final evidence = [...?(raw['evidence'] as List?)?.cast<String>()];
+    return switch (raw['type']) {
+      'CommandFailed' => CommandFailed(exitCode: raw['exitCode'] as int?, evidence: evidence),
+      'Crashed' => Crashed(exitCode: raw['exitCode'] as int?, evidence: evidence),
+      'ToolMissing' => ToolMissing(raw['tool'] as String, evidence: evidence),
+      'EnvFileMissing' => EnvFileMissing(raw['path'] as String, evidence: evidence),
+      'PortBusy' => PortBusy(
+          PortInUse(raw['port'] as int, pid: raw['pid'] as int?, processName: raw['processName'] as String?),
+          owner: raw['owner'] == null ? null : _itemFromJson(raw['owner'] as Map<String, dynamic>),
+          evidence: evidence,
+        ),
+      'ReadyTimeout' => ReadyTimeout(Duration(milliseconds: raw['timeoutMs'] as int), evidence: evidence),
+      'ImageBuildFailed' => ImageBuildFailed(evidence: evidence),
+      'ImagePullFailed' => ImagePullFailed(evidence: evidence),
+      _ => null,
+    };
+  } catch (_) {
+    return null;
+  }
+}
 
 RunSummary _summaryFromJson(Map<String, dynamic> j) => RunSummary(
       projectId: j['projectId'] as String,
@@ -176,6 +226,7 @@ RunSummary _summaryFromJson(Map<String, dynamic> j) => RunSummary(
             exitCode: r['exitCode'] as int?,
             forced: r['forced'] as bool? ?? false,
             stoppedByUser: r['stoppedByUser'] as bool? ?? false,
+            cause: _causeFromJson(r['cause']),
           ),
       ],
     );

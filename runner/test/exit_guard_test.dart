@@ -49,7 +49,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('demo — db, api'), findsOneWidget);
 
-    await tester.tap(find.text('모두 종료하고 닫기'));
+    await tester.tap(find.text('전체 종료'));
     await tester.pump();
     expect(find.textContaining('종료하는 중'), findsOneWidget);
     expect(response, isNull);
@@ -69,12 +69,22 @@ void main() {
     expect(stops, 1);
   });
 
-  testWidgets('exit dialog has two buttons', (tester) async {
+  testWidgets('유지하고 종료는 항목을 멈추지 않고 닫는다', (tester) async {
+    await pump(tester);
+    final response = request(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('유지하고 종료'));
+    await tester.pumpAndSettle();
+    expect(await response, AppExitResponse.exit);
+    expect(stops, 0);
+  });
+
+  testWidgets('exit dialog has three buttons', (tester) async {
     await pump(tester);
     unawaited(request(tester));
     await tester.pumpAndSettle();
-    expect(find.text('그대로 두고 닫기'), findsNothing);
-    expect(find.text('모두 종료하고 닫기'), findsOneWidget);
+    expect(find.text('유지하고 종료'), findsOneWidget);
+    expect(find.text('전체 종료'), findsOneWidget);
     expect(find.text('취소'), findsOneWidget);
     expect(find.textContaining('demo — db, api'), findsOneWidget);
     await tester.tap(find.text('취소'));
@@ -115,7 +125,7 @@ void main() {
           stop: () async => const [ItemResult(item: _db, outcome: ItemOutcome.failed, reason: 'docker 응답 없음')]);
       final response = request(tester);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('모두 종료하고 닫기'));
+      await tester.tap(find.text('전체 종료'));
       await tester.pumpAndSettle();
       expect(find.textContaining('docker 응답 없음'), findsOneWidget);
       await tester.tap(find.text(button));

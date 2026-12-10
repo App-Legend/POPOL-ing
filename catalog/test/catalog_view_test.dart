@@ -109,6 +109,17 @@ void main() {
       ['b'],
     ]);
   });
+
+  test('카드 설명은 30자까지 보여 주고 넘치면 끝을 ... 으로 생략한다', () {
+    expect(cardSummary('짧은 설명'), '짧은 설명');
+    expect(cardSummary('a' * 30), 'a' * 30);
+    expect(cardSummary('b' * 31), '${'b' * 27}...');
+    expect(cardSummary('b' * 31).length, 30, reason: '30자를 넘지 않는다');
+  });
+
+  test('설명이 없으면 안내 문구를 그대로 보여 준다', () {
+    expect(cardSummary(null), '설명이 아직 없어요. README에서 가져오거나 직접 적어 주세요.');
+  });
 }
 
 RunSummary summary(Map<String, ItemOutcome> outcomes) => RunSummary(
