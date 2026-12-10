@@ -25,6 +25,7 @@ export 'contracts/project_panels.dart';
 export 'contracts/project_rail.dart';
 export 'contracts/project_repository.dart';
 export 'contracts/project_scan.dart';
+export 'contracts/project_secrets.dart';
 export 'contracts/project_setup_panels.dart';
 export 'contracts/project_tab.dart';
 export 'contracts/qa_runner.dart';

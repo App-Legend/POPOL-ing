@@ -59,6 +59,7 @@ void register(AppRegistry app) {
       // README·앱이 아는 실행 정보는 누를 때 등록된 계약으로 만든다(기획서 §2). 커밋 기록은 규칙 검사에 칸이 생긴 뒤에 잇는다.
       source: ProjectScanSource(app.read<ProjectScan>(), extras: (id) => CheckExtrasBuilder.fromRegistry(app).build(id)),
       checkKey: gemini.checkKey,
+      envSecrets: _tryRead<ProjectSecrets>(app), // .env 값도 가린다(#225). 실행기가 없으면 API 키와 줄 모양으로만
       history: app.read<AnalysisHistory>(), // [검사 기록 지우기]가 이 프로젝트의 분석 기록도 지운다(#222). 데모 모드에서 바꿔 끼운 것을 쓰게 그릴 때 꺼낸다
     ),
   );
@@ -87,5 +88,14 @@ class _AppProjectAnalyzer implements AiProjectAnalyzer {
         projects: _app.read<ProjectRepository>(),
         scan: _app.read<ProjectScan>(),
         keys: _keys,
+        envSecrets: _tryRead<ProjectSecrets>(_app), // .env 값도 가린다(#225)
       ).analyze(context, folderPath, base);
+}
+
+T? _tryRead<T extends Object>(AppRegistry app) {
+  try {
+    return app.read<T>();
+  } on StateError {
+    return null;
+  }
 }

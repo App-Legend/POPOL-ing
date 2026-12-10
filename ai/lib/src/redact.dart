@@ -1,3 +1,5 @@
+import 'package:popoling_core/contracts.dart';
+
 /// 비밀값을 가린 결과. [text] 가 곧 보낼 내용이고, 보내기 전 확인 창에도 이것을 그대로 보여준다.
 class Redacted {
   const Redacted(this.text, this.count);
@@ -68,4 +70,30 @@ Redacted redactSecrets(String text, {Iterable<String> secrets = const []}) {
   });
 
   return Redacted(out, count);
+}
+
+/// 프로젝트 `.env` 값(`ProjectSecrets`) 중 AI 로 보낼 때 가릴 것(#225).
+///
+/// 값이 걸린 줄은 통째로 가려지므로, 비밀이 아닌 게 뚜렷한 값은 뺀다. 그렇지 않으면 `PORT=3000` 하나로 `3000` 이 든 코드 줄이 모두 사라져 AI 분석이 망가진다.
+/// 빼는 값: 숫자만 있는 값(`3000`, `1.5`), `true`·`false` 같은 켜고 끄는 말, `localhost`·`127.0.0.1`·`0.0.0.0`, `development`·`production` 같은 환경 이름과 `debug`·`info` 같은 로그 단계.
+Set<String> envValuesToHide(Iterable<String> values) => {
+      for (final v in values.map((v) => v.trim()))
+        if (!_number.hasMatch(v) && !_plainWords.contains(v.toLowerCase())) v,
+    };
+
+final _number = RegExp(r'^-?\d+(\.\d+)*$');
+const _plainWords = {
+  'true', 'false', 'yes', 'no', 'on', 'off', 'null', 'none', //
+  'localhost', '127.0.0.1', '0.0.0.0', '::1',
+  'development', 'production', 'test', 'staging', 'dev', 'prod', 'local', 'debug', 'info', 'warn', 'error',
+};
+
+/// [secrets] 에서 [projectId] 의 `.env` 값을 꺼내 [envValuesToHide] 로 거른다. 못 꺼내면 빈 집합(보내기를 막지 않는다).
+Future<Set<String>> envValuesOf(ProjectSecrets? secrets, String projectId) async {
+  if (secrets == null) return const {};
+  try {
+    return envValuesToHide(await secrets.valuesOf(projectId));
+  } on Object {
+    return const {};
+  }
 }
