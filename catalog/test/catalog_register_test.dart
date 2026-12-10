@@ -151,7 +151,7 @@ void main() {
     await tester.tap(find.descendant(of: card, matching: find.text('전체 실행')));
     await tester.pumpAndSettle();
     expect(runner.stateOf(const ItemRef(projectId: 'popoling', serviceId: 'app')), ItemState.ready);
-    expect(find.descendant(of: card, matching: find.text('실행 중 1/1')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('실행 중 · 1/1')), findsOneWidget);
   });
 
   testWidgets('register 뒤에 바뀐 ProjectRepository 를 쓴다', (tester) async {

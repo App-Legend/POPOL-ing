@@ -14,20 +14,25 @@ import 'log_tab.dart';
 
 /// 오류로 보이는 로그 줄(#219). stderr 가 아니라 단어로 가른다: flutter·npm·Docker 는 오류도 stdout 에 찍는 경우가 많다.
 // shortcut: "0 errors" 같은 줄도 걸린다. 오탐이 거슬리면 제외 규칙을 더한다.
-bool isErrorLine(String text) => _errorWord.hasMatch(text);
+// 줄 머리에 WARNING·INFO·DEBUG 수준이 있으면 오류가 아니다(vLLM 의 "ulimit ... failed to automatically increase" 경고가 매번 빨갛게 칠해졌다). 머리 앞에 `(APIServer pid=1)` 같은 꼬리표는 올 수 있다.
+bool isErrorLine(String text) => !_notError.hasMatch(text) && _errorWord.hasMatch(text);
+final _notError = RegExp(r'^(\([^)]*\)\s+)?(WARNING|WARN|INFO|DEBUG)\b');
 final _errorWord = RegExp(r'\b(error|exception|fatal|panic|failed|traceback)\b', caseSensitive: false);
 
 /// 프로젝트 화면 로그 탭의 항목 로그(목업 v2). 항목이 바뀌면 `key` 로 새로 만든다.
 ///
 /// 프로세스 로그는 [LogStore] 파일 끝을 1초마다 다시 읽고(비밀값은 이미 가려져 있다), Compose 로그는 [ItemLauncher.logs] 를 구독한다.
 class ItemLogView extends StatefulWidget {
-  const ItemLogView({super.key, required this.item, required this.service, required this.runner, required this.logs, required this.launcher});
+  const ItemLogView({super.key, required this.item, required this.service, required this.runner, required this.logs, required this.launcher, this.failure});
 
   final ItemRef item;
   final ServiceConfig service;
   final Orchestrator runner;
   final LogStore logs;
   final ItemLauncher? launcher;
+
+  /// 시작하지 못한 이유(실패 상태일 때만 쓴다). Docker 항목은 시작 전에 실패하면 컨테이너가 로그를 못 남기니, 그 이유를 로그 끝에 한 줄로 보인다.
+  final String? failure;
 
   @override
   State<ItemLogView> createState() => _ItemLogViewState();
@@ -75,6 +80,12 @@ class _ItemLogViewState extends State<ItemLogView> {
       case RemoteService():
         break;
     }
+  }
+
+  @override
+  void didUpdateWidget(ItemLogView old) {
+    super.didUpdateWidget(old);
+    if (old.failure != widget.failure) _scrollToEnd(); // 끝에 붙는 실패 이유 줄이 보이게
   }
 
   @override
@@ -139,8 +150,13 @@ class _ItemLogViewState extends State<ItemLogView> {
     });
   }
 
-  /// 새 줄이 있으면 새 줄, 없으면 다시 구독하기 전의 줄.
-  List<LogLine> get _shown => _lines.isEmpty ? _stale : _lines;
+  /// 새 줄이 있으면 새 줄, 없으면 다시 구독하기 전의 줄. 시작에 실패했으면 이유를 맨 끝에 붙인다.
+  List<LogLine> get _shown {
+    final lines = _lines.isEmpty ? _stale : _lines;
+    final state = widget.runner.stateOf(_item);
+    if (widget.service is! ComposeService || !(state.isFailure || state == ItemState.portBusy)) return lines;
+    return [...lines, (time: '', stream: '포폴링', text: '${stateChip(state).label} · ${widget.failure ?? '이유를 알 수 없어요.'}')];
+  }
 
   List<LogLine> get _visible => [
         // 지운 줄이 최근 줄 밖으로 밀려났으면(-1) 남은 줄은 모두 새 줄이다
@@ -301,11 +317,10 @@ class _ItemLogViewState extends State<ItemLogView> {
               ),
             ];
             if (box.maxWidth >= 760) {
+              // 남는 폭은 왼쪽 묶음(이름·탭)이 다 차지해서 찾기·버튼이 맨 오른쪽 끝에 붙는다
               return Row(spacing: 6, children: [
-                Flexible(child: name),
-                const SizedBox(width: 10),
-                ...tabs,
-                Expanded(child: Align(alignment: Alignment.centerRight, child: search)),
+                Expanded(child: Row(spacing: 6, children: [Flexible(child: name), const SizedBox(width: 4), ...tabs])),
+                search,
                 ...buttons,
               ]);
             }

@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:popoling_core/models.dart';
+
 /// 카드에 보일 프로젝트 하나의 실행 정보(FR-14).
 ///
 /// A 의 실행 기록 계약이 core 에 생기면 그걸 읽어 이 모양으로 바꿔 준다. 그때까지는 [FakeRunInfoSource].
 class RunInfo {
-  const RunInfo({this.lastRunAt, this.lastSucceeded, this.running = 0});
+  const RunInfo({this.lastRunAt, this.lastSucceeded, this.running = 0, this.states = const []});
 
   /// 실행 기록이 없는 상태.
   static const none = RunInfo();
@@ -17,6 +19,9 @@ class RunInfo {
 
   /// 지금 떠 있는 항목 수(원격 항목은 세지 않는다).
   final int running;
+
+  /// 항목마다의 지금 상태. 있으면 카드 상태 칩을 프로젝트 화면과 같은 규칙(`projectSummary`)으로 만든다. 모르면(빈 목록) 위의 값만으로 만든다.
+  final List<ItemState> states;
 }
 
 /// 프로젝트별 실행 정보를 주는 곳. 카탈로그 안에서만 쓴다.

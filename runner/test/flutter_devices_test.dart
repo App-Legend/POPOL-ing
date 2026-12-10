@@ -65,6 +65,14 @@ void main() {
     expect(FlutterDevices.applies(['flutter', 'run', '-d', 'chrome'], dir.path), isFalse);
     expect(FlutterDevices.applies(['npm', 'run'], dir.path), isFalse);
     Directory('${dir.path}/web').createSync();
-    expect(FlutterDevices.applies(['flutter', 'run'], dir.path), isFalse);
+    expect(FlutterDevices.applies(['flutter', 'run'], dir.path), isTrue, reason: 'web/ 이 있어도 목록에 브라우저를 더해 고르게 한다');
+  });
+
+  test('이 컴퓨터·브라우저는 그 폴더가 있는 앱에만 목록에 더한다', () async {
+    const mac = '{"name":"macOS","id":"macos","targetPlatform":"darwin","emulator":false}';
+    const server = '{"name":"Web Server","id":"web-server","targetPlatform":"web-javascript","emulator":false}';
+    final (d, _) = fake([[mac, _desktop, server, _phone]]);
+    expect((await d.targets()).where((t) => !t.off).map((t) => t.id), ['R3CN']);
+    expect((await d.targets(desktop: true, web: true)).where((t) => !t.off).map((t) => t.id), ['R3CN', 'macos', 'chrome']);
   });
 }

@@ -46,7 +46,9 @@ class _StatusListState extends State<StatusList> {
     final rows = <(Project, String, Color, MascotPose)>[];
     for (final p in _projects) {
       final e = CatalogEntry(p, _runs[p.id] ?? RunInfo.none);
-      if (!e.isRunning && e.run.lastSucceeded == false) {
+      // 지금 항목 상태를 알면 프로젝트 화면과 같이 실패 항목이 있을 때만 `실패`로 본다(멈춰 있으면 `중지`). 모르면 마지막 실행 결과로 본다.
+      final failing = e.run.states.isEmpty ? !e.isRunning && e.run.lastSucceeded == false : projectSummary(e.run.states).label.startsWith('일부 실패');
+      if (failing) {
         rows.add((p, '실패 · 눌러서 원인 보기', const Color(0xFFFF8A80), MascotPose.fallen));
       } else if (e.isStale(now)) {
         rows.add((p, cardStateLabel(e, now), const Color(0xFFE0B36A), MascotPose.sleeping));

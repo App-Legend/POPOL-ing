@@ -437,7 +437,7 @@ void main() {
     testWidgets('[전체 실행]을 누르면 실행하고 카드가 실행 중으로 바뀐다', (tester) async {
       await openLive(tester);
       await tapInCard(tester, 'popoling', '전체 실행');
-      expect(inCard('popoling', find.text('실행 중 1/1')), findsOneWidget);
+      expect(inCard('popoling', find.text('실행 중 · 1/1')), findsOneWidget);
       expect(inCard('popoling', find.text('전체 종료')), findsOneWidget);
       expect(find.text('popoling: 모두 실행됐어요.'), findsOneWidget);
     });
@@ -456,7 +456,7 @@ void main() {
       final opened = await openLive(tester);
       await tapInCard(tester, 'my-team-project', '전체 실행');
       expect(inCard('my-team-project', find.text('시작하지 못한 항목: api · 건너뜀: web')), findsOneWidget);
-      expect(inCard('my-team-project', find.text('실행 중 1/3')), findsOneWidget);
+      expect(inCard('my-team-project', find.text('일부 실패 · 2/4')), findsOneWidget);
       expect(find.textContaining('모두 실행됐어요'), findsNothing);
       await tapInCard(tester, 'my-team-project', '열기');
       expect(opened.route, '/dashboard');
@@ -473,7 +473,7 @@ void main() {
       expect(inCard('popoling', find.text('시작 취소')), findsNothing);
       slow.gate.complete();
       await tester.pumpAndSettle();
-      expect(inCard('popoling', find.text('실행 중 1/1')), findsOneWidget);
+      expect(inCard('popoling', find.text('실행 중 · 1/1')), findsOneWidget);
     });
 
     testWidgets('켜는 중 [전체 종료]를 누르면 실행기에 종료를 알리고 문제로 남기지 않는다', (tester) async {

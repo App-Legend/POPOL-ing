@@ -2,24 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
-/// 상태 칩. 색만으로 구분하지 않게 라벨을 함께 쓴다(기획서 §6 라벨).
-StatusChip stateChip(ItemState state) => switch (state) {
-      ItemState.stopped => const StatusChip('중지', C.idle),
-      ItemState.starting => const StatusChip('시작 중', C.warn, loading: true),
-      ItemState.running => const StatusChip('실행 중 · 준비 대기', C.warn, loading: true),
-      ItemState.ready => const StatusChip('준비 완료', C.ok),
-      ItemState.stopping => const StatusChip('종료 중', C.warn, loading: true),
-      ItemState.failed => const StatusChip('실패', C.bad),
-      ItemState.connected => const StatusChip('연결됨', C.ok),
-      ItemState.disconnected => const StatusChip('연결 안 됨', C.bad),
-      ItemState.portBusy => const StatusChip('포트 사용 중', C.port),
-      ItemState.unknown => const StatusChip('확인 불가', C.idle),
-      ItemState.waiting => const StatusChip('대기 중', C.idle),
-      ItemState.skipped => const StatusChip('건너뜀', C.idle),
-      ItemState.startFailed => const StatusChip('시작 실패', C.bad),
-      ItemState.readyTimeout => const StatusChip('준비 시간 초과', C.bad),
-      ItemState.crashed => const StatusChip('멈춤', C.bad),
-    };
+// 항목 상태 칩(stateChip)은 catalog 도 같이 쓰려고 core 로 옮겼다. 기존 import 가 그대로 되게 다시 내보낸다.
+export 'package:popoling_core/ui.dart' show stateChip;
 
 /// 떠 있거나 뜨는 중이라 [중지] 를 보여 줄 상태.
 bool isUp(ItemState s) => s == ItemState.starting || s == ItemState.running || s == ItemState.ready;
