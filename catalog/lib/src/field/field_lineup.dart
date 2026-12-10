@@ -1,3 +1,5 @@
+import 'package:popoling_core/ui.dart' show projectSummary;
+
 import '../catalog_view.dart';
 import 'field_art.dart';
 import 'field_panel.dart';
@@ -90,8 +92,12 @@ FieldRunner _runner(CatalogEntry e) {
   if (e.serviceCount == 0 && (p.config?.services.isEmpty ?? true)) {
     return FieldRunner(projectId: p.id, name: p.name, status: '실행 방법 없음', pose: FieldPose.empty);
   }
+  // 지금 항목 상태를 알면 프로젝트 화면 머리·카드와 같은 칩 글(`일부 실패 · 3/5`, `실행 중 · 5/5`, `시작 중 · 2/5`)을 쓴다.
+  final sum = e.run.states.isEmpty ? null : projectSummary(e.run.states);
+  if (sum != null && sum.label.startsWith('일부 실패')) return FieldRunner(projectId: p.id, name: p.name, status: sum.label, pose: FieldPose.fallen);
+  if (sum != null && e.isRunning) return FieldRunner(projectId: p.id, name: p.name, status: sum.label, pose: FieldPose.run);
   // 시작 중·종료 중인 항목도 세므로 "준비 완료"라고 하지 않는다.
   if (e.isRunning) return FieldRunner(projectId: p.id, name: p.name, status: '실행 중 · ${e.run.running}/${e.serviceCount}', pose: FieldPose.run);
-  if (e.run.lastSucceeded == false) return FieldRunner(projectId: p.id, name: p.name, status: '실패 · 원인 보기', pose: FieldPose.fallen);
+  if (sum == null && e.run.lastSucceeded == false) return FieldRunner(projectId: p.id, name: p.name, status: '실패 · 원인 보기', pose: FieldPose.fallen);
   return FieldRunner(projectId: p.id, name: p.name, status: '중지 · 출발선 대기', pose: FieldPose.wait);
 }

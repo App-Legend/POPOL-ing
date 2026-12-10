@@ -503,10 +503,13 @@ class _CatalogScreenState extends State<CatalogScreen> {
         ? const StatusChip('명령 확인 필요', C.warn)
         : !hasServices
         ? const StatusChip('실행 방법 없음', C.idle)
+        // 지금 항목 상태를 알면 프로젝트 화면 머리의 칩과 같은 글·색을 쓴다(일부 실패 · 3/5, 시작 중, 확인 필요 ...). 중지는 아래 오래됨·기록 없음 구분을 따른다.
+        : e.run.states.isNotEmpty && projectSummary(e.run.states).label != '중지'
+        ? StatusChip(projectSummary(e.run.states).label, projectSummary(e.run.states).tone, loading: e.run.states.any(isStarting))
         : switch (cardStateOf(e, now)) {
             CardState.running => StatusChip(label, C.ok),
             CardState.stale => Tooltip(message: '90일 넘게 실행하지 않았어요.', child: StatusChip(label, (const Color(0xFFF4EDE9), const Color(0xFF7A4A3A)))),
-            CardState.stopped => succeeded == false ? const StatusChip('실패', C.bad) : StatusChip(label, C.idle),
+            CardState.stopped => StatusChip(label, C.idle), // 마지막 실행이 실패였어도 지금 멈춰 있으면 프로젝트 화면처럼 `중지`. 실패는 아래 `마지막 실행 · 실패`로 보인다
             CardState.never => StatusChip(label, C.idle),
           };
     final last = lastRunText(e.run, now);

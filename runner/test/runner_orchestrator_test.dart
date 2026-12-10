@@ -1177,7 +1177,7 @@ void main() {
       await o.recover();
     });
 
-    test('앱을 다시 켜면 떠 있는 Compose 항목을 실행 중으로 보여 준다', () async {
+    test('앱을 다시 켜면 떠 있는 Compose 항목을 되살리고 준비까지 확인해 준비 완료로 바꾼다', () async {
       final project = demo(tempProject());
       FakeItemLauncher? shared;
       ItemLauncher launcher(ProjectRepository repo) => shared ??= FakeItemLauncher(repo, reachable: {'storage'});
@@ -1185,8 +1185,10 @@ void main() {
       expect((await orchestrator(project, launcher: launcher).start(db)).outcome, ItemOutcome.ok);
 
       final after = orchestrator(project, launcher: launcher);
+      final ready = after.events.where((e) => e is ItemStateChanged).cast<ItemStateChanged>().firstWhere((e) => e.item == db && e.state == ItemState.ready);
       await after.recover();
-      expect(after.stateOf(db), ItemState.running);
+      await ready.timeout(const Duration(seconds: 5));
+      expect(after.stateOf(db), ItemState.ready);
       expect(after.stateOf(const ItemRef(projectId: 'demo', serviceId: 'api')), ItemState.stopped);
     });
   });

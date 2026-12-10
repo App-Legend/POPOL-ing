@@ -2,9 +2,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:popoling_core/contracts.dart';
+import 'package:popoling_core/env_refs.dart';
 
 import 'docker_cli.dart';
-import 'env_refs.dart';
+import 'volume_override.dart';
 
 /// [ItemLauncher] 의 진짜 구현. Compose 는 `docker compose` CLI 로, 원격은 [HttpProbe]·[PortProbe] 로 다룬다.
 ///
@@ -46,7 +47,7 @@ class DockerItemLauncher implements ItemLauncher {
       case RemoteService():
         return _checkRemote(project, service);
       case ComposeService():
-        final c = await _compose(project, service);
+        final c = await _compose(project, service, refreshVolumes: true);
         final outside = await _beforeUp(c);
         if (outside.isNotEmpty) return ComposeStatus(const [], outside: outside);
         await c.run(['up', '-d', ...service.services], action: '시작하지');
@@ -99,7 +100,7 @@ class DockerItemLauncher implements ItemLauncher {
   @override
   Future<LaunchStatus> rebuildAndStart(String projectId, ComposeService service) async {
     final project = await _projects().getProject(projectId);
-    final c = await _compose(project, service);
+    final c = await _compose(project, service, refreshVolumes: true);
     final outside = await _beforeUp(c);
     if (outside.isNotEmpty) {
       final names = outside.map((o) => o.name).join(', ');
@@ -146,34 +147,50 @@ class DockerItemLauncher implements ItemLauncher {
   }
 
   @override
-  Stream<String> logs(String projectId, ComposeService service, {int tail = 200}) async* {
-    final project = await _projects().getProject(projectId);
-    final c = await _compose(project, service);
-    final outside = (await _status(c)).outside;
-    // 밖에서 켠 것은 그쪽 compose 프로젝트 이름으로 부르지 않고 컨테이너 로그만 읽는다.
-    final commands = outside.isEmpty
-        ? {'': [...c.base, 'logs', '--follow', '--no-color', '--tail', '$tail', ...service.services]}
-        : {for (final o in outside) outside.length == 1 ? '' : '${o.service}  | ': ['logs', '--follow', '--tail', '$tail', o.name]};
+  Stream<String> logs(String projectId, ComposeService service, {int tail = 200}) {
     final processes = <Process>[];
     final lines = StreamController<String>();
-    final secrets = await c.secrets();
-    try {
-      var open = commands.length;
-      for (final MapEntry(key: prefix, value: args) in commands.entries) {
-        final process = await _docker.start(args, workingDirectory: project.folderPath);
-        processes.add(process);
-        processLines(process).listen((line) => lines.add('$prefix$line'), onError: lines.addError, onDone: () {
-          if (--open == 0) lines.close();
-        });
-      }
-      await for (final line in lines.stream) {
-        yield maskSecrets(line, secrets);
-      }
-    } finally {
+    // 구독을 끊으면 곧바로 끝낸다. `async*` 의 finally 는 다음 줄이 올 때까지 안 돌아서, 조용한 컨테이너의 `docker logs` 가 남았다.
+    lines.onCancel = () {
       for (final process in processes) {
         process.kill(); // 이 함수가 띄운 `docker logs` 프로세스만 끝낸다.
       }
-    }
+    };
+    lines.onListen = () => unawaited(() async {
+      try {
+        final project = await _projects().getProject(projectId);
+        final c = await _compose(project, service);
+        final outside = (await _status(c)).outside;
+        // 밖에서 켠 것은 그쪽 compose 프로젝트 이름으로 부르지 않고 컨테이너 로그만 읽는다.
+        final commands = outside.isEmpty
+            ? {'': [...c.base, 'logs', '--follow', '--no-color', '--tail', '$tail', ...service.services]}
+            : {for (final o in outside) outside.length == 1 ? '' : '${o.service}  | ': ['logs', '--follow', '--tail', '$tail', o.name]};
+        final secrets = await c.secrets();
+        var open = commands.length;
+        for (final MapEntry(key: prefix, value: args) in commands.entries) {
+          if (lines.isClosed || !lines.hasListener) return; // 시작하는 사이 구독이 끊겼다
+          final process = await _docker.start(args, workingDirectory: project.folderPath);
+          processes.add(process);
+          if (!lines.hasListener) {
+            process.kill();
+            return;
+          }
+          processLines(process).listen((line) {
+            if (!lines.isClosed) lines.add(maskSecrets('$prefix$line', secrets));
+          }, onError: (Object e, StackTrace st) {
+            if (!lines.isClosed) lines.addError(e, st);
+          }, onDone: () {
+            if (--open == 0 && !lines.isClosed) unawaited(lines.close());
+          });
+        }
+      } catch (e, st) {
+        if (!lines.isClosed) {
+          lines.addError(e, st);
+          unawaited(lines.close());
+        }
+      }
+    }());
+    return lines.stream;
   }
 
   @override
@@ -294,9 +311,12 @@ class DockerItemLauncher implements ItemLauncher {
   static const _alive = {ContainerState.running, ContainerState.restarting, ContainerState.paused};
 
   /// Docker 가 켜져 있는지 확인하고, 이 항목의 compose 명령 앞부분을 만든다.
-  Future<_Compose> _compose(Project project, ComposeService service) async {
+  Future<_Compose> _compose(Project project, ComposeService service, {bool refreshVolumes = false}) async {
     if (!await _docker.daemonRunning()) throw DockerNotRunningException();
-    return _Compose(_docker, project, service, _composeFile(project, service));
+    final file = _composeFile(project, service);
+    // 터미널에서 쓰던 DB 데이터가 보이게 볼륨 이름을 터미널과 같게 맞춘다. 내용이 없으면(''/null) 덮어쓰지 않는다.
+    final override = await volumeOverrideFile(_docker, composeFile: file, folder: project.folderPath, projectId: project.id, refresh: refreshVolumes);
+    return _Compose(_docker, project, service, file, override: override);
   }
 
   /// compose 파일의 절대 경로. 프로젝트 폴더 밖을 가리키면 거절한다(CLAUDE.md "작업 폴더는 프로젝트 하위").
@@ -318,8 +338,8 @@ class DockerItemLauncher implements ItemLauncher {
 
 /// 항목 하나에 대한 `docker compose -p popoling-<id> -f <file>` 명령.
 class _Compose {
-  _Compose(this._docker, this.project, this.service, this.file)
-      : base = ['compose', '-p', '${DockerItemLauncher.projectPrefix}${project.id}', '-f', file];
+  _Compose(this._docker, this.project, this.service, this.file, {String? override})
+      : base = ['compose', '-p', '${DockerItemLauncher.projectPrefix}${project.id}', '-f', file, if (override != null) ...['-f', override]];
 
   final DockerCli _docker;
   final Project project;

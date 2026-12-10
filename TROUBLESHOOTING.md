@@ -15,6 +15,14 @@
 
 ---
 
+## 포폴링으로 켜면 웹 화면은 뜨는데 DB 데이터가 안 보임 (Docker 볼륨 이름이 달라서)
+
+- **날짜:** 2026-12-09
+- **문제:** cleanroom-dashboard를 포폴링으로 켜면 화면과 API는 정상인데 센서 데이터가 비어 있었다. 터미널에서 켰을 때는 보이던 데이터였다. Docker·DB 컨테이너는 모두 `Up`이었다. 터미널에서 `docker compose ps`를 쳐도 아무것도 안 나왔다.
+- **원인:** 포폴링은 `docker compose -p popoling-<프로젝트ID>`로 띄운다. compose 볼륨 이름은 `<프로젝트 이름>_<볼륨>`이라, 터미널이 쓰는 `cleanroom-dashboard_timescale_data`(데이터 52,159건)와 다른 빈 볼륨 `popoling-cleanroom-dashboard_timescale_data`(0건)가 새로 만들어졌다. 컨테이너도 `popoling-…` 이름이라 이름표 없는 `docker compose ps`에는 안 보인다. 터미널과 포폴링 중 한쪽에서만 쌓은 데이터는 다른 쪽에서 안 보인다.
+- **해결:** `compose/lib/src/volume_override.dart`의 `volumeOverrideFile`: 이름표 없이 `docker compose config`로 터미널이 쓰는 볼륨 이름을 알아내 볼륨 이름만 그 이름으로 덮어쓰는 파일을 만들고, `docker_item_launcher.dart`의 `_Compose.base`에 `-f`로 더한다(이미 있는 볼륨은 `external`). 컨테이너 이름과 `-p popoling-…` 규칙은 그대로다. 먼저 쓰던 `popoling-…` 볼륨의 데이터는 옛 볼륨을 읽기만 해서 한 번 복사해 옮겼다. 터미널에서 같은 compose가 켜져 있으면 포트 충돌로 포폴링이 따로 켜지지 못한다.
+- **확인:** 포폴링으로 껐다 켠 뒤 `docker inspect`의 마운트가 `cleanroom-dashboard_timescale_data`이고 `sensor_data`가 52,159건이었다.
+
 ## Docker를 켰는데 환경 점검이 계속 "확인하지 못함"·"꺼져 있어요"
 
 - **날짜:** 2026-12-08
