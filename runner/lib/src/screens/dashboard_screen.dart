@@ -56,6 +56,7 @@ class DashboardScreen extends StatefulWidget {
     this.endOutside,
     this.containsSelf,
     this.dockerDown,
+    this.dockerOff,
     this.webPage,
     this.openUrl = openInBrowser,
   });
@@ -127,6 +128,9 @@ class DashboardScreen extends StatefulWidget {
   /// 마지막 전체 실행이 Docker 가 꺼져 있어 아무것도 띄우지 않았는지(AT-08). 없으면 늘 false.
   final bool Function(String projectId)? dockerDown;
 
+  /// Docker 가 지금 꺼져 있는지(AT-08). 꺼져 있으면 Docker 항목의 시작 스위치를 막는다. 없으면 막지 않는다.
+  final Future<bool> Function()? dockerOff;
+
   /// 그 포트에 웹 화면이 있는지(`servesWebPage`). 없으면 카드에 [열기]를 두지 않는다.
   final Future<bool?> Function(int port)? webPage;
   final Future<void> Function(Uri url) openUrl;
@@ -187,6 +191,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// 이 화면이 맨 앞이면 이 프로젝트. 위에 다른 화면이 떠 있으면 null.
   String? _viewing() => mounted && (ModalRoute.of(context)?.isCurrent ?? true) ? _id : null;
 
+  var _dockerIsOff = false;
+
+  var _dockerCheckNo = 0;
+
+  /// Docker 항목이 없는 프로젝트는 확인하지 않는다. 늦게 끝난 옛 확인이 새 결과를 덮지 않게 번호를 붙인다.
+  Future<void> _checkDocker() async {
+    if (widget.dockerOff == null || !_services.any((s) => s is ComposeService)) return;
+    final no = ++_dockerCheckNo;
+    final off = await widget.dockerOff!();
+    if (mounted && no == _dockerCheckNo && off != _dockerIsOff) setState(() => _dockerIsOff = off);
+  }
+
+  /// 꺼진 동안만 몇 초마다 다시 본다. Docker 를 켜면 창을 안 떠나도 스위치가 풀린다.
+  late final Timer _dockerTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+    if (_dockerIsOff) unawaited(_checkDocker());
+  });
+
   bool get _dockerDown => widget.dockerDown?.call(_id) ?? false;
 
   /// 탭 배지. 그릴 때마다 다시 점검하지 않게 한 번만 만든다.
@@ -221,6 +242,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void _refresh() {
     setState(() => _skipSeen = _summary);
     unawaited(widget.checkExternal?.call(_id));
+    unawaited(_checkDocker());
     if (_project case final p?) unawaited(_loadGit(p.folderPath));
   }
 
@@ -228,6 +250,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: _refresh);
+    _dockerTimer; // 만들어서 시작한다
     widget.usage?.viewing = _viewing; // 제목 줄 사용량 카드가 이 프로젝트를 맨 위에 둔다
     _projectSub = widget.projects.watchProjects().listen((all) {
       final p = all.where((p) => p.id == _id).firstOrNull;
@@ -236,6 +259,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _project = p;
         _loadError = p == null ? '목록에 없는 프로젝트예요: $_id' : null;
       });
+      unawaited(_checkDocker());
       if (p != null && !_gitLoaded) {
         _gitLoaded = true;
         unawaited(_loadGit(p.folderPath, fetch: true));
@@ -272,6 +296,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _usagePanel?.removeListener(_onUsagePanel);
     _recheck.dispose();
     _lifecycle.dispose();
+    _dockerTimer.cancel();
     if (widget.deviceList != null) _devices?.dispose();
     // 다른 프로젝트 화면이 그새 자기를 넣었으면 건드리지 않는다
     if (widget.usage case final usage? when usage.viewing == _viewing) usage.viewing = null;
@@ -354,6 +379,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _start(ServiceConfig s) => _run(s.id, () async {
         final r = await widget.runner.start(_ref(s));
         setState(() => _reasons[r.item] = r.reason);
+        if (r.outcome == ItemOutcome.skipped) unawaited(_checkDocker());
         if (widget.runner.stateOf(r.item) == ItemState.portBusy) await _findOwner(r.item);
       });
 
@@ -437,10 +463,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _rebuild(ComposeRebuild control, ServiceConfig s) => _run(s.id, () async {
         final r = await control.rebuildAndStart(_ref(s));
         setState(() => _reasons[r.item] = r.reason);
+        if (r.outcome == ItemOutcome.skipped) unawaited(_checkDocker());
       });
 
   /// 준비 시간을 넘겨 켜져 있는 항목을 끄고 다시 켠다.
   Future<void> _restart(ServiceConfig s) => _run(s.id, () async {
+        await _checkDocker();
+        if (_dockerIsOff && s is ComposeService) return; // 끈 뒤 못 켜면 서비스만 꺼진다
         final stopped = await widget.runner.stop(_ref(s));
         if (stopped.outcome != ItemOutcome.ok) throw StateError(stopped.reason ?? '끄지 못했어요.');
         final r = await widget.runner.start(_ref(s));
@@ -1093,7 +1122,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final busy = _busy.contains(s.id) || _busy.contains('all') || _busy.contains('stopAll');
     final selected = s.id == _selectedService?.id;
     // Docker 꺼짐은 아무것도 시작하지 않았으니 `중지` 그대로 두고, 왜 못 켰는지만 카드 아래 덧붙인다(AT-08)
-    final blocked = _dockerDown && !isUp(state) ? _summary?.items.where((r) => r.item == item).firstOrNull?.reason : null;
+    final dockerOff = _dockerIsOff && s is ComposeService && state == ItemState.stopped;
+    final blocked = dockerOff
+        ? dockerBlockedNotes([s])[s.id]
+        : _dockerDown && !isUp(state)
+            ? _summary?.items.where((r) => r.item == item).firstOrNull?.reason
+            : null;
     // 지난 결과의 `건너뜀`은 `중지`에만 덮는다. 다시 실행하는 동안의 `대기 중`을 가리면 안 된다
     // 다시 확인한 뒤에는 지난 `건너뜀`을 `중지`로 보인다. 실행 중에 새로 건너뛴 것은 그대로 둔다
     final seen = _skipSeen != null && identical(_summary, _skipSeen) && !_busy.contains('all');
@@ -1107,7 +1141,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       RemoteService() => Btn('다시 확인', small: true, onPressed: busy ? null : () => _start(s)),
       _ => _Toggle(
           on: isUp(state) || state == ItemState.stopping,
-          onChanged: busy || state == ItemState.stopping ? null : (on) => on ? _start(s) : _stop(s),
+          onChanged: busy || dockerOff || state == ItemState.stopping ? null : (on) => on ? _start(s) : _stop(s),
         ),
     };
     final failed = state.isFailure || state == ItemState.portBusy || state == ItemState.disconnected;
@@ -1265,7 +1299,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       // 빌드 실패면 실패 안내 카드(위)에 같은 [다시 빌드하고 시작]이 있다(#180).
       if ((s, widget.runner) case (ComposeService(), final ComposeRebuild control) when !(failure != null && result?.cause is ImageBuildFailed))
         _notice(C.idle, '${s.id} 코드를 고쳤으면 이미지를 다시 만들어야 새 코드가 돌아요.', [
-          Btn('다시 빌드하고 시작', small: true, onPressed: _busy.contains(s.id) || widget.runner.stateOf(item) == ItemState.stopping ? null : () => _rebuild(control, s)),
+          Btn('다시 빌드하고 시작', small: true, onPressed: _busy.contains(s.id) || _dockerIsOff || widget.runner.stateOf(item) == ItemState.stopping ? null : () => _rebuild(control, s)),
         ]),
       ItemLogView(key: ValueKey(item), item: item, service: s, runner: widget.runner, logs: logs, launcher: widget.launcher, failure: _reasons[item] ?? _lastRunReason(item)),
       ?health,

@@ -121,6 +121,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
       endOutside: real ? orchestrator.endOutside : null,
       containsSelf: real ? orchestrator.containsSelf : null,
       dockerDown: real ? orchestrator.dockerDown : null,
+      dockerOff: real ? orchestrator.dockerOff : null,
       webPage: real ? servesWebPage : null,
       hasMobile: real ? orchestrator.hasMobile : null,
       deviceList: real ? orchestrator.deviceList : null,
