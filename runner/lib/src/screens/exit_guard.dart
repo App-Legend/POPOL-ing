@@ -7,7 +7,7 @@ import 'package:popoling_core/ui.dart';
 
 import 'item_status.dart';
 
-/// 앱을 닫을 때 실행 중인 항목이 있으면 [취소]·[모두 종료하고 닫기]를 묻는다(FR-12, 기획서 v1.4).
+/// 앱을 닫을 때 실행 중인 항목이 있으면 [취소]·[유지하고 종료]·[전체 종료]를 묻는다(FR-12, 기획서 v1.13).
 class ExitGuard extends StatefulWidget {
   const ExitGuard({
     super.key,
@@ -136,6 +136,8 @@ class _ExitDialogState extends State<_ExitDialog> {
       _list([for (final MapEntry(:key, :value) in byProject.entries) '$key — ${value.join(', ')}']),
       Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [
         Btn('취소', onPressed: () => _close(false)),
+        // 항목은 켜 둔 채 포폴링만 닫는다. 다시 열면 FR-11 이 켜져 있는 항목을 되찾는다.
+        Btn('유지하고 종료', onPressed: () => _close(true)),
         // Btn 은 자동 포커스를 받지 못한다. Enter 가 기본값이 되려면 포커스가 있어야 한다.
         FilledButton(
           autofocus: true,
@@ -145,7 +147,7 @@ class _ExitDialogState extends State<_ExitDialog> {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
           ),
-          child: const Text('모두 종료하고 닫기'),
+          child: const Text('전체 종료'),
         ),
       ]),
     ];
