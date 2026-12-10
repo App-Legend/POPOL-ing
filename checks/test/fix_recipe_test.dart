@@ -95,6 +95,95 @@ void main() {
     expect(f.command, isNotNull);
   });
 
+  group('#307 에서 더한 도구', () {
+    List<List<String>> run(String tool, FixOs os, [String? version]) =>
+        (fixFor(cli(tool, EnvStatus.notInstalled, version: version), os: os, has: all) as RunFix).commands;
+    List<String> winget(String id, [String? v]) => ['winget', 'install', '-e', '--id', id, if (v != null) ...['--version', v], ...accept];
+
+    test('버전 조건이 없으면 최신(ruby·php·dotnet 은 기본 버전)', () {
+      expect(run('dart', FixOs.windows), [winget('Google.DartSDK')]);
+      expect(run('pnpm', FixOs.windows), [winget('pnpm.pnpm')]);
+      expect(run('yarn', FixOs.windows), [winget('Yarn.Yarn')]);
+      expect(run('cargo', FixOs.windows), [winget('Rustlang.Rustup')]);
+      expect(run('ruby', FixOs.windows), [winget('RubyInstallerTeam.Ruby.3.4')]);
+      expect(run('php', FixOs.windows), [winget('PHP.PHP.8.4')]);
+      expect(run('dotnet', FixOs.windows), [winget('Microsoft.DotNet.SDK.10')]);
+      expect(run('dart', FixOs.macos), [['brew', 'install', 'dart-sdk']]);
+      expect(run('rustc', FixOs.macos), [['brew', 'install', 'rust']]);
+    });
+
+    test('범위에 최신이 맞으면 최신', () {
+      expect(run('dart', FixOs.windows, '>=3.5.0 <4.0.0'), [winget('Google.DartSDK')]);
+      expect(run('php', FixOs.windows, '>=8.1 <9'), [winget('PHP.PHP.8.4')]);
+    });
+
+    test('dotnet 은 범위여도 프로젝트의 주 버전(.NET 앱은 더 높은 주 버전에서 실행되지 않는다)', () {
+      expect(run('dotnet', FixOs.windows, '>=8'), [winget('Microsoft.DotNet.SDK.8')]);
+      expect(run('dotnet', FixOs.windows, '>=8.0'), [winget('Microsoft.DotNet.SDK.8')]);
+    });
+
+    test('Windows: 고정한 버전을 설치한다', () {
+      expect(run('dart', FixOs.windows, '=3.6.1'), [winget('Google.DartSDK', '3.6.1')]);
+      expect(run('pnpm', FixOs.windows, '=9'), [['npm', 'install', '-g', 'pnpm@9']]);
+      expect(run('yarn', FixOs.windows, '=1.22.19'), [['npm', 'install', '-g', 'yarn@1.22.19']]);
+      expect(run('ruby', FixOs.windows, '=3.2'), [winget('RubyInstallerTeam.Ruby.3.2')]);
+      expect(run('ruby', FixOs.windows, '=3.2.2'), [winget('RubyInstallerTeam.Ruby.3.2', '3.2.2-1')]);
+      expect(run('php', FixOs.windows, '=8.2'), [winget('PHP.PHP.8.2')]);
+      expect(run('dotnet', FixOs.windows, '=8'), [winget('Microsoft.DotNet.SDK.8')]);
+      expect(run('rustc', FixOs.windows, '=1.80'), [['rustup', 'toolchain', 'install', '1.80'], ['rustup', 'default', '1.80']]);
+    });
+
+    test('macOS: 이름@버전은 연결까지 하고, dart 는 Dart 팀 저장소를 더한다', () {
+      expect(run('ruby', FixOs.macos, '=3.2'), [['brew', 'install', 'ruby@3.2'], ['brew', 'link', '--overwrite', '--force', 'ruby@3.2']]);
+      expect(run('dotnet', FixOs.macos, '=8'), [['brew', 'install', 'dotnet@8'], ['brew', 'link', '--overwrite', '--force', 'dotnet@8']]);
+      expect(run('dart', FixOs.macos, '=3.5.4'), [
+        ['brew', 'tap', 'dart-lang/dart'],
+        ['brew', 'install', 'dart-lang/dart/dart@3.5.4'],
+        ['brew', 'link', '--overwrite', '--force', 'dart@3.5.4'],
+      ]);
+      expect(run('pnpm', FixOs.macos, '=9'), [['npm', 'install', '-g', 'pnpm@9']]);
+    });
+
+    test('설치할 수 없는 버전은 명령 없는 안내', () {
+      for (final (tool, os, version) in [
+        ('yarn', FixOs.windows, '=4.1.0'),
+        ('dart', FixOs.windows, '=3.0.0'),
+        ('dart', FixOs.macos, '=2.19.0'),
+        ('ruby', FixOs.macos, '=3.2.2'),
+        ('php', FixOs.windows, '<8'),
+      ]) {
+        final f = fixFor(cli(tool, EnvStatus.notInstalled, version: version), os: os, has: all) as GuideFix;
+        expect(f.lines, isEmpty, reason: '$tool $version');
+        expect(f.body, contains('직접'), reason: '$tool $version');
+      }
+    });
+
+    test('버전을 정했는데 npm·rustup 이 없으면 안내', () {
+      bool onlyWinget(String c) => c == 'winget';
+      expect((fixFor(cli('pnpm', EnvStatus.notInstalled, version: '=9'), os: FixOs.windows, has: onlyWinget) as GuideFix).title,
+          'Node.js(npm)가 필요해요');
+      final rust = fixFor(cli('rustc', EnvStatus.notInstalled, version: '=1.80'), os: FixOs.windows, has: onlyWinget) as GuideFix;
+      expect(rust.title, 'rustup이 필요해요');
+      expect(rust.command, winget('Rustlang.Rustup'));
+    });
+
+    test('이미 다른 버전이 있으면 여러 줄 명령도 모두 안내한다', () {
+      final f = fixFor(cli('ruby', EnvStatus.versionMismatch, version: '=3.2', found: '3.4.1'), os: FixOs.macos, has: all) as GuideFix;
+      expect(f.lines, hasLength(2));
+      final rust = fixFor(cli('rustc', EnvStatus.versionMismatch, version: '>=1.80', found: '1.70.0'), os: FixOs.windows, has: all)
+          as GuideFix;
+      expect(rust.command, ['rustup', 'update', 'stable']);
+    });
+
+    test('안내만 하는 도구', () {
+      for (final tool in ['flutter', 'gradle', 'mvn', 'composer', 'android', 'xcode']) {
+        expect(fixFor(cli(tool, EnvStatus.notInstalled), os: FixOs.macos, has: all), isNull, reason: tool);
+        expect(installGuideFor(tool)?.url, startsWith('https://'), reason: tool);
+      }
+      expect(installGuideFor('terraform'), isNull);
+    });
+  });
+
   test('명령을 한 줄로 보여 주기', () {
     expect(commandLine(['winget', 'install', '-e', '--id', 'Git.Git']), 'winget install -e --id Git.Git');
   });

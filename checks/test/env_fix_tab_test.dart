@@ -233,9 +233,27 @@ void main() {
     await pump(
         tester,
         tab(_ScriptedChecker({}, extra: [
+          const EnvCheckResult(requirement: CliRequirement('terraform'), status: EnvStatus.notInstalled),
+        ])));
+    expect(find.text('설치하기'), findsNothing);
+    expect(find.text('설치 안내'), findsNothing);
+    expect(find.text('직접 설치해 주세요'), findsOneWidget);
+  });
+
+  testWidgets('안내만 하는 도구는 [설치 안내]를 누르면 공식 주소를 보여 주고 아무것도 실행하지 않는다(#307)', (tester) async {
+    await pump(
+        tester,
+        tab(_ScriptedChecker({}, extra: [
           const EnvCheckResult(requirement: CliRequirement('flutter'), status: EnvStatus.notInstalled),
         ])));
     expect(find.text('설치하기'), findsNothing);
-    expect(find.text('직접 설치해 주세요'), findsOneWidget);
+    await tester.tap(find.text('설치 안내'));
+    await tester.pumpAndSettle();
+    expect(find.text('Flutter 설치 안내'), findsOneWidget);
+    expect(find.text('https://docs.flutter.dev/get-started/install'), findsOneWidget);
+    expect(find.text('주소 복사'), findsOneWidget);
+    await tester.tap(find.text('닫기'));
+    await tester.pumpAndSettle();
+    expect(ran, isEmpty);
   });
 }

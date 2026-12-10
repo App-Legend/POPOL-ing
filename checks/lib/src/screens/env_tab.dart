@@ -641,7 +641,23 @@ class _EnvTabState extends State<EnvTab> {
     final noteText = note == null ? null : Text(note, style: TextStyle(fontSize: 12, color: C.bad.$2));
     if (!fixable) return [?noteText];
     final known = fixFor(t, os: widget.fixOs ?? currentFixOs, has: (_) => true) != null;
-    if (!known) return [const Text('직접 설치해 주세요', style: TextStyle(fontSize: 12, color: C.muted))];
+    if (!known) {
+      final guide = installGuideFor(tool);
+      if (guide == null) return [const Text('직접 설치해 주세요', style: TextStyle(fontSize: 12, color: C.muted))];
+      return [
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Btn('설치 안내',
+              icon: Icons.help_outline_rounded,
+              small: true,
+              onPressed: _loading
+                  ? null
+                  : () async {
+                      if (await showFixGuide(context, guide) && mounted) await _recheck();
+                    }),
+        ),
+      ];
+    }
     final install = t.status == EnvStatus.notInstalled;
     return [
       ?noteText,
