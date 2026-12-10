@@ -484,6 +484,25 @@ void main() {
       expect(await logs.tail(const ItemRef(projectId: 'my-team-project', serviceId: 'api')), isNotEmpty, reason: '파일은 그대로');
     });
 
+    testWidgets('로그: 위로 올리면 자동 스크롤이 꺼지고, 맨 아래로 내려오면 다시 켜진다', (tester) async {
+      final logs = _FakeLogs({'api': [for (var i = 0; i < 60; i++) '2026-11-24T10:00:${(i % 60).toString().padLeft(2, '0')}.000 out | 줄 $i']});
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), logs: logs));
+      await tester.tap(find.byKey(const ValueKey('flow-api')));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('자동 스크롤 켜짐'), findsOneWidget);
+
+      final line = find.textContaining('줄 59', findRichText: true);
+      await tester.drag(line, const Offset(0, 200)); // 손가락을 내리면 위쪽 줄이 보인다
+      await tester.pump();
+      expect(find.text('자동 스크롤 꺼짐'), findsOneWidget);
+
+      await tester.drag(find.descendant(of: find.byType(SelectionArea), matching: find.byType(Scrollable)).first, const Offset(0, -2000));
+      await tester.pump();
+      expect(find.text('자동 스크롤 켜짐'), findsOneWidget);
+    });
+
     testWidgets('실행 중이면 사각형 정지 아이콘, 아니면 재생 아이콘', (tester) async {
       final runner = FakeOrchestrator(projects);
       await pumpScreen(tester, dashboard(runner));

@@ -463,7 +463,7 @@ class _EnvTabState extends State<EnvTab> {
       child: _ports.isEmpty
           ? _note('확인할 포트가 없어요.')
           : SimpleTable(
-              minWidth: 760,
+              minWidth: 600,
               columns: const ['상태', '포트', '쓰는 항목', '지금 쓰는 곳'],
               rows: [
                 for (final r in _ports)
@@ -560,7 +560,7 @@ class _EnvTabState extends State<EnvTab> {
           : tools == null || tools.isEmpty
               ? _note('필요한 도구가 적혀 있지 않아요.')
               : SimpleTable(
-                  minWidth: 760,
+                  minWidth: 600,
                   columns: const ['도구', '필요 버전', '이 컴퓨터', '결과', '설치 위치'],
                   rows: [
                     for (final t in tools)

@@ -42,7 +42,7 @@ const _reasons = {
   CiUnavailableReason.notGitHub: 'GitHub 저장소가 아니라 CI 결과를 볼 수 없어요',
   CiUnavailableReason.loggedOut: 'PR의 CI 결과를 보려면 GitHub를 연동해 주세요',
   CiUnavailableReason.noAccess: '이 저장소의 PR을 볼 수 없어요. GitHub를 다시 연동해 주세요',
-  CiUnavailableReason.offline: '인터넷에 연결되지 않아 CI 결과를 읽지 못했어요',
+  CiUnavailableReason.offline: offlineText,
   CiUnavailableReason.rateLimited: 'GitHub 요청 한도를 넘었어요. 잠시 뒤 오른쪽 위 새로고침을 눌러 주세요',
 };
 
@@ -314,7 +314,7 @@ class _CiPanelState extends State<CiPanel> {
   Widget _unavailable(CiUnavailableReason reason) {
     final needsLogin = reason == CiUnavailableReason.loggedOut || reason == CiUnavailableReason.noAccess;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [
-      Text(_reasons[reason]!, style: const TextStyle(fontSize: 14, color: C.text2)),
+      if (reason == CiUnavailableReason.offline) const OfflineNotice() else Text(_reasons[reason]!, style: const TextStyle(fontSize: 14, color: C.text2)),
       if (needsLogin && widget.ci.canLogin) Btn('GitHub 연동하기', primary: true, onPressed: _login),
       if (needsLogin && !widget.ci.canLogin) const Text(githubNotReady, style: TextStyle(fontSize: 13, color: C.muted)),
     ]);

@@ -142,6 +142,24 @@ void main() {
     expect(find.byTooltip('운동장 보기'), findsOneWidget);
   });
 
+  for (final w in [960.0, 1100.0, 1280.0, 1920.0]) {
+    testWidgets('폭 ${w.toInt()}에서 홈이 넘치지 않는다(격자·목록) (#226)', (tester) async {
+      await open(tester, width: w);
+      expect(tester.takeException(), isNull, reason: '격자');
+      await tester.tap(find.byTooltip('목록으로 보기'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '목록');
+    });
+  }
+
+  testWidgets('창 최소 폭(944)에서도 정렬이 필터 칩과 같은 줄에 있다 (#226)', (tester) async {
+    await open(tester, width: 944);
+    expect(tester.takeException(), isNull);
+    final chip = tester.getCenter(find.text('오래됨').first);
+    final sort = tester.getCenter(find.byKey(const Key('catalog-sort')));
+    expect((sort.dy - chip.dy).abs(), lessThan(10), reason: '정렬이 칩 아래 줄로 내려갔다');
+  });
+
   testWidgets('기본 창(1280)에서는 운동장이 펼쳐져 있다', (tester) async {
     await open(tester, width: 1280);
     expect(find.byTooltip('운동장 숨기기'), findsOneWidget);
@@ -297,6 +315,25 @@ void main() {
     expect(find.text('조건에 맞는 프로젝트가 없어요. 검색어나 필터를 바꿔 보세요.'), findsOneWidget);
   });
 
+  testWidgets('[오래됨]·[실행 중]을 눌렀는데 하나도 없으면 이유를 마스코트와 함께 알린다 (#226)', (tester) async {
+    await open(tester, runs: FakeRunInfoSource());
+    await tester.tap(find.text('오래됨').first);
+    await tester.pumpAndSettle();
+    expect(find.text('90일 넘게 실행하지 않은 프로젝트가 없어요'), findsOneWidget);
+    expect(find.byType(Mascot), findsOneWidget);
+    expect(find.text('조건에 맞는 프로젝트가 없어요. 검색어나 필터를 바꿔 보세요.'), findsNothing);
+
+    await tester.tap(find.text('실행 중').first);
+    await tester.pumpAndSettle();
+    expect(find.text('지금 실행 중인 프로젝트가 없어요'), findsOneWidget);
+    expect(find.byType(Mascot), findsOneWidget);
+  });
+
+  testWidgets('"내 프로젝트" 제목 아래에 오래됨 설명 문구가 없다 (#226)', (tester) async {
+    await open(tester);
+    expect(find.textContaining('90일 넘게 실행하지 않은 프로젝트는'), findsNothing);
+  });
+
   testWidgets('등록한 프로젝트가 없으면 추가 안내', (tester) async {
     final opened = await open(tester, projects: FakeProjectRepository(), runs: FakeRunInfoSource());
     expect(find.text('첫 프로젝트를 등록해 주세요'), findsOneWidget);
@@ -342,7 +379,7 @@ void main() {
 
   testWidgets('search by stack', (tester) async {
     await open(tester);
-    expect(find.widgetWithText(TextField, '이름·설명·기술로 찾기'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '이름·설명·기술로 찾기'), findsNothing, reason: '검색칸에 안내 글을 두지 않는다');
     await tester.enterText(find.byKey(const Key('catalog-search')), 'Python');
     await tester.pumpAndSettle();
     expect(shownCards(tester), ['algo-study']);

@@ -31,11 +31,14 @@ enum MascotPose {
 
 /// 둥근 네모 안에 캐릭터. [dark] 는 어두운 왼쪽 메뉴용 배경.
 class Mascot extends StatelessWidget {
-  const Mascot(this.pose, {super.key, this.size = 72, this.dark = false});
+  const Mascot(this.pose, {super.key, this.size = 72, this.dark = false, this.plain = false});
 
   final MascotPose pose;
   final double size;
   final bool dark;
+
+  /// true 면 둥근 배경 상자 없이 캐릭터만 그린다.
+  final bool plain;
 
   static Color _tint(MascotPose p) => switch (p) {
         MascotPose.running || MascotPose.running2 => const Color(0xFFE5F4EA),
@@ -47,11 +50,35 @@ class Mascot extends StatelessWidget {
       };
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => plain
+      ? Image.asset('assets/mascot/${pose.name}.png', package: 'popoling_core', width: size, height: size, filterQuality: FilterQuality.medium)
+      : Container(
         width: size,
         height: size,
         padding: EdgeInsets.all(size * 0.1),
         decoration: BoxDecoration(color: dark ? C.navActive : _tint(pose), borderRadius: BorderRadius.circular(size * 0.22)),
         child: Image.asset('assets/mascot/${pose.name}.png', package: 'popoling_core', filterQuality: FilterQuality.medium),
       );
+}
+
+/// 인터넷이 끊겨 못 하는 일의 안내 문구. 모든 화면이 같은 말을 쓴다.
+const offlineText = '인터넷 연결 확인해주세요.';
+
+/// 마스코트와 [offlineText]. [detail] 은 그 아래 덧붙이는 한 줄(예: 지금 보이는 값이 이전 확인 기준이라는 설명).
+class OfflineNotice extends StatelessWidget {
+  const OfflineNotice({super.key, this.detail, this.size = 56});
+
+  final String? detail;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, spacing: 10, children: [
+        Mascot(MascotPose.waving, size: size, plain: true),
+        Flexible(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text(offlineText, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+            if (detail != null) Text(detail!, style: const TextStyle(fontSize: 13)),
+          ]),
+        ),
+      ]);
 }
