@@ -46,6 +46,34 @@ void main() {
       expect(r.foundVersion, '17.0.9');
     });
 
+    test('java 8 은 1.8.0 이 아니라 8.0 으로 읽어 >=8 을 통과한다', () async {
+      final checker = SystemEnvChecker(resolve: _direct, run: (_, _) async => ProcessResult(0, 0, '', 'java version "1.8.0_381"\n'));
+      final [r] = await checker.check([const CliRequirement('java', version: '>=8')]);
+      expect(r.status, EnvStatus.passed);
+      expect(r.foundVersion, '8.0');
+    });
+
+    test('python 이 없고 python3 가 있으면 python3 로 점검한다', () async {
+      final calls = <String>[];
+      final checker = SystemEnvChecker(
+        resolve: (cli, args) => cli == 'python' ? null : [cli, ...args],
+        run: (exe, args) async {
+          calls.add(exe);
+          return ProcessResult(0, 0, 'Python 3.12.1\n', '');
+        },
+      );
+      final [r] = await checker.check([const CliRequirement('python', version: '>=3.10')]);
+      expect(calls, ['python3']);
+      expect(r.status, EnvStatus.passed);
+      expect(r.foundVersion, '3.12.1');
+    });
+
+    test('python 도 python3 도 없으면 설치 안 됨', () async {
+      final checker = SystemEnvChecker(resolve: (_, _) => null, run: (_, _) async => ProcessResult(0, 0, '', ''));
+      final [r] = await checker.check([const CliRequirement('python')]);
+      expect(r.status, EnvStatus.notInstalled);
+    });
+
     test('명령 이름에 셸이 해석할 글자가 있으면 실행하지 않고 점검 실패', () async {
       var ran = false;
       final checker = SystemEnvChecker(resolve: _direct, run: (_, _) async => (ran = true, _ok('1.0.0')).$2);
