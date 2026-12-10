@@ -1294,16 +1294,19 @@ void main() {
       await tester.tap(find.descendant(of: find.byKey(const ValueKey('flow-web')), matching: find.byTooltip('시작')));
       await tester.pumpAndSettle();
       expect(find.text('포트 사용 중'), findsOneWidget);
-      expect(find.text('포트 5173 를 내 프로젝트 shop-clone / web 항목이 쓰고 있어요.'), findsOneWidget);
+      expect(find.text('web · 포트 5173 · shop-clone 프로젝트에서 사용 중'), findsOneWidget);
+      expect(find.text('그 프로젝트로 이동'), findsOneWidget);
 
-      await tester.tap(find.text('shop-clone / web 중지'));
+      await tester.tap(find.text('중지하고 web 시작'));
       await tester.pumpAndSettle();
       expect(find.text('다른 프로젝트의 shop-clone / web을 중지할까요?'), findsOneWidget);
       expect(runner.stopped, isEmpty, reason: '확인하기 전에는 멈추지 않는다');
+      runner.busyAfterEnd = false;
       await tester.tap(find.widgetWithText(FilledButton, '중지'));
       await tester.pumpAndSettle();
       expect(runner.stopped, [_shopWeb]);
-      expect(find.text('shop-clone / web 중지'), findsNothing);
+      expect(runner.starts, 2, reason: '주인을 멈추면 바로 시작한다');
+      expect(find.text('중지하고 web 시작'), findsNothing);
     });
 
     testWidgets('외부 프로그램이 포트를 쓰면 확인 창을 거쳐 종료하고 시작한다 (AT-03)', (tester) async {
@@ -1312,7 +1315,7 @@ void main() {
       await pumpScreen(tester, dashboard(runner, ports: ports));
       await tester.tap(find.descendant(of: find.byKey(const ValueKey('flow-web')), matching: find.byTooltip('시작')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('/ web 중지'), findsNothing);
+      expect(find.textContaining('중지하고'), findsNothing);
       expect(find.text('포트 5173 를 다른 프로그램 java (PID 99)이 쓰고 있어요.'), findsOneWidget);
 
       await tester.tap(find.text('java (PID 99) 종료하고 web 시작'));

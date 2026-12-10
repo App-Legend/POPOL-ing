@@ -475,7 +475,8 @@ services:
     test('시작이 잘 되면 env_file 을 알아내려고 compose 설정을 더 읽지 않는다', () async {
       final p = await secretProject({'docker/.env': 'DB_PASSWORD=hunter22\n'});
       await launcher.start(p.id, sub);
-      expect(docker.calls.where((c) => c.contains('--no-env-resolution')), isEmpty);
+      // 볼륨 이름을 터미널과 맞추려고 읽는 한 번(volume_override)만 있고, env_file 용으로 더 읽지 않는다
+      expect(docker.calls.where((c) => c.contains('--no-env-resolution')), hasLength(1));
     });
 
     test('로그 줄의 .env 값도 가린다(compose 폴더 .env 와 env_file)', () async {

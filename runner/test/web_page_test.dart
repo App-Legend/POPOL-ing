@@ -21,6 +21,17 @@ void main() {
     expect(await check(404, ContentType.html), false, reason: 'API 서버의 오류 화면');
   });
 
+  test('HTTP 가 아닌 답은 연달아 3번일 때만 웹 화면이 아니라고 본다(한 번은 뜨는 도중일 수 있다)', () async {
+    final server = await ServerSocket.bind('localhost', 0);
+    server.listen((s) => s
+      ..write('not http\r\n\r\n')
+      ..close());
+    addTearDown(server.close);
+    expect(await servesWebPage(server.port), isNull);
+    expect(await servesWebPage(server.port), isNull);
+    expect(await servesWebPage(server.port), false);
+  });
+
   test('브라우저로는 https 와 이 컴퓨터의 http 만 연다', () {
     expect(canOpen(Uri.parse('http://localhost:5173')), true);
     expect(canOpen(Uri.parse('https://github.com')), true);

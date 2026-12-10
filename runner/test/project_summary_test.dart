@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
-import 'package:popoling_runner/src/screens/project_summary.dart';
 
 void main() {
   test('일부 실패', () => expect(projectSummary([ItemState.ready, ItemState.ready, ItemState.failed, ItemState.connected]).label, '일부 실패 · 3/4'));

@@ -64,21 +64,25 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   /// 프로젝트마다 고른(또는 지난번에 쓴) 기기. 앱을 켜 둔 동안만 기억한다.
   final _selected = <String, MobileTarget>{};
 
-  /// 기기를 골라야 하는 모바일 앱이 있는 프로젝트인가. 폴더만 보고 바로 답한다.
-  Future<bool> hasMobile(String projectId) async {
-    if (mobile == null) return false;
+  /// 기기를 골라야 하는 모바일 앱의 작업 폴더들. 폴더만 보고 바로 답한다.
+  Future<List<String>> _mobileFolders(String projectId) async {
+    if (mobile == null) return const [];
     final project = await _project(projectId, checkConfig: false);
-    return _services(project).whereType<ProcessService>().any((s) {
-      final cwd = _inside(project.folderPath, s.cwd);
-      return cwd != null && FlutterDevices.applies(s.command, cwd);
-    });
+    return [
+      for (final s in _services(project).whereType<ProcessService>())
+        if (_inside(project.folderPath, s.cwd) case final cwd? when FlutterDevices.applies(s.command, cwd)) cwd,
+    ];
   }
+
+  /// 기기를 골라야 하는 모바일 앱이 있는 프로젝트인가.
+  Future<bool> hasMobile(String projectId) async => (await _mobileFolders(projectId)).isNotEmpty;
 
   /// 실행 버튼 옆 드롭다운에 보일 기기 목록. `flutter devices` 를 불러 몇 초 걸린다. 모바일 앱이 없으면 null.
   Future<({List<MobileTarget> targets, MobileTarget? selected})?> deviceList(String projectId) async {
     final devices = mobile;
-    if (devices == null || !await hasMobile(projectId)) return null;
-    final targets = await devices.targets();
+    final folders = await _mobileFolders(projectId);
+    if (devices == null || folders.isEmpty) return null;
+    final targets = await devices.targets(desktop: folders.any(FlutterDevices.hasDesktop), web: folders.any(FlutterDevices.hasWeb));
     return (targets: targets, selected: FlutterDevices.again(_selected[projectId], targets) ?? targets.firstOrNull);
   }
 
@@ -554,6 +558,12 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
           if (stateOf(item) == ItemState.stopped && await _composeLeftUp(project.id, s)) {
             _launched[item] = s;
             _set(item, ItemState.running);
+            // 프로세스 항목(_adopt)처럼 준비까지 확인한다. 지난 출력은 다시 볼 수 없으니 로그·없음 조건은 떠 있으면 준비로 본다
+            if (s.ready is LogReady || s.ready is NoneReady) {
+              _set(item, ItemState.ready);
+            } else {
+              unawaited(_waitTracked(item, s));
+            }
           }
         }
       }
@@ -938,6 +948,13 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
       return _fail(item, e.message, cause: const ImagePullFailed());
     } catch (e) {
       if (cancel.isCompleted) return _cancelled(item);
+      // Docker 항목이 포트 때문에 못 떴으면 글이 아니라 포트 충돌로 알린다. 그래야 포트 주인 항목으로 이동·중지하는 버튼이 뜬다.
+      // 이 항목 자신의 컨테이너는 주인으로 치지 않는다(`except`). 포트 주인을 모르면 아래의 이유 문장으로 간다.
+      if (service is ComposeService) {
+        if (await _busyPort(service.ports, except: item) case final busy? when busy.cause.owner != null) {
+          return _fail(item, busy.reason, cause: busy.cause);
+        }
+      }
       return _fail(item, switch (e) {
         PopolingException(:final message) => message,
         ProcessException(:final message) => '시작하지 못했어요: $message',
@@ -1055,7 +1072,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
       if (cancel.isCompleted) return _cancelled(item);
     }
 
-    final busy = await _busyPort(service);
+    final busy = await _busyPort(service.ports);
     if (cancel.isCompleted) return _cancelled(item);
     if (busy != null) return _fail(item, busy.reason, cause: busy.cause);
 
@@ -1097,7 +1114,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     String? note;
     if (mobile case final devices? when FlutterDevices.applies(command, cwd)) {
       _set(item, ItemState.starting, reason: '기기 확인 중');
-      final targets = await devices.targets();
+      final targets = await devices.targets(desktop: FlutterDevices.hasDesktop(cwd), web: FlutterDevices.hasWeb(cwd));
       if (cancel.isCompleted) return _cancelled(item);
       if (targets.isEmpty) return _fail(item, '연결된 휴대폰·에뮬레이터 없음 · Android Studio 에서 에뮬레이터 생성 필요');
       final target = FlutterDevices.again(_selected[project.id], targets) ?? targets.first;
@@ -1217,11 +1234,11 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
 
   /// 항목이 쓸 포트를 다른 프로그램이 쓰고 있으면 그 이유. 확인할 수 없으면 null(시작은 막지 않는다).
   /// 내가 띄운 다른 항목이 쓰고 있으면 그 항목을 알려 준다(AT-17).
-  Future<({String reason, PortBusy cause})?> _busyPort(ProcessService service) async {
-    for (final port in service.ports) {
+  Future<({String reason, PortBusy cause})?> _busyPort(List<int> servicePorts, {ItemRef? except}) async {
+    for (final port in servicePorts) {
       try {
         if (await ports().whoUses(port) case final PortInUse usage) {
-          if (await runtime().ownerOf(usage) case final owner?) {
+          if (await runtime().ownerOf(usage) case final owner? when owner != except) {
             return (reason: '포트 $port 를 $owner 항목이 쓰고 있어요.', cause: PortBusy(usage, owner: owner));
           }
           final PortInUse(:processName, :pid) = usage;
