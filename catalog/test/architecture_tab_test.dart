@@ -89,8 +89,9 @@ void main() {
     final db = t.getTopLeft(_box('db:MySQL')).dx;
     expect(front < back && back < db, isTrue);
     expect(find.descendant(of: _box('part:frontend'), matching: find.text('React')), findsOneWidget);
-    // 사용자 → web, web → api(dependsOn), api → mysql(근거: backend/build.gradle 의 드라이버)
-    expect(find.textContaining('화살표 3개'), findsOneWidget);
+    // 머리줄에는 분석 날짜만. 화살표 수·안내 문장은 두지 않는다
+    expect(find.text('12월 2일 09:30 분석'), findsOneWidget);
+    expect(find.textContaining('화살표'), findsNothing);
   });
 
   testWidgets('사용자 시작점, 묶음(내 컴퓨터·Docker), 연결 방식 라벨, 기술 로고를 그린다', (t) async {
@@ -300,5 +301,88 @@ void main() {
       expect(_box('part:backend'), findsOneWidget);
       expect(find.text('구조를 파악하고 있어요'), findsNothing);
     });
+  });
+
+  testWidgets('CI/CD: 배포 대상 상자, 부분 상자의 CI·배포 표시, 구조도 아래 목록, 줄을 누르면 근거', (t) async {
+    final env = _Env(
+      analysis: ProjectAnalysis(
+        parts: _analysis.parts,
+        databases: _analysis.databases,
+        pipelines: const [
+          Pipeline(
+            name: 'CI Backend',
+            file: '.github/workflows/ci-backend.yml',
+            kind: PipelineKind.ci,
+            triggers: ['PR 때', 'push 때'],
+            partPaths: ['backend'],
+            evidence: [Evidence(path: '.github/workflows/ci-backend.yml', detail: '12줄 paths: backend')],
+          ),
+          Pipeline(
+            name: 'CD Backend',
+            file: '.github/workflows/cd-backend.yml',
+            kind: PipelineKind.deploy,
+            triggers: ['수동 실행'],
+            partPaths: ['backend'],
+            targets: [FoundThing(name: 'AWS EC2 (SSH)', evidence: [Evidence(path: '.github/workflows/cd-backend.yml', detail: '99줄 aws ec2')])],
+          ),
+        ],
+        analyzedAt: DateTime(2026, 12, 10),
+      ),
+    );
+    await _pump(t, env.app());
+
+    expect(_box('deploy:AWS EC2 (SSH)'), findsOneWidget);
+    expect(find.descendant(of: _box('deploy:AWS EC2 (SSH)'), matching: find.text('배포 대상')), findsOneWidget);
+    expect(find.descendant(of: _box('part:backend'), matching: find.text('CI')), findsOneWidget);
+    expect(find.descendant(of: _box('part:backend'), matching: find.text('배포')), findsOneWidget);
+    expect(find.descendant(of: _box('part:frontend'), matching: find.text('CI')), findsNothing);
+
+    final list = find.byKey(const Key('pipeline-list'));
+    expect(t.getTopLeft(list).dy > t.getBottomLeft(_box('part:backend')).dy, isTrue, reason: '구조도 아래');
+    expect(find.descendant(of: list, matching: find.text('CI/CD · GitHub Actions 2개')), findsOneWidget);
+    expect(find.descendant(of: list, matching: find.text('backend → AWS EC2 (SSH)')), findsOneWidget);
+    expect(find.text('99줄 aws ec2'), findsNothing);
+    await t.tap(find.byKey(const ValueKey('pipeline-.github/workflows/cd-backend.yml')));
+    await t.pumpAndSettle();
+    expect(find.text('99줄 aws ec2'), findsOneWidget);
+
+    // 부분 상자를 누르면 근거 창에 배포 화살표와 워크플로 이름
+    await t.tap(_box('part:backend'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('backend → AWS EC2 (SSH) · 배포'), findsOneWidget);
+    expect(find.text('CI/CD: CI Backend, CD Backend'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('워크플로가 없으면 CI/CD 목록을 두지 않는다', (t) async {
+    final env = _Env(analysis: _analysis);
+    await _pump(t, env.app());
+    expect(find.byKey(const Key('pipeline-list')), findsNothing);
+  });
+
+  testWidgets('CI/CD 목록은 좁은 창(960px)에서도 넘치지 않는다', (t) async {
+    final env = _Env(
+      analysis: ProjectAnalysis(
+        parts: _analysis.parts,
+        pipelines: const [
+          Pipeline(
+            name: 'Build, test and deploy the whole monorepo to production',
+            file: '.github/workflows/a-very-long-workflow-file-name-for-everything.yml',
+            kind: PipelineKind.deploy,
+            triggers: ['PR 때', 'push 때', '수동 실행', '정해진 시간마다'],
+            partPaths: ['frontend', 'backend'],
+            targets: [FoundThing(name: 'Vercel'), FoundThing(name: '컨테이너 레지스트리')],
+          ),
+        ],
+        analyzedAt: DateTime(2026, 12, 10),
+      ),
+    );
+    t.view.physicalSize = const Size(960, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(env.app());
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(find.byKey(const Key('pipeline-list')), findsOneWidget);
   });
 }

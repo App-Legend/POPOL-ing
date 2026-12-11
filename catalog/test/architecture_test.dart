@@ -163,8 +163,10 @@ void main() {
       expect(d.boxes.where((b) => b.kind != ArchKind.user).length, 6, reason: '분석 상자 4개 + 못 알아본 항목 2개');
       final docs = d.boxes.singleWhere((b) => b.id == 'svc:docs');
       expect((docs.kind, docs.column, docs.title, docs.place), (ArchKind.part, ArchColumn.server, 'docs', ArchPlace.local));
-      expect(docs.path, 'docs');
-      expect(docs.serviceIds, ['docs']);
+      expect(docs.path, 'docs');
+
+      expect(docs.serviceIds, ['docs']);
+
       expect(docs.ports, [4000]);
       expect(docs.evidence.single.path, 'popoling.yaml');
       final storage = d.boxes.singleWhere((b) => b.id == 'svc:storage');
@@ -195,7 +197,8 @@ void main() {
       );
       final d = buildArchitecture(a, null);
       final api = d.boxes.singleWhere((b) => b.id == 'svc:api');
-      expect(api.serviceIds, isEmpty, reason: '실행 중이라는 표시를 하지 않는다');
+      expect(api.serviceIds, isEmpty, reason: '실행 중이라는 표시를 하지 않는다');
+
       expect(api.ports, isEmpty);
       expect(api.evidence.single.path, '등록 분석 초안');
     });
@@ -440,5 +443,64 @@ void main() {
     final empty = buildArchitecture(ProjectAnalysis(analyzedAt: _at), null);
     expect(empty.boxes, isEmpty);
     expect(empty.arrows, isEmpty);
+  });
+
+  group('CI/CD (배포 대상 상자·배포 점선 화살표)', () {
+    const cd = Pipeline(
+      name: 'CD Backend',
+      file: '.github/workflows/cd.yml',
+      kind: PipelineKind.deploy,
+      partPaths: ['backend'],
+      targets: [FoundThing(name: 'AWS EC2 (SSH)', evidence: [Evidence(path: '.github/workflows/cd.yml', detail: '9줄 aws ec2')])],
+    );
+    const ci = Pipeline(name: 'CI Front', file: '.github/workflows/ci.yml', kind: PipelineKind.ci, partPaths: ['./frontend/']);
+
+    ProjectAnalysis withPipelines(List<Pipeline> ps, {List<FoundThing>? externals}) => ProjectAnalysis(
+          parts: _shop.parts,
+          databases: _shop.databases,
+          externals: externals ?? const [],
+          pipelines: ps,
+          analyzedAt: _at,
+        );
+
+    test('배포 대상은 클라우드 줄 상자, 이은 부분 → 대상은 배포 화살표', () {
+      final d = buildArchitecture(withPipelines([cd, ci]), null);
+      final box = d.boxes.singleWhere((b) => b.id == 'deploy:AWS EC2 (SSH)');
+      expect(box.kind, ArchKind.deploy);
+      expect(box.column, ArchColumn.data);
+      expect(box.place, ArchPlace.cloud);
+      expect(box.evidence.single.detail, '9줄 aws ec2');
+      final a = d.arrows.singleWhere((a) => a.to == box.id);
+      expect((a.from, a.why, a.label), ('part:backend', ArrowWhy.deploy, '배포'));
+    });
+
+    test('부분 상자에 CI·배포 표시를 단다 (./frontend/ 도 frontend)', () {
+      final d = buildArchitecture(withPipelines([cd, ci]), null);
+      expect(d.boxes.singleWhere((b) => b.id == 'part:backend').badges, ['배포']);
+      expect(d.boxes.singleWhere((b) => b.id == 'part:frontend').badges, ['CI']);
+    });
+
+    test('부분에 이어지지 않은 배포는 상자만 두고 화살표는 긋지 않는다', () {
+      const loose = Pipeline(name: 'Deploy', file: 'd.yml', kind: PipelineKind.deploy, targets: [FoundThing(name: 'Vercel')]);
+      final d = buildArchitecture(withPipelines([loose]), null);
+      expect(d.boxes.map((b) => b.id), contains('deploy:Vercel'));
+      expect(d.arrows.where((a) => a.why == ArrowWhy.deploy), isEmpty);
+    });
+
+    test('외부 연결로도 찾은 같은 대상(AWS)은 상자 하나에 근거를 모은다', () {
+      final d = buildArchitecture(
+        withPipelines([cd], externals: const [FoundThing(name: 'AWS', evidence: [Evidence(path: '.env.example', detail: 'AWS_REGION')])]),
+        null,
+      );
+      expect(d.boxes.where((b) => b.title.startsWith('AWS')).map((b) => b.id), ['ext:AWS']);
+      expect(d.boxes.singleWhere((b) => b.id == 'ext:AWS').evidence.map((e) => e.detail), ['AWS_REGION', '9줄 aws ec2']);
+      expect(d.arrows.singleWhere((a) => a.to == 'ext:AWS').why, ArrowWhy.deploy);
+    });
+
+    test('CI 워크플로만 있으면 배포 상자도 배포 화살표도 없다', () {
+      final d = buildArchitecture(withPipelines([ci]), null);
+      expect(d.boxes.where((b) => b.kind == ArchKind.deploy), isEmpty);
+      expect(d.arrows.where((a) => a.why == ArrowWhy.deploy), isEmpty);
+    });
   });
 }

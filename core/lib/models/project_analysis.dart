@@ -83,6 +83,62 @@ class ApiRoute {
       ApiRoute(method: m['method'] as String, path: m['path'] as String, evidence: Evidence.fromMap((m['evidence'] as Map).cast<String, Object?>()));
 }
 
+/// 워크플로의 종류. 배포 환경(`environment:`)이나 배포 단서가 있으면 [deploy].
+enum PipelineKind { ci, deploy }
+
+/// GitHub Actions 워크플로 하나(FR-23 CI/CD, 설계 `docs/superpowers/specs/2026-12-10-architecture-cicd-design.md`).
+/// 시크릿·변수(`${{ secrets.* }}`·`${{ vars.* }}`)는 이름도 값도 담지 않는다. 배포 주소도 담지 않는다.
+class Pipeline {
+  const Pipeline({
+    required this.name,
+    required this.file,
+    required this.kind,
+    this.triggers = const [],
+    this.partPaths = const [],
+    this.targets = const [],
+    this.evidence = const [],
+  });
+
+  /// 워크플로 이름(`name:`). 없으면 파일 이름.
+  final String name;
+
+  /// 워크플로 파일. 예: `.github/workflows/ci-backend.yml`
+  final String file;
+  final PipelineKind kind;
+
+  /// 실행 조건을 사람 말로. 예: `['PR 때', 'push 때']`, `['수동 실행']`
+  final List<String> triggers;
+
+  /// 이 워크플로가 다루는 부분 폴더([ProjectPart.path]). 근거가 없으면 빈 목록(저장소 전체).
+  final List<String> partPaths;
+
+  /// 배포 대상. 예: `AWS EC2 (SSH)` 와 그 근거. CI 면 빈 목록.
+  final List<FoundThing> targets;
+
+  /// 종류·이은 폴더를 정한 근거.
+  final List<Evidence> evidence;
+
+  Map<String, Object?> toMap() => {
+        'name': name,
+        'file': file,
+        'kind': kind.name,
+        if (triggers.isNotEmpty) 'triggers': triggers,
+        if (partPaths.isNotEmpty) 'partPaths': partPaths,
+        if (targets.isNotEmpty) 'targets': [for (final t in targets) t.toMap()],
+        if (evidence.isNotEmpty) 'evidence': [for (final e in evidence) e.toMap()],
+      };
+
+  factory Pipeline.fromMap(Map<String, Object?> m) => Pipeline(
+        name: m['name'] as String,
+        file: m['file'] as String,
+        kind: PipelineKind.values.asNameMap()[m['kind']] ?? PipelineKind.ci,
+        triggers: [...(m['triggers'] as List? ?? const []).cast<String>()],
+        partPaths: [...(m['partPaths'] as List? ?? const []).cast<String>()],
+        targets: [for (final t in m['targets'] as List? ?? const []) FoundThing.fromMap((t as Map).cast<String, Object?>())],
+        evidence: [for (final e in m['evidence'] as List? ?? const []) Evidence.fromMap((e as Map).cast<String, Object?>())],
+      );
+}
+
 /// 폴더 하나를 분석한 결과.
 /// 등록 분석이 만든 실행 항목 초안 중 설정 검증에 걸려 뺀 항목 하나(#315). 이름과 짧은 이유만 남긴다.
 class SkippedService {
@@ -111,6 +167,7 @@ class ProjectAnalysis {
     this.services = const [],
     this.skipped = const [],
     this.requires = const [],
+    this.pipelines = const [],
     this.sources = const {},
     required this.analyzedAt,
   });
@@ -134,6 +191,9 @@ class ProjectAnalysis {
 
   /// 환경 점검 대상 초안. 실행 항목에서 뽑는다([requirementsFor]). 확인 전에는 `popoling.yaml` 에 쓰지 않는다.
   final List<Requirement> requires;
+
+  /// GitHub Actions 워크플로(FR-23 CI/CD). 없으면 빈 목록. 12/10 이전에 저장한 분석에는 없다.
+  final List<Pipeline> pipelines;
   final Set<AnalysisSource> sources;
   final DateTime analyzedAt;
 
@@ -155,6 +215,7 @@ class ProjectAnalysis {
         'services': [for (final s in services) s.toMap()],
         if (skipped.isNotEmpty) 'skipped': [for (final s in skipped) s.toMap()],
         if (requires.isNotEmpty) 'requires': [for (final r in requires) r.toMap()],
+        if (pipelines.isNotEmpty) 'pipelines': [for (final p in pipelines) p.toMap()],
         'sources': [for (final s in sources) s.name],
         'analyzedAt': analyzedAt.toIso8601String(),
       };
@@ -175,6 +236,7 @@ class ProjectAnalysis {
       services: services.isEmpty ? const [] : ProjectConfig.fromMap({'version': ProjectConfig.supportedVersion, 'services': services}).services,
       skipped: [for (final x in maps('skipped')) SkippedService.fromMap(x)],
       requires: requires.isEmpty ? const [] : ProjectConfig.fromMap({'version': ProjectConfig.supportedVersion, 'requires': requires}).requires,
+      pipelines: [for (final x in maps('pipelines')) Pipeline.fromMap(x)],
       sources: {for (final s in m['sources'] as List? ?? const []) AnalysisSource.values.byName(s as String)},
       analyzedAt: DateTime.parse(m['analyzedAt'] as String),
     );

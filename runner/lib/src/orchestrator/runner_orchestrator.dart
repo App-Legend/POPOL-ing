@@ -349,6 +349,18 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     }
   }
 
+  /// 화면이 Docker 항목의 시작 스위치를 막으려고 묻는다(AT-08). 확인할 수 없으면 false.
+  Future<bool> dockerOff() => _dockerOff();
+
+  /// Docker 가 꺼져 있으면 Compose 항목은 시작하지 않는다. `시작 실패`가 아니라 `중지` 그대로 두고 이유만 돌려준다(AT-08).
+  Future<ItemResult?> _blockedByDocker(ItemRef item, ServiceConfig service) async {
+    if (service is! ComposeService) return null;
+    // 이미 켜졌거나 시작 중이면 막지 않는다. 켜진 항목은 `_up` 이 그대로 성공으로 돌려주고, 시작 중이면 같은 시작에 합쳐진다
+    if (_ups.containsKey(item) || const {ItemState.ready, ItemState.running, ItemState.connected}.contains(stateOf(item))) return null;
+    if (!await _dockerOff()) return null;
+    return ItemResult(item: item, outcome: ItemOutcome.skipped, reason: dockerBlockedNotes([service])[service.id]);
+  }
+
   StreamSubscription<List<Project>>? _listSub;
   var _known = <String>{};
 
@@ -841,7 +853,9 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
   @override
   Future<ItemResult> start(ItemRef item) async {
     final project = await _project(item.projectId);
-    return _fixLastRun(await _up(project, _service(project, item.serviceId)));
+    final service = _service(project, item.serviceId);
+    if (await _blockedByDocker(item, service) case final blocked?) return blocked;
+    return _fixLastRun(await _up(project, service));
   }
 
   /// 항목을 따로 켜서 성공했으면 마지막 전체 실행 기록의 그 항목도 성공으로 고친다.
@@ -865,6 +879,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     final project = await _project(item.projectId);
     final service = _service(project, item.serviceId);
     if (service is! ComposeService) return _fail(item, 'Docker 항목만 다시 빌드할 수 있어요.');
+    if (await _blockedByDocker(item, service) case final blocked?) return blocked;
     return _fixLastRun(await _up(project, service, rebuild: true));
   }
 

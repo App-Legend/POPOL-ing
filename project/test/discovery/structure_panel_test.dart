@@ -61,6 +61,39 @@ void main() {
     expect(find.textContaining('API 2개 · 근거 backend/openapi.yaml'), findsOneWidget);
   });
 
+  testWidgets('CI/CD: 워크플로마다 종류·이름·실행 조건·이은 폴더 → 배포 대상·근거 파일', (t) async {
+    await store.save(
+      p.id,
+      ProjectAnalysis(
+        parts: at38.parts,
+        pipelines: const [
+          Pipeline(name: 'CI Front', file: '.github/workflows/ci.yml', kind: PipelineKind.ci, triggers: ['PR 때', 'push 때'], partPaths: ['frontend']),
+          Pipeline(
+            name: 'CD Backend',
+            file: '.github/workflows/cd.yml',
+            kind: PipelineKind.deploy,
+            triggers: ['수동 실행'],
+            partPaths: ['backend'],
+            targets: [FoundThing(name: 'AWS EC2 (SSH)')],
+          ),
+          Pipeline(name: 'Lint', file: '.github/workflows/lint.yml', kind: PipelineKind.ci),
+        ],
+        analyzedAt: DateTime(2026, 12, 10),
+      ),
+    );
+    await pump(t);
+    expect(find.text('CI/CD'), findsOneWidget);
+    expect(find.text('CI · CI Front · PR 때·push 때 · frontend · 근거 .github/workflows/ci.yml'), findsOneWidget);
+    expect(find.text('배포 · CD Backend · 수동 실행 · backend → AWS EC2 (SSH) · 근거 .github/workflows/cd.yml'), findsOneWidget);
+    expect(find.text('CI · Lint · 저장소 전체 · 근거 .github/workflows/lint.yml'), findsOneWidget);
+  });
+
+  testWidgets('CI/CD: 워크플로가 없으면(12/10 이전 분석 포함) 줄을 두지 않는다', (t) async {
+    await store.save(p.id, at38);
+    await pump(t);
+    expect(find.text('CI/CD'), findsNothing);
+  });
+
   testWidgets('12/09 AI 로 더 파악하는 동안 버튼 자리에 로딩이 보이고, 끝나면 버튼이 돌아온다', (t) async {
     await store.save(p.id, at38);
     final ai = _SlowAi();
