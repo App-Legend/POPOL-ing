@@ -12,9 +12,9 @@
 
 이름은 포트폴리오의 줄임말 '포폴'에 진행 중을 뜻하는 '-ing'를 붙인 것. 내 포트폴리오가 지금도 살아 있고 계속 쌓여 간다는 뜻.
 
-![최신 버전](https://img.shields.io/github/v/release/App-Legend/POPOL-ing?label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84)
-![macOS 받기](https://img.shields.io/badge/macOS-%EB%B0%9B%EA%B8%B0-000000?logo=apple&logoColor=white)
-![Windows 받기](https://img.shields.io/badge/Windows-%EB%B0%9B%EA%B8%B0-0078D4?logo=windows&logoColor=white)
+[![최신 버전](https://img.shields.io/github/v/release/App-Legend/POPOL-ing?label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84)](https://github.com/App-Legend/POPOL-ing/releases/latest)
+[![macOS 받기](https://img.shields.io/badge/macOS-%EB%B0%9B%EA%B8%B0-000000?logo=apple&logoColor=white)](https://github.com/App-Legend/POPOL-ing/releases/latest)
+[![Windows 받기](https://img.shields.io/badge/Windows-%EB%B0%9B%EA%B8%B0-0078D4?logo=windows&logoColor=white)](https://github.com/App-Legend/POPOL-ing/releases/latest)
 
 > **지금 상태:** 첫 버전(v0.9.0) 내려받기 가능. 개발 중이라 기능이 바뀔 수 있음(최종 발표 2026-12-17).
 
