@@ -64,7 +64,6 @@ enum _Filter {
 const _notSent = '.env처럼 비밀값만 담은 파일, API 키, node_modules·build 폴더, 고르지 않은 나머지 파일, 도구 설치 경로, 커밋 작성자 이름·이메일';
 const _sendNote = '코드 파일은 앱이 규칙으로 최대 5개까지 골라요. README·앱이 아는 실행 정보·최근 커밋 제목(30개까지)도 함께 보내요. 비밀값처럼 보이는 줄은 ●●●로 바꿔 보내요.';
 const _working = '보통 20초 안에 끝나요. 그동안 다른 일을 해도 돼요.';
-const _caution = 'AI 결과는 틀릴 수 있어요. 근거를 확인한 뒤 판단해 주세요.';
 
 class _CodeCheckScreenState extends State<CodeCheckScreen> {
   List<Project>? _projects;
@@ -73,10 +72,6 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
   String? _selected;
 
   /// 목록 높이를 오른쪽 상세와 맞추려고 잰다. 목록은 그 안에서 스크롤한다.
-  final _detailKey = GlobalKey();
-  final _panelKey = GlobalKey();
-  final _listKey = GlobalKey();
-  double? _listHeight;
   final _listScroll = ScrollController();
 
   /// 손으로 펴거나 접은 기준. 없으면 `위험`만 펴 둔다.
@@ -90,7 +85,14 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
   Future<List<CodeCheckFile>>? _files;
 
   /// 마지막으로 보낸 글. 답을 읽을 때 보낸 파일 목록을 같이 남긴다.
-  PreparedCheck? _sent;
+  /// 프로젝트마다 마지막으로 보낼 내용. 검사 중에 다른 프로젝트를 눌러도 답을 제 프로젝트 것으로 읽는다.
+  final _sentFor = <String, PreparedCheck>{};
+
+  /// 지금 AI 가 검사하고 있는 프로젝트. 다른 프로젝트를 눌러도 검사는 이어서 하고, 돌아오면 검사 중으로 보인다.
+  final _running = <String>{};
+
+  /// 지금 화면에 떠 있는 검사 카드가 직접 보낸 프로젝트. 다른 프로젝트를 누르면 비운다.
+  String? _sender;
 
   /// 기록을 지운 횟수. 검사 화면([AiRequestView])을 처음 상태로 다시 만드는 데 쓴다.
   var _cleared = 0;
@@ -121,6 +123,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
 
   void _select(String? id) {
     _selected = id;
+    _sender = null;
     _opened.clear();
     // 고를 때마다 새로 훑는다(그사이 파일이 바뀌었을 수 있어서). 보여 준 줄·보낼 파일은 같은 한 번의 결과다.
     if (id != null) widget.source?.forget(id);
@@ -140,7 +143,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
       secrets: [?await widget.keys.read(), ...await envValuesOf(widget.envSecrets, projectId)],
       hideLines: await source.hiddenLines(projectId),
     );
-    _sent = prepared;
+    _sentFor[projectId] = prepared;
     // 확인 창 미리보기 맨 위에 보낼 것과 가린 곳을 보여 준다(기획서 §9 "AI 검사 보내기 확인").
     return [
       '[보낼 파일 ${prepared.files.length}개] ${prepared.files.join(', ')}',
@@ -152,7 +155,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
   }
 
   Future<void> _saved(CodeCheckResult result) async {
-    setState(() => _results = {..._results, result.projectId: result});
+    if (mounted) setState(() => _results = {..._results, result.projectId: result});
     await widget.store.save(result);
   }
 
@@ -230,7 +233,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
         else
           Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 20, children: [
             SizedBox(width: 280, child: _list(projects)),
-            Expanded(child: KeyedSubtree(key: _detailKey, child: _detail(projects.firstWhere((p) => p.id == _selected, orElse: () => projects.first)))),
+            Expanded(child: _detail(projects.firstWhere((p) => p.id == _selected, orElse: () => projects.first))),
           ]),
       ],
     );
@@ -246,11 +249,9 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
         })
           p,
     ];
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _matchHeights();
-    });
+    // 왼쪽 목록은 창 높이로 정한 고정 높이다. 오른쪽 상세가 펼쳐지거나 접혀도 따라 변하지 않는다.
+    final listHeight = (MediaQuery.sizeOf(context).height - 320).clamp(300.0, 720.0);
     return Panel(
-      key: _panelKey,
       title: '프로젝트',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
         Wrap(spacing: 6, children: [
@@ -260,15 +261,13 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           const Text('조건에 맞는 프로젝트가 없어요.', style: TextStyle(fontSize: 13, color: C.muted))
         else
           SizedBox(
-            key: _listKey,
-            height: _listHeight,
+            height: listHeight,
             child: Scrollbar(
               controller: _listScroll,
               thumbVisibility: true,
               child: ListView.separated(
                 controller: _listScroll,
                 key: const Key('check-list'),
-                shrinkWrap: _listHeight == null,
                 padding: const EdgeInsets.only(right: 10),
                 itemCount: shown.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 8),
@@ -278,16 +277,6 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           ),
       ]),
     );
-  }
-
-  /// 왼쪽 목록 판의 아래 끝을 오른쪽 상세의 아래 끝에 맞춘다.
-  void _matchHeights() {
-    final detail = _detailKey.currentContext?.size?.height;
-    final panel = _panelKey.currentContext?.size?.height;
-    final list = _listKey.currentContext?.size?.height;
-    if (detail == null || panel == null || list == null) return;
-    final want = (detail - (panel - list)).clamp(160.0, double.infinity);
-    if (_listHeight == null || (want - _listHeight!).abs() > 1) setState(() => _listHeight = want);
   }
 
   Widget _row(Project p) {
@@ -352,10 +341,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
         ]),
       ),
       if (r != null) Text('${_when(r.at)} 검사', key: const Key('check-time'), style: const TextStyle(fontSize: 13, color: C.text2)),
-      if (r != null && !r.legacy) ...[
-        Text('보낸 것: ${r.sentLabel}', style: mono.copyWith(fontSize: 12, color: C.text2)),
-        const Text(_caution, style: muted),
-      ],
+      if (r != null && !r.legacy) Text('보낸 것: ${r.sentLabel}', style: mono.copyWith(fontSize: 12, color: C.text2)),
       // [검사 기록 지우기]는 왼쪽, [AI 검사 시작]·[다시 검사]는 오른쪽
       Row(crossAxisAlignment: CrossAxisAlignment.end, spacing: 16, children: [
         if (r != null) Btn('검사 기록 지우기', onPressed: () => _clear(p, r)),
@@ -364,21 +350,33 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
               ? const SizedBox.shrink()
               : FutureBuilder<List<CodeCheckFile>>(
                   future: _files,
-                  builder: (context, snap) => (snap.data?.isNotEmpty ?? false) ? _requestView(p, r) : const SizedBox.shrink(),
+                  builder: (context, snap) => (snap.data?.isNotEmpty ?? false) ? _startOrWait(p, r) : const SizedBox.shrink(),
                 ),
         ),
       ]),
     ]);
   }
 
+  /// 검사는 한 번에 한 프로젝트만. 다른 프로젝트를 검사하는 중이면 시작 버튼을 막고 무엇을 기다리는지 알린다.
+  Widget _startOrWait(Project p, CodeCheckResult? r) {
+    final other = _running.where((id) => id != p.id).firstOrNull;
+    if (other == null) return _requestView(p, r);
+    final name = _projects?.where((x) => x.id == other).firstOrNull?.name ?? '다른 프로젝트';
+    return Column(crossAxisAlignment: CrossAxisAlignment.end, spacing: 8, children: [
+      Text('$name 검사가 끝나면 검사할 수 있어요.', key: const Key('check-busy'), style: const TextStyle(fontSize: 13, color: C.text2)),
+      Btn(r == null || r.legacy ? 'AI 검사 시작' : '다시 검사', primary: true, onPressed: null),
+    ]);
+  }
+
   /// [AI 검사 시작] → 확인 창 → 검사 중 → 결과.
   Widget _requestView(Project p, CodeCheckResult? r) => AiRequestView<CodeCheckResult>(
-          key: ValueKey('check-${p.id}-$_cleared-$_keyEpoch'),
+          key: ValueKey('check-${p.id}-$_cleared-$_keyEpoch-${_running.contains(p.id) && _sender != p.id}'),
+          alreadyRunning: _running.contains(p.id) && _sender != p.id,
           client: widget.client,
           keys: widget.keys,
           requestName: 'AI 코드 점검',
           content: () => _content(p.id),
-          parse: (reply) => parseCodeCheck(reply, projectId: p.id, at: _now(), model: widget.client.modelName, sent: _sent!),
+          parse: (reply) => parseCodeCheck(reply, projectId: p.id, at: _now(), model: widget.client.modelName, sent: _sentFor[p.id]!),
           done: (context, result, again) => Align(alignment: Alignment.centerRight, child: Btn('다시 검사', onPressed: again)),
           startLabel: r == null || r.legacy ? 'AI 검사 시작' : '다시 검사',
           againLabel: r == null || r.legacy ? 'AI 검사 시작' : '다시 검사', // 저장된 결과가 없거나 예전 방식이면 다시가 아니라 처음 시작
@@ -389,6 +387,15 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           cancelLabel: '검사 취소',
           checkKey: widget.checkKey,
           warnMissingKeyOnStart: true,
+          keepAfterLeave: true,
+          onSent: () {
+            _running.add(p.id);
+            _sender = p.id;
+          },
+          onFinished: () {
+            _running.remove(p.id);
+            if (mounted) setState(() {});
+          },
           onDone: _saved,
         );
 
@@ -404,6 +411,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           spacing: 2,
           children: [
             Text(a.reason ?? a.question.text, style: const TextStyle(fontSize: 14, height: 1.5)),
+            Text('${a.question.ifFound == CheckLevel.danger ? '왜 위험한가요' : '왜 문제인가요'} · ${a.question.risk}', style: small),
             if (a.fix case final fix?) Text('고칠 방법 · $fix', style: small),
             Text('근거 · ${a.evidence.join(', ')}', style: evidenceStyle),
           ],
@@ -450,6 +458,8 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
               for (final a in found) answer(a),
               if (c.appChecks)
                 Text(findings.isEmpty ? '앱이 확인 · 아직 규칙 검사 결과가 없어요' : '앱이 확인 · ${findings.map((f) => f.text).join(' · ')}', style: small),
+              for (final f in findings)
+                if (f.level != CheckLevel.good && f.why != null) Text('${f.level == CheckLevel.danger ? '왜 위험한가요' : '왜 문제인가요'} · ${f.text} — ${f.why}', style: small),
               if (r != null && !fromAnswer && r.evidence.isNotEmpty) Text('근거 · ${r.evidence.join(', ')}', style: evidenceStyle),
               // 확인 못 함 상태면 이유가 이미 같은 말이라 개수 줄을 또 쓰지 않는다
               if (r != null && r.level != CheckLevel.unchecked && r.uncheckedCount > 0) Text('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 ${r.uncheckedCount}개', style: small),
