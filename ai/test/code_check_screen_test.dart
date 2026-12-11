@@ -266,7 +266,7 @@ void main() {
 
     await expand(tester, 'security');
     expect(find.descendant(of: security, matching: find.text('근거 · api/config.js:1')), findsNothing, reason: '다시 누르면 접힌다');
-    expect(tester.getTopLeft(btn('다시 검사')).dy, lessThan(tester.getTopLeft(security).dy), reason: '검사 버튼은 기준 목록 위');
+    expect(tester.getTopLeft(btn('다시 검사')).dy, greaterThan(tester.getBottomLeft(find.byKey(const ValueKey('criterion-commits'))).dy), reason: '검사 버튼은 맨 아래(12/11)');
     expect(tester.takeException(), isNull);
   });
 
@@ -300,6 +300,11 @@ void main() {
     final name = tester.getRect(find.text('my-team-project').last);
     expect(tester.getRect(open).left, greaterThan(name.right), reason: '이름 오른쪽');
     expect((tester.getRect(open).center.dy - name.center.dy).abs(), lessThan(4), reason: '이름과 같은 줄');
+    expect(tester.getRect(open).left - name.right, greaterThanOrEqualTo(12), reason: '이름과 조금 띄운다');
+    final again = tester.getRect(btn('다시 검사'));
+    expect(again.top, greaterThan(tester.getRect(find.byKey(const Key('check-time'))).bottom), reason: '[다시 검사]는 맨 아래');
+    expect(again.left, greaterThan(tester.getRect(btn('검사 기록 지우기')).right), reason: '[검사 기록 지우기] 오른쪽');
+    expect((again.center.dy - tester.getRect(btn('검사 기록 지우기')).center.dy).abs(), lessThan(4), reason: '같은 줄');
     expect(btn('프로젝트 열기'), findsNothing, reason: '아래쪽 [프로젝트 열기] 버튼은 없앤다');
     final detail = find.ancestor(of: open, matching: find.byType(Column)).first;
     await expand(tester, 'security'); // 위험 카드 안 이유가 요약과 같은 글이라 접고 본다

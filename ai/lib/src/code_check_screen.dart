@@ -295,9 +295,10 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
     final r = _results[p.id];
     const muted = TextStyle(fontSize: 13, color: C.muted, height: 1.6);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: [
-      // 이름 오른쪽 ▶ 는 프로젝트 화면을 연다. 요약·개수 줄은 두지 않고 검사 시각은 기준 목록 아래에(12/11)
-      Row(spacing: 8, children: [
+      // 한 줄: 이름 · ▶(프로젝트 화면 열기). 요약·개수 줄은 두지 않고 검사 시각은 기준 목록 아래에(12/11)
+      Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
         Flexible(child: Text(p.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
+        const SizedBox(width: 14),
         IconButton(
           key: const Key('open-project'),
           tooltip: '프로젝트 열기',
@@ -306,7 +307,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           onPressed: () => Navigator.pushNamed(context, '/dashboard', arguments: p.id),
         ),
       ]),
-      // 검사 시작·진행·다시 검사는 기준 목록 위에 둔다(내리지 않고 바로 누르게, 12/11)
+      // 검사를 시작할 수 없는 까닭은 이름 줄 아래에 둔다
       if (widget.source == null)
         Notice(
           bg: C.headBg,
@@ -327,7 +328,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
                 iconColor: C.muted,
                 child: const Text('보낼 코드 파일을 찾지 못해 AI 검사를 할 수 없어요. 프로젝트 폴더가 그대로 있는지 확인해 주세요.', style: TextStyle(fontSize: 14, height: 1.6)),
               ),
-            _ => _requestView(p, r),
+            _ => const SizedBox.shrink(), // 시작·다시 검사는 맨 아래 오른쪽
           },
         ),
       FutureBuilder<Map<CheckCriterion, List<AppFinding>>>(
@@ -343,7 +344,18 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
         Text('보낸 것: ${r.sentLabel} · ${r.model}', style: mono.copyWith(fontSize: 12, color: C.text2)),
         const Text(_caution, style: muted),
       ],
-      if (r != null) Align(alignment: Alignment.centerLeft, child: Btn('검사 기록 지우기', onPressed: () => _clear(p, r))),
+      // 맨 아래 한 줄: [검사 기록 지우기]는 왼쪽, [AI 검사 시작]·[다시 검사](진행 중·오류도 이 자리)는 오른쪽(12/11)
+      Row(crossAxisAlignment: CrossAxisAlignment.end, spacing: 16, children: [
+        if (r != null) Btn('검사 기록 지우기', onPressed: () => _clear(p, r)),
+        Expanded(
+          child: widget.source == null
+              ? const SizedBox.shrink()
+              : FutureBuilder<List<CodeCheckFile>>(
+                  future: _files,
+                  builder: (context, snap) => (snap.data?.isNotEmpty ?? false) ? _requestView(p, r) : const SizedBox.shrink(),
+                ),
+        ),
+      ]),
     ]);
   }
 
