@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
@@ -9,7 +10,8 @@ import 'package:popoling_core/ui.dart';
 /// 로그 탭 아래 헬스체크(FR-10, 목업 v2 3번). [QaRunner] 계약만으로 그린다.
 ///
 /// 진짜 QaRunner 가 아직 없어 가짜면 "샘플" 라벨을 붙인다(가짜 결과가 진짜처럼 보이지 않게).
-/// [projects] 가 있으면 [검사할 주소 추가]로 popoling.yaml 의 checks 에 저장한다(#95).
+/// [projects] 가 있으면 [검사할 주소 추가]로 popoling.yaml 의 checks 에 저장하고(#95), 줄마다 [삭제]로 뺀다(#308).
+/// 표에는 지금 설정에 있는 검사만 보인다(지난 검사 기록에 남은 지운 검사는 숨긴다).
 class HealthSection extends StatefulWidget {
   const HealthSection({super.key, required this.projectId, required this.qa, this.projects, this.summary, this.recheck});
 
@@ -30,17 +32,59 @@ class HealthSection extends StatefulWidget {
 }
 
 class _HealthSectionState extends State<HealthSection> {
+  /// 마지막 검사 결과 그대로.
+  QaRun? _last;
+
+  /// 화면에 보이는 결과([_last] 에서 설정에 없는 검사를 뺀 것). [AI 요약]이 같은 객체인지로 바뀜을 알아서 필요할 때만 새로 만든다.
   QaRun? _run;
+
+  /// 지금 설정에 있는 검사 이름. 모르면(저장소 없음·설정을 못 읽음) null 이고 다 보인다.
+  Set<String>? _names;
+  StreamSubscription<List<Project>>? _watch;
   var _busy = false;
+  var _deleting = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
     widget.recheck?.addListener(_onRecheck);
+    _watch = widget.projects?.watchProjects().listen((all) {
+      final project = all.where((p) => p.id == widget.projectId).firstOrNull;
+      if (!mounted || project == null) return;
+      final names = project.config == null && project.configIssues.isNotEmpty
+          ? null
+          : {for (final c in project.config?.checks ?? const <CheckConfig>[]) c.name};
+      // 다른 프로젝트·설정이 바뀐 알림에는 결과를 새로 만들지 않는다. 새로 만들면 [AI 요약]이 처음으로 돌아간다.
+      if (setEquals(names, _names)) return;
+      setState(() {
+        _names = names;
+        _filter();
+      });
+    }, onError: (_) {});
     widget.qa.history(widget.projectId).then((h) {
-      if (mounted && _run == null && h.isNotEmpty) setState(() => _run = h.first);
+      if (mounted && _last == null && h.isNotEmpty) _show(h.first);
     }, onError: (_) {}); // 이력을 못 읽으면 빈 상태로 둔다
+  }
+
+  void _show(QaRun run) => setState(() {
+        _last = run;
+        _filter();
+      });
+
+  void _filter() {
+    final last = _last;
+    final names = _names;
+    if (last == null || names == null) {
+      _run = last;
+      return;
+    }
+    final kept = [for (final r in last.results) if (names.contains(r.name)) r];
+    _run = kept.length == last.results.length
+        ? last
+        : kept.isEmpty
+            ? null
+            : QaRun(projectId: last.projectId, startedAt: last.startedAt, trigger: last.trigger, results: kept);
   }
 
   void _onRecheck() {
@@ -50,6 +94,7 @@ class _HealthSectionState extends State<HealthSection> {
   @override
   void dispose() {
     widget.recheck?.removeListener(_onRecheck);
+    _watch?.cancel();
     super.dispose();
   }
 
@@ -60,11 +105,52 @@ class _HealthSectionState extends State<HealthSection> {
     });
     try {
       final run = await widget.qa.runChecks(widget.projectId);
-      if (mounted) setState(() => _run = run);
+      if (mounted) _show(run);
     } catch (_) {
       if (mounted) setState(() => _error = '헬스체크를 하지 못했어요');
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 검사 하나를 popoling.yaml 의 checks 에서 뺀다(#308). 확인 창을 거친다.
+  Future<void> _deleteCheck(String name) async {
+    final projects = widget.projects!;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => Dialog(
+        child: DialogBody('$name 검사를 삭제할까요?', [
+          const Text('popoling.yaml 의 checks 에서 이 검사만 빼요.', style: TextStyle(fontSize: 14, color: C.text2, height: 1.6)),
+          Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [
+            OutlinedButton(autofocus: true, onPressed: () => closeDialog(c, false), child: const Text('취소')),
+            FilledButton(onPressed: () => closeDialog(c, true), child: const Text('삭제')),
+          ]),
+        ]),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _deleting = true;
+      _error = null;
+    });
+    String? error;
+    try {
+      // 확인 창이 떠 있는 사이 설정이 바뀌었을 수 있어 지금 것을 읽는다.
+      final project = await projects.getProject(widget.projectId);
+      final config = project.config;
+      if (project.configIssues.isNotEmpty || config == null) {
+        error = '설정 파일(popoling.yaml)에 고칠 곳이 있어 삭제할 수 없어요. 설정 탭에서 먼저 확인해 주세요.';
+      } else {
+        await projects.updateProject(project.copyWith(config: config.copyWith(checks: [for (final c in config.checks) if (c.name != name) c])));
+      }
+    } catch (_) {
+      error = '검사를 삭제하지 못했어요';
+    }
+    if (mounted) {
+      setState(() {
+        _deleting = false;
+        _error = error;
+      });
     }
   }
 
@@ -114,15 +200,19 @@ class _HealthSectionState extends State<HealthSection> {
   @override
   Widget build(BuildContext context) {
     final run = _run;
+    final locked = _busy || _deleting;
     final failed = run?.results.where((r) => r.status == QaStatus.failed).length ?? 0;
     return Panel(
       title: '헬스체크',
-      titleAction: run == null ? null : (failed > 0 ? StatusChip('실패 $failed', C.bad) : const StatusChip('모두 통과', C.ok)),
+      // 검사는 하나씩 돌아 몇 초 걸릴 수 있다(Windows 는 닫힌 포트 하나에 2~3초). 지난 결과 칩 대신 도는 중임을 보인다.
+      titleAction: _busy
+          ? const StatusChip('검사 중…', C.warn, loading: true)
+          : run == null ? null : (failed > 0 ? StatusChip('실패 $failed', C.bad) : const StatusChip('모두 통과', C.ok)),
       subtitle: run == null ? '적어 둔 주소가 지금 응답하는지 확인해요' : '적어 둔 주소가 지금 응답하는지 확인해요 · ${_time(run.startedAt)}',
       actions: [
         if (widget.qa is FakeQaRunner) const StatusChip('샘플 · 진짜 검사 기능이 아직 없어요', C.idle, dot: false),
-        if (widget.projects != null) Btn('검사할 주소 추가', small: true, onPressed: _busy ? null : _addCheck),
-        Btn('다시 검사', small: true, onPressed: _busy ? null : _check),
+        if (widget.projects != null) Btn('검사할 주소 추가', small: true, onPressed: locked ? null : _addCheck),
+        Btn('다시 검사', small: true, onPressed: locked ? null : _check),
       ],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
         if (_error != null) Text(_error!, style: TextStyle(fontSize: 14, color: C.bad.$2)),
@@ -131,7 +221,7 @@ class _HealthSectionState extends State<HealthSection> {
         else
           SimpleTable(
             minWidth: 560,
-            columns: const ['결과', '검사', '응답', '걸린 시간', '검사 시각'],
+            columns: ['결과', '검사', '응답', '걸린 시간', '검사 시각', if (widget.projects != null) ''],
             rows: [
               for (final r in run.results)
                 [
@@ -150,12 +240,14 @@ class _HealthSectionState extends State<HealthSection> {
                         child: Btn('검사할 주소 추가',
                             key: ValueKey('fill-${r.name}'),
                             small: true,
-                            onPressed: _busy ? null : () => _addCheck(fillName: r.name)),
+                            onPressed: locked ? null : () => _addCheck(fillName: r.name)),
                       ),
                   ]),
                   Text(r.statusCode?.toString() ?? (r.status == QaStatus.failed ? '응답 없음' : '—')),
                   Text(r.elapsed == null ? '—' : '${r.elapsed!.inMilliseconds}ms'),
                   Text(r.status == QaStatus.needsSetup ? '—' : _clock(r.checkedAt)),
+                  if (widget.projects != null)
+                    Btn('삭제', key: ValueKey('delete-${r.name}'), small: true, onPressed: locked ? null : () => _deleteCheck(r.name)),
                 ],
             ],
           ),

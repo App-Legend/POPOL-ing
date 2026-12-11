@@ -296,7 +296,7 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
 
   /// 목록에서 바뀐 칸만 고친다(#251).
   ///
-  /// 항목마다 이름(`id`)이 있으면 이름으로 짝을 맞춰, 순서가 바뀌거나 항목이 늘어도
+  /// 항목마다 이름(`id`, 검사처럼 `id` 가 없으면 `name`)이 있으면 이름으로 짝을 맞춰, 순서가 바뀌거나 항목이 늘어도
   /// 남은 항목의 주석을 건드리지 않는다. 이름이 없거나 짝이 안 맞으면 칸마다 비교한다.
   static void _applyListChanges(YamlEditor doc, List<Object> path, List<Object?> before, List<Object?> after) {
     final beforeIds = _idsOf(before);
@@ -355,20 +355,21 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
     }
   }
 
-  /// 목록의 각 항목에서 이름(`id`)을 뽑는다. 이름이 하나라도 없으면 빈 목록.
+  /// 목록의 각 항목에서 이름(`id`·`name`)을 뽑는다. 이름이 없거나 겹치는 항목이 있으면 빈 목록.
   static Map<String, int> _idsOf(List<Object?> list) {
     final ids = <String, int>{};
     for (var i = 0; i < list.length; i++) {
       final id = _idOf(list[i]);
-      if (id == null) return const {};
+      if (id == null || ids.containsKey(id)) return const {};
       ids[id] = i;
     }
     return ids;
   }
 
   static String? _idOf(Object? item) {
-    if (item is Map && item['id'] is String && (item['id']! as String).isNotEmpty) return item['id'] as String;
-    return null;
+    if (item is! Map) return null;
+    final id = item['id'] ?? item['name']; // checks 는 id 없이 name 으로 구분한다(#308)
+    return id is String && id.isNotEmpty ? id : null;
   }
 
   static bool _hasKey(YamlEditor doc, List<Object> path, Object key) {

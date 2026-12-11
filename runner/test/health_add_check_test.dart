@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_core/fakes.dart';
@@ -12,6 +14,26 @@ Future<void> _pump(WidgetTester tester, Widget w) async {
   addTearDown(tester.view.reset);
   await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(child: w))));
   await tester.pumpAndSettle();
+}
+
+class _SaveFails extends FakeProjectRepository {
+  _SaveFails(Project p) : super(projects: [p]);
+
+  @override
+  Future<Project> updateProject(Project project) async => throw PopolingException('저장 실패');
+}
+
+/// 문을 열기 전까지 답하지 않는 느린 검사.
+class _SlowQa extends FakeQaRunner {
+  _SlowQa(super.projects);
+
+  Completer<void>? gate;
+
+  @override
+  Future<QaRun> runChecks(String projectId, {QaTrigger trigger = QaTrigger.manual}) async {
+    await (gate = Completer<void>()).future;
+    return super.runChecks(projectId, trigger: trigger);
+  }
 }
 
 void main() {
@@ -132,5 +154,135 @@ void main() {
 
     expect(find.byKey(const ValueKey('check-name')), findsNothing);
     expect(find.textContaining('popoling.yaml)에 고칠 곳이 있어'), findsOneWidget);
+  });
+
+  testWidgets('검사하는 동안 "검사 중…"을 보여 주고 끝나면 없앤다(주소를 추가한 뒤 검사할 때도)', (tester) async {
+    final qa = _SlowQa(projects);
+    await _pump(tester, HealthSection(projectId: _id, qa: qa, projects: projects));
+    expect(find.text('검사 중…'), findsNothing);
+
+    await tester.tap(find.text('다시 검사'));
+    await tester.pump();
+    expect(find.text('검사 중…'), findsOneWidget);
+    qa.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('검사 중…'), findsNothing);
+
+    await tester.tap(find.text('검사할 주소 추가').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('check-name')), '결제 API');
+    await tester.enterText(find.byKey(const ValueKey('check-url')), 'http://localhost:9000/health');
+    await tester.tap(find.text('저장'));
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 100)); // 창이 닫히고 저장이 끝날 때까지(돌아가는 표시 때문에 pumpAndSettle 은 안 된다)
+    }
+    expect(find.text('검사 중…'), findsOneWidget);
+    qa.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('검사 중…'), findsNothing);
+  });
+
+  group('검사 삭제 (#308)', () {
+    Future<void> tapDelete(WidgetTester tester, String name, String answer) async {
+      await tester.tap(find.byKey(ValueKey('delete-$name')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: find.byType(Dialog), matching: find.text(answer)));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('확인 창에서 [삭제]하면 그 검사만 설정과 표에서 빠진다', (tester) async {
+      await openAndCheck(tester);
+      final before = [for (final c in await checksOf(_id)) c.name];
+      await tapDelete(tester, 'API 헬스', '삭제');
+
+      expect([for (final c in await checksOf(_id)) c.name], before.where((n) => n != 'API 헬스'));
+      expect(find.byKey(const ValueKey('delete-API 헬스')), findsNothing);
+      expect(find.byKey(const ValueKey('delete-관리자 페이지')), findsOneWidget);
+    });
+
+    testWidgets('[취소]하면 아무것도 지우지 않는다', (tester) async {
+      await openAndCheck(tester);
+      await tapDelete(tester, 'API 헬스', '취소');
+
+      expect(await checksOf(_id), hasLength(3));
+      expect(find.byKey(const ValueKey('delete-API 헬스')), findsOneWidget);
+    });
+
+    testWidgets('지운 검사는 화면에 다시 들어와 마지막 검사 기록을 읽어도 안 보인다', (tester) async {
+      final qa = FakeQaRunner(projects);
+      await qa.runChecks(_id);
+      await _pump(tester, HealthSection(projectId: _id, qa: qa, projects: projects));
+      await tapDelete(tester, 'API 헬스', '삭제');
+
+      await _pump(tester, const SizedBox());
+      await _pump(tester, HealthSection(projectId: _id, qa: qa, projects: projects));
+      expect(find.text('API 헬스'), findsNothing);
+      expect(find.text('관리자 페이지'), findsOneWidget);
+    });
+
+    testWidgets('확인 창을 띄운 사이 다시 검사해도, 다른 곳에서 더한 검사는 지우지 않는다', (tester) async {
+      final recheck = ValueNotifier(0);
+      await _pump(tester, HealthSection(projectId: _id, qa: FakeQaRunner(projects), projects: projects, recheck: recheck));
+      await tester.tap(find.text('다시 검사'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('delete-API 헬스')));
+      await tester.pumpAndSettle();
+
+      final project = await projects.getProject(_id);
+      await projects.updateProject(project.copyWith(
+          config: project.config!.copyWith(checks: [...project.config!.checks, const CheckConfig(name: '새 검사', port: 1234)])));
+      recheck.value++;
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: find.byType(Dialog), matching: find.text('삭제')));
+      await tester.pumpAndSettle();
+
+      expect([for (final c in await checksOf(_id)) c.name], contains('새 검사'));
+      expect(find.text('API 헬스'), findsNothing);
+      expect(find.text('새 검사'), findsOneWidget);
+    });
+
+    testWidgets('저장하지 못하면 줄을 남기고 알려 준다', (tester) async {
+      final repo = _SaveFails((await projects.getProject(_id)));
+      await _pump(tester, HealthSection(projectId: _id, qa: FakeQaRunner(repo), projects: repo));
+      await tester.tap(find.text('다시 검사'));
+      await tester.pumpAndSettle();
+      await tapDelete(tester, 'API 헬스', '삭제');
+
+      expect(find.text('검사를 삭제하지 못했어요'), findsOneWidget);
+      expect(find.byKey(const ValueKey('delete-API 헬스')), findsOneWidget);
+    });
+
+    testWidgets('다른 프로젝트가 바뀌었다는 알림에는 [AI 요약]에 넘긴 결과가 그대로다', (tester) async {
+      final seen = <QaRun>[];
+      await _pump(
+        tester,
+        HealthSection(
+          projectId: _id,
+          qa: FakeQaRunner(projects),
+          projects: projects,
+          summary: (_, run) {
+            seen.add(run);
+            return const SizedBox();
+          },
+        ),
+      );
+      await tester.tap(find.text('다시 검사'));
+      await tester.pumpAndSettle();
+      await tapDelete(tester, 'API 헬스', '삭제');
+      final shown = seen.last;
+
+      for (final other in (await projects.listProjects()).where((p) => p.id != _id)) {
+        await projects.updateProject(other.copyWith(name: '${other.name} 2'));
+      }
+      await tester.pumpAndSettle();
+      expect(identical(seen.last, shown), isTrue);
+    });
+
+    testWidgets('저장소가 없으면 [삭제]를 숨긴다', (tester) async {
+      await _pump(tester, HealthSection(projectId: _id, qa: FakeQaRunner(projects)));
+      await tester.tap(find.text('다시 검사'));
+      await tester.pumpAndSettle();
+      expect(find.text('삭제'), findsNothing);
+    });
   });
 }
