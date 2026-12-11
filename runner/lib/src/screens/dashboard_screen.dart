@@ -41,6 +41,7 @@ class DashboardScreen extends StatefulWidget {
     this.panels = const ProjectPanels(),
     this.setupPanels = const ProjectSetupPanels(),
     this.qa,
+    this.suggester,
     this.fileHistory,
     this.runFlow,
     this.rail,
@@ -85,6 +86,7 @@ class DashboardScreen extends StatefulWidget {
 
   /// 로그 탭 아래 헬스체크. 없으면 숨긴다.
   final QaRunner? qa;
+  final CheckSuggester? suggester;
 
   /// pull 뒤 바뀐 명령 확인 창에 popoling.yaml 을 바꾼 커밋을 보여 준다(#103). 없으면 커밋 없이 묻는다.
   final FileHistory? fileHistory;
@@ -143,6 +145,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Project? _project;
   String? _loadError;
   RunSummary? _summary;
+
+  /// 항목 상태가 마지막으로 정해진 시각(처음에는 화면을 연 시각). 이보다 오래된 헬스체크 결과는 다시 검사한다.
+  var _changedAt = DateTime.now();
   GitStatus? _git;
   final _reasons = <ItemRef, String?>{};
 
@@ -268,6 +273,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _eventSub = widget.runner.events.listen((e) {
       if (e case ItemStateChanged(:final item, :final state, :final reason, :final cause) when item.projectId == _id) {
         setState(() {
+          // 켜지는 중·꺼지는 중처럼 지나가는 상태에는 검사하지 않는다
+          if (!const {ItemState.starting, ItemState.running, ItemState.stopping, ItemState.waiting}.contains(state)) _changedAt = DateTime.now();
           _reasons[item] = reason;
           // 시작 단계에서 실패한 항목은 볼 로그가 없어, 로그 칸을 그 항목으로 바꾸면 보던 로그가 빈 화면으로 바뀐다. 실패 안내 카드는 따로 따라간다([_failedService]).
           final service = _services.where((s) => s.id == item.serviceId).firstOrNull;
@@ -325,6 +332,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   ItemRef _ref(ServiceConfig s) => ItemRef(projectId: _id, serviceId: s.id);
+
+  static DateTime _later(DateTime? a, DateTime b) => a != null && a.isAfter(b) ? a : b;
 
   /// [key] 버튼을 막아 두고 [action] 을 한다. 예외는 화면 아래에 알린다.
   Future<void> _run(String key, Future<void> Function() action) async {
@@ -1277,7 +1286,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final s = _selectedService;
     final logs = widget.logs;
     final qa = widget.qa;
-    final health = qa == null ? null : HealthSection(projectId: _id, qa: qa, projects: widget.projects, summary: widget.panels.qaSummary, recheck: _recheck);
+    final health = qa == null ? null : HealthSection(projectId: _id, qa: qa, projects: widget.projects, summary: widget.panels.qaSummary, recheck: _recheck, suggester: widget.suggester, changedAt: _later(_summary?.finishedAt, _changedAt));
     if (s == null || logs == null) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
         const Text('로그가 있는 실행 항목이 없어요.', style: TextStyle(color: C.muted)),

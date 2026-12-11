@@ -371,6 +371,19 @@ void main() {
       expect(find.text('준비 완료'), findsNothing);
     });
 
+    testWidgets('화면을 열 때와 항목을 켜고 끌 때 헬스체크를 다시 한다', (tester) async {
+      final qa = _CountingQa(projects);
+      final runner = FakeOrchestrator(projects);
+      await pumpScreen(tester, dashboard(runner, qa: qa));
+      expect(qa.checks, 1, reason: '지난 기록만 보여 주지 않고 열 때 한 번 검사한다');
+      await runner.start(_web);
+      await tester.pumpAndSettle();
+      expect(qa.checks, 2);
+      await runner.stop(_web);
+      await tester.pumpAndSettle();
+      expect(qa.checks, 3, reason: '끈 뒤에도 다시 검사한다');
+    });
+
     testWidgets('다른 탭에서 F5 를 누르면 로그 탭으로 와서 헬스체크를 다시 한다', (tester) async {
       final qa = _CountingQa(projects);
       await pumpScreen(tester, dashboard(FakeOrchestrator(projects), qa: qa, tabs: [ProjectTab(id: 'x', label: '다른 탭', order: 1, build: (_, _) => const Text('다른 탭 내용'))]));
@@ -380,7 +393,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.f5);
       await tester.pumpAndSettle();
       expect(find.text('다른 탭 내용'), findsNothing);
-      expect(qa.checks, 1);
+      expect(qa.checks, 2, reason: '열 때 한 번, F5 로 한 번');
     });
 
     testWidgets('머리를 접으면 이름·요약 상태·버튼만 남는다', (tester) async {

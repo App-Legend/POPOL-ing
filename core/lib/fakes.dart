@@ -2,6 +2,7 @@
 /// `import 'package:popoling_core/fakes.dart';`
 library;
 
+export 'fakes/fake_check_suggester.dart';
 export 'fakes/fake_ai_project_analyzer.dart';
 export 'fakes/fake_config_validator.dart';
 export 'fakes/fake_env_checker.dart';
