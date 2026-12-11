@@ -99,14 +99,14 @@ AnalysisRecord historyRecord(String projectId) => AnalysisRecord(
     );
 
 Future<void> open(WidgetTester tester,
-    {CodeCheckSource? source, LlmClient? client, CodeCheckStore? store, AnalysisHistory? history, ProjectSecrets? envSecrets}) async {
+    {CodeCheckSource? source, LlmClient? client, CodeCheckStore? store, AnalysisHistory? history, ProjectSecrets? envSecrets, ProjectRepository? projects}) async {
   tester.view.physicalSize = const Size(1400, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(MaterialApp(
     theme: buildTheme(),
     home: CodeCheckScreen(
-      projects: FakeProjectRepository.withSamples(),
+      projects: projects ?? FakeProjectRepository.withSamples(),
       keys: MemoryApiKeyStore('AQ.test-key-abcdefghij3F2A'),
       client: client ?? CountingLlm(),
       store: store ?? CodeCheckStore.memory(),
@@ -120,6 +120,33 @@ Future<void> open(WidgetTester tester,
 }
 
 void main() {
+  testWidgets('프로젝트가 6개 넘으면 목록을 접고 [더 보기 (N개)]·[접기]로 펼친다, 고른 프로젝트는 접혀도 보인다', (tester) async {
+    final repo = FakeProjectRepository(projects: [
+      for (var i = 1; i <= 9; i++) Project(id: 'p$i', name: '프로젝트 $i', folderPath: '/p/p$i', registeredAt: DateTime(2026, 12, i)),
+    ]);
+    await open(tester, projects: repo);
+    Finder row(int i) => find.byKey(ValueKey('check-row-p$i'));
+    final rows = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('check-row-'));
+    expect(rows, findsNWidgets(6));
+    expect(btn('더 보기 (3개)'), findsOneWidget);
+
+    await tester.tap(btn('더 보기 (3개)'));
+    await tester.pumpAndSettle();
+    expect(rows, findsNWidgets(9));
+    await tester.tap(row(8));
+    await tester.pumpAndSettle();
+    await tester.tap(btn('접기'));
+    await tester.pumpAndSettle();
+    expect(rows, findsNWidgets(7), reason: '앞 6개 + 고른 프로젝트 8');
+    expect(row(8), findsOneWidget);
+    expect(row(9), findsNothing);
+  });
+
+  testWidgets('프로젝트가 6개 이하면 접기 버튼이 없다', (tester) async {
+    await open(tester);
+    expect(find.byKey(const Key('check-list-fold')), findsNothing);
+  });
+
   testWidgets('#302 머리: [키 바꾸기]와 연결 다시 확인이 제목과 같은 줄 오른쪽 끝에 붙는다', (tester) async {
     await open(tester);
     final cardRight = tester.getRect(find.byKey(const ValueKey('criterion-security'))).right;

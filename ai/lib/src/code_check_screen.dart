@@ -72,6 +72,12 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
   Map<String, CodeCheckResult> _results = const {};
   var _filter = _Filter.all;
   String? _selected;
+
+  /// 왼쪽 목록을 다 펼쳤는가. 접혀 있으면 [_foldAt] 개까지만 보인다.
+  var _allProjects = false;
+
+  /// 접힌 목록에 보이는 프로젝트 수.
+  static const _foldAt = 6;
   late final StreamSubscription<List<Project>> _sub;
 
   /// 고른 프로젝트의 "앱이 확인" 줄.
@@ -240,7 +246,21 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           for (final f in _Filter.values) ChoiceChip(label: Text(f.label), selected: _filter == f, showCheckmark: false, onSelected: (_) => setState(() => _filter = f)),
         ]),
         if (shown.isEmpty) const Text('조건에 맞는 프로젝트가 없어요.', style: TextStyle(fontSize: 13, color: C.muted)),
-        for (final p in shown) _row(p),
+        // 접혀 있으면 앞 6개만. 고른 프로젝트가 뒤에 있어도 함께 보인다
+        for (final (i, p) in shown.indexed)
+          if (_allProjects || shown.length <= _foldAt || i < _foldAt || p.id == _selected) _row(p),
+        if (shown.length > _foldAt)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Btn(
+              _allProjects ? '접기' : '더 보기 (${shown.length - _foldAt}개)',
+              key: const Key('check-list-fold'),
+              small: true,
+              ghost: true,
+              icon: _allProjects ? Icons.expand_less : Icons.expand_more,
+              onPressed: () => setState(() => _allProjects = !_allProjects),
+            ),
+          ),
       ]),
     );
   }
