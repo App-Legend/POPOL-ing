@@ -93,7 +93,6 @@ class _GitHubSettingsState extends State<GitHubSettings> {
 
   @override
   Widget build(BuildContext context) {
-    const note = TextStyle(fontSize: 13, color: C.text2, height: 1.6);
     if (_loading) return const Loading('GitHub 연결을 확인하는 중이에요…');
     final user = _user;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
@@ -106,11 +105,7 @@ class _GitHubSettingsState extends State<GitHubSettings> {
         if (user == null && widget.ci.canLogin) Btn('GitHub 연동하기', primary: true, small: true, onPressed: _connect),
       ]),
       if (user == null && !widget.ci.canLogin) const Text(githubNotReady, style: TextStyle(fontSize: 13, color: C.muted)),
-      const Text('연동하면 프로젝트의 Git 탭에서 PR의 CI 결과를 바로 볼 수 있어요. 한 번 연동하면 다시 묻지 않아요.', style: note),
-      const Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-        Icon(Icons.lock_outline, size: 16, color: C.muted),
-        Expanded(child: Text('받은 권한(토큰)은 이 컴퓨터의 보안 저장소에만 둬요. [연동 해제]를 누르면 토큰을 지우고 GitHub에도 그 토큰을 폐기해 달라고 요청해요(인터넷이 끊겨 있으면 이 컴퓨터에서만 지워요).', style: note)),
-      ]),
+      const Text('연동하면 Git 탭에서 PR의 CI 결과를 볼 수 있어요.', style: TextStyle(fontSize: 13, color: C.text2)),
     ]);
   }
 }

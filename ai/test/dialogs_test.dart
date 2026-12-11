@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_ai/ai.dart';
+import 'package:popoling_ai/src/api_key_dialog.dart' show openApiKeyPage;
 import 'package:popoling_ai/src/send_confirm_dialog.dart' show withObjectParticle;
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/models.dart';
@@ -129,6 +130,19 @@ void main() {
   });
 
   group('API 키 입력', () {
+    testWidgets('브라우저를 열 수 있으면 [키 발급 사이트 열기]로 Google AI Studio 키 페이지를 연다', (tester) async {
+      desktop(tester);
+      final opened = <Uri>[];
+      openApiKeyPage = (u) async => opened.add(u);
+      addTearDown(() => openApiKeyPage = null);
+      await tester.pumpWidget(host((c) async => showApiKeyDialog(c, MemoryApiKeyStore())));
+      await tester.tap(find.text('열기'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('open-key-page')));
+      await tester.pumpAndSettle();
+      expect(opened, [Uri.parse('https://aistudio.google.com/apikey')]);
+    });
+
     testWidgets('넣은 키는 가려서 보이고, [저장]하면 앞뒤 공백을 빼고 저장한다', (tester) async {
       desktop(tester);
       final keys = MemoryApiKeyStore();
@@ -163,18 +177,15 @@ void main() {
       expect(await keys.read(), isNull);
     });
 
-    testWidgets('키가 있으면 [키 지우기]로 지울 수 있다', (tester) async {
+    testWidgets('키가 있어도 창 안에는 [키 지우기]가 없다(지우기는 키 상태 줄의 휴지통)', (tester) async {
       desktop(tester);
       final keys = MemoryApiKeyStore('AQ.old-key');
-      ApiKeyChange? change;
-      await tester.pumpWidget(host((c) async => change = await showApiKeyDialog(c, keys)));
+      await tester.pumpWidget(host((c) => showApiKeyDialog(c, keys)));
 
       await tester.tap(find.text('열기'));
       await tester.pumpAndSettle();
-      await tester.tap(btn('키 지우기'));
-      await tester.pumpAndSettle();
-      expect(await keys.read(), isNull);
-      expect(change, ApiKeyChange.deleted);
+      expect(find.text('Gemini API 키 바꾸기'), findsOneWidget);
+      expect(btn('키 지우기'), findsNothing);
     });
 
     testWidgets('보안 저장소에 쓰지 못하면 창에 알리고 다시 시도할 수 있다', (tester) async {
@@ -189,10 +200,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('키를 저장하지 못했어요. 이 컴퓨터의 보안 저장소를 쓸 수 없어요.'), findsOneWidget);
       expect(tester.widget<Btn>(btn('저장')).onPressed, isNotNull);
-
-      await tester.tap(btn('키 지우기'));
-      await tester.pumpAndSettle();
-      expect(find.text('키를 지우지 못했어요. 이 컴퓨터의 보안 저장소를 쓸 수 없어요.'), findsOneWidget);
       expect(find.text('Gemini API 키 바꾸기'), findsOneWidget, reason: '창은 닫히지 않는다');
     });
 
@@ -235,12 +242,13 @@ void main() {
         expect(find.text(llmErrorText(LlmFailure.invalidKey).body), findsOneWidget);
       });
 
-      testWidgets('칸이 비어 있으면 저장된 키로 확인한다', (tester) async {
+      testWidgets('칸이 비어 있으면 저장된 키가 있어도 확인하지 않고 안내만 한다', (tester) async {
         await openWith(tester, MemoryApiKeyStore('AQ.old-key'), checker());
         await tester.tap(btn('연결 확인'));
         await tester.pumpAndSettle();
-        expect(checked, ['AQ.old-key']);
-        expect(find.text('연결됐어요. 저장된 키로 AI 분석을 쓸 수 있어요.'), findsOneWidget);
+        expect(checked, isEmpty);
+        expect(find.text('API 키를 넣어 주세요.'), findsOneWidget);
+        expect(find.textContaining('연결됐어요'), findsNothing);
       });
 
       testWidgets('칸도 비고 저장된 키도 없으면 보내지 않고 안내만 한다', (tester) async {

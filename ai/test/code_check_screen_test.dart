@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_ai/ai.dart';
@@ -13,6 +15,12 @@ const reply = '{"answers":['
     ']}';
 
 final now = DateTime(2026, 11, 28, 15, 4);
+
+/// 기준 줄을 눌러 펼친다(12/11 기준은 한 줄로 접혀 있고 `위험`만 펴 둔다).
+Future<void> expand(WidgetTester tester, String criterion) async {
+  await tester.tap(find.byKey(ValueKey('criterion-head-$criterion')));
+  await tester.pumpAndSettle();
+}
 
 Finder btn(String label) => find.ancestor(of: find.text(label), matching: find.byType(Btn));
 
@@ -99,14 +107,14 @@ AnalysisRecord historyRecord(String projectId) => AnalysisRecord(
     );
 
 Future<void> open(WidgetTester tester,
-    {CodeCheckSource? source, LlmClient? client, CodeCheckStore? store, AnalysisHistory? history, ProjectSecrets? envSecrets}) async {
+    {CodeCheckSource? source, LlmClient? client, CodeCheckStore? store, AnalysisHistory? history, ProjectSecrets? envSecrets, ProjectRepository? projects}) async {
   tester.view.physicalSize = const Size(1400, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(MaterialApp(
     theme: buildTheme(),
     home: CodeCheckScreen(
-      projects: FakeProjectRepository.withSamples(),
+      projects: projects ?? FakeProjectRepository.withSamples(),
       keys: MemoryApiKeyStore('AQ.test-key-abcdefghij3F2A'),
       client: client ?? CountingLlm(),
       store: store ?? CodeCheckStore.memory(),
@@ -119,7 +127,92 @@ Future<void> open(WidgetTester tester,
   await tester.pumpAndSettle();
 }
 
+/// 키가 없는 클라이언트. [isConfigured]가 false 다.
+class NoKeyLlm extends CountingLlm {
+  @override
+  Future<bool> isConfigured() async => false;
+}
+
+/// 답을 직접 풀어 줄 때까지 기다리는 AI.
+class GatedLlm extends CountingLlm {
+  final gate = Completer<String>();
+
+  @override
+  Future<String> complete(String prompt, {String? system}) {
+    sent.add(prompt);
+    return gate.future;
+  }
+}
+
 void main() {
+  testWidgets('검사 중에 다른 프로젝트를 눌러도 검사는 이어지고(그동안 다른 프로젝트는 시작 못 함), 답은 처음 프로젝트 결과로 저장된다', (tester) async {
+    final client = GatedLlm();
+    final store = CodeCheckStore.memory();
+    await open(tester, source: FakeSource(), client: client, store: store);
+    final firstId = (await FakeProjectRepository.withSamples().watchProjects().first).first.id;
+    await tester.tap(btn('AI 검사 시작'));
+    await tester.pumpAndSettle();
+    await tester.tap(btn('보내기'));
+    await tester.pump(const Duration(milliseconds: 200));
+    final rows = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('check-row-'));
+    await tester.tap(rows.at(1));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Btn>(btn('AI 검사 시작')).onPressed, isNull, reason: '검사는 한 번에 하나만');
+    expect(find.text('my-team-project 검사가 끝나면 검사할 수 있어요.'), findsOneWidget);
+
+    await tester.tap(rows.at(0));
+    await tester.pump(const Duration(seconds: 1)); // 검사 중 표시는 계속 움직여서 가라앉지 않는다
+    expect(btn('AI 검사 시작'), findsNothing, reason: '돌아오면 검사 중이라 시작 버튼 대신 진행 표시');
+    expect(find.text('보통 20초 안에 끝나요. 그동안 다른 일을 해도 돼요.'), findsOneWidget);
+
+    client.gate.complete(reply);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect((await store.load()).containsKey(firstId), isTrue, reason: '화면을 떠나 있는 동안 온 답도 저장한다');
+    expect(btn('다시 검사'), findsOneWidget);
+    await tester.tap(rows.at(1));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Btn>(btn('AI 검사 시작')).onPressed, isNotNull, reason: '끝나면 다른 프로젝트도 검사할 수 있다');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('키가 없어도 처음엔 [AI 검사 시작]만 보이고, 누르면 위에 빨간 글로 키를 입력하라고 한다', (tester) async {
+    final client = NoKeyLlm();
+    await open(tester, source: FakeSource(), client: client);
+    expect(btn('AI 검사 시작'), findsOneWidget);
+    expect(find.text('API 키를 입력해 주세요.'), findsNothing);
+    await tester.tap(btn('AI 검사 시작'));
+    await tester.pumpAndSettle();
+    expect(find.text('API 키를 입력해 주세요.'), findsOneWidget);
+    final warning = tester.getRect(find.byKey(const Key('key-warning')));
+    final start = tester.getRect(btn('AI 검사 시작'));
+    expect(warning.bottom, lessThanOrEqualTo(start.top), reason: '경고는 시작 버튼 바로 위');
+    expect(warning.right, start.right, reason: '버튼과 오른쪽 끝을 맞춘다');
+    expect(find.byKey(const Key('send-preview')), findsNothing, reason: '확인 창은 열리지 않는다');
+    expect(client.sent, isEmpty);
+  });
+
+  testWidgets('프로젝트 목록은 [더 보기] 없이 스크롤하고, 높이는 오른쪽 상세와 상관없이 고정이다', (tester) async {
+    final repo = FakeProjectRepository(projects: [
+      for (var i = 1; i <= 20; i++) Project(id: 'p$i', name: '프로젝트 $i', folderPath: '/p/p$i', registeredAt: DateTime(2026, 12, i)),
+    ]);
+    await open(tester, projects: repo);
+    expect(find.textContaining('더 보기'), findsNothing);
+    final list = find.byKey(const Key('check-list'));
+    expect(list, findsOneWidget);
+    expect(find.byKey(const ValueKey('check-row-p20')), findsNothing, reason: '아래쪽은 스크롤해야 보인다');
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('check-row-p20')), 200, scrollable: find.descendant(of: list, matching: find.byType(Scrollable)));
+    await tester.tap(find.byKey(const ValueKey('check-row-p20')));
+    await tester.pumpAndSettle();
+    expect(find.text('프로젝트 20'), findsWidgets);
+    final before = tester.getRect(find.ancestor(of: list, matching: find.byType(Panel)).first).height;
+    await tester.tap(find.byKey(const ValueKey('criterion-head-security')));
+    await tester.pumpAndSettle();
+    final after = tester.getRect(find.ancestor(of: list, matching: find.byType(Panel)).first).height;
+    expect(after, before, reason: '오른쪽 기준을 펼치거나 접어도 왼쪽 목록 높이는 그대로');
+  });
+
   testWidgets('#302 머리: [키 바꾸기]와 연결 다시 확인이 제목과 같은 줄 오른쪽 끝에 붙는다', (tester) async {
     await open(tester);
     final cardRight = tester.getRect(find.byKey(const ValueKey('criterion-security'))).right;
@@ -141,6 +234,9 @@ void main() {
 
   testWidgets('검사 전에도 앱이 확인 줄이 보인다(앱이 세는 것이 없는 기준에는 그 줄이 없다)', (tester) async {
     await open(tester, source: FakeSource());
+    for (final c in CheckCriterion.values) {
+      await expand(tester, c.name);
+    }
     expect(find.text('앱이 확인 · .gitignore 에 .env 없음'), findsOneWidget);
     expect(find.text('앱이 확인 · 테스트 파일 3개'), findsOneWidget);
     expect(find.text('앱이 확인 · 아직 규칙 검사 결과가 없어요'), findsOneWidget, reason: '메모리·성능만(가짜 재료에 줄이 없음). 오류 처리·API 설계·커밋 기록은 앱이 세는 것이 없다');
@@ -172,8 +268,9 @@ void main() {
     expect(find.text('좋음'), findsOneWidget);
     expect(find.text('확인 못 함'), findsNWidgets(3), reason: '메모리·성능·API 설계·커밋 기록 중 앱이 센 줄도 답도 없는 3개');
     expect(find.text('삭제 API 에 로그인 확인이 없어요.'), findsWidgets);
-    expect(find.text('보낸 것: 코드 파일 2개 · README · 커밋 1개 · 가린 비밀값 1개 · gemini-flash-latest · 11/28 15:04'), findsOneWidget);
-    expect(find.textContaining('점수는 매기지 않아요'), findsOneWidget);
+    expect(find.text('보낸 것: 코드 파일 2개 · README · 커밋 1개 · 가린 비밀값 1개'), findsOneWidget);
+    expect(find.text('11/28 15:04 검사'), findsOneWidget);
+    expect(find.textContaining('AI 결과는 틀릴 수 있어요'), findsNothing);
     expect((await store.load())['my-team-project']!.countsLabel, '위험 1 · 주의 1 · 좋음 1 · 확인 못 함 3');
   });
 
@@ -189,7 +286,10 @@ void main() {
     expect(inSecurity('삭제 API 에 로그인 확인이 없어요.'), findsOneWidget, reason: '이유를 기준 머리와 질문 줄에 두 번 쓰지 않는다');
     expect(inSecurity('고칠 방법 · 삭제 API 에도 로그인 확인을 넣어 주세요.'), findsOneWidget);
     expect(inSecurity('근거 · api/config.js:1'), findsOneWidget);
+    expect(find.descendant(of: security, matching: find.textContaining('왜 위험한가요 · 로그인 확인이 없는 API는 주소만 알면 누구나 부를 수 있어요')), findsOneWidget, reason: '무엇이 왜 위험한지 풀어 쓴 설명');
     expect(inSecurity('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 4개'), findsOneWidget);
+    await expand(tester, 'docs');
+    await expand(tester, 'commits');
     expect(
       find.descendant(of: find.byKey(const ValueKey('criterion-docs')), matching: find.text('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 1개')),
       findsOneWidget,
@@ -208,10 +308,78 @@ void main() {
     });
     await store.save(parseCodeCheck('{"answers":[]}', projectId: 'my-team-project', at: now, model: 'm', sent: sent)!);
     await open(tester, source: FakeSource(), store: store);
+    expect(find.descendant(of: find.byKey(const ValueKey('criterion-security')), matching: find.text('.gitignore 에 .env 없음')), findsNothing, reason: '주의는 접혀 있다');
+    await expand(tester, 'security');
     expect(find.descendant(of: find.byKey(const ValueKey('criterion-security')), matching: find.text('.gitignore 에 .env 없음')), findsOneWidget);
   });
 
-  testWidgets('12/09 기준 3개로 저장된 예전 결과는 다시 검사하라고 알리고 기준은 검사 전으로 둔다', (tester) async {
+  testWidgets('12/11 기준은 한 줄(이름·상태)로 접혀 있고 위험만 펴 둔다, 누르면 펴고 접는다, 시작 버튼은 기준 위에', (tester) async {
+    final store = CodeCheckStore.memory();
+    final sent = prepareCodeCheck(const [CodeCheckFile('api/config.js', 'x'), CodeCheckFile('api/server.js', 'y')], const {});
+    await store.save(parseCodeCheck(reply, projectId: 'my-team-project', at: now, model: 'm', sent: sent)!);
+    await open(tester, source: FakeSource(), store: store);
+    final security = find.byKey(const ValueKey('criterion-security'));
+    expect(find.descendant(of: security, matching: find.text('위험')), findsOneWidget);
+    expect(find.descendant(of: security, matching: find.text('근거 · api/config.js:1')), findsOneWidget, reason: '위험은 펴 둔다');
+    final commits = find.byKey(const ValueKey('criterion-commits'));
+    expect(find.descendant(of: commits, matching: find.text('확인 못 함')), findsOneWidget, reason: '접혀도 상태는 글자로 보인다');
+    expect(find.descendant(of: commits, matching: find.text('보낸 것에서 볼 곳이 없어 확인하지 못했어요.')), findsNothing);
+
+    await expand(tester, 'security');
+    expect(find.descendant(of: security, matching: find.text('근거 · api/config.js:1')), findsNothing, reason: '다시 누르면 접힌다');
+    expect(tester.getTopLeft(btn('다시 검사')).dy, greaterThan(tester.getBottomLeft(find.byKey(const ValueKey('criterion-commits'))).dy), reason: '검사 버튼은 맨 아래(12/11)');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('12/11 이름 오른쪽 [프로젝트 열기]로 프로젝트를 열고, 이름 밑 요약·개수 줄 없이 검사 시각은 기준 목록 아래', (tester) async {
+    final store = CodeCheckStore.memory();
+    final sent = prepareCodeCheck(const [CodeCheckFile('api/config.js', 'x'), CodeCheckFile('api/server.js', 'y')], const {});
+    final result = parseCodeCheck(reply, projectId: 'my-team-project', at: now, model: 'm', sent: sent)!;
+    await store.save(result);
+    final opened = <Object?>[];
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      onGenerateRoute: (settings) {
+        opened.add(settings.arguments);
+        return MaterialPageRoute<void>(builder: (_) => const SizedBox());
+      },
+      home: CodeCheckScreen(
+        projects: FakeProjectRepository.withSamples(),
+        keys: MemoryApiKeyStore('AQ.test-key-abcdefghij3F2A'),
+        client: CountingLlm(),
+        store: store,
+        source: FakeSource(),
+        clock: () => now,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final open = find.byKey(const Key('open-project'));
+    final name = tester.getRect(find.text('my-team-project').last);
+    expect(tester.getRect(open).left, greaterThan(name.right), reason: '이름 오른쪽');
+    expect((tester.getRect(open).center.dy - name.center.dy).abs(), lessThan(4), reason: '이름과 같은 줄');
+    expect(tester.getRect(open).left - name.right, greaterThanOrEqualTo(12), reason: '이름과 조금 띄운다');
+    final again = tester.getRect(btn('다시 검사'));
+    expect(again.top, greaterThan(tester.getRect(find.byKey(const Key('check-time'))).bottom), reason: '[다시 검사]는 맨 아래');
+    expect(again.left, greaterThan(tester.getRect(btn('검사 기록 지우기')).right), reason: '[검사 기록 지우기] 오른쪽');
+    expect((again.center.dy - tester.getRect(btn('검사 기록 지우기')).center.dy).abs(), lessThan(4), reason: '같은 줄');
+    expect(btn('프로젝트 열기'), findsOneWidget, reason: '이름 옆 한 곳에만');
+    final detail = find.ancestor(of: open, matching: find.byType(Column)).first;
+    await expand(tester, 'security'); // 위험 카드 안 이유가 요약과 같은 글이라 접고 본다
+    expect(find.descendant(of: detail, matching: find.text(result.mostUrgent)), findsNothing);
+    expect(find.descendant(of: detail, matching: find.text(result.countsLabel)), findsNothing);
+    final time = find.byKey(const Key('check-time'));
+    expect(tester.getTopLeft(time).dy, greaterThan(tester.getBottomLeft(find.byKey(const ValueKey('criterion-commits'))).dy), reason: '기준 목록 아래');
+
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(opened, ['my-team-project']);
+  });
+
+  testWidgets('12/09 기준 3개로 저장된 예전 결과는 검사를 시작하라고 알리고 기준은 검사 전으로 둔다', (tester) async {
     final store = CodeCheckStore.memory();
     await store.save(CodeCheckResult.fromJson(const {
       'projectId': 'my-team-project',
@@ -226,14 +394,15 @@ void main() {
       ],
     }));
     await open(tester, source: FakeSource(), store: store);
-    expect(find.text('예전 방식으로 검사했어요 · 다시 검사해 주세요'), findsWidgets);
+    expect(find.text('예전 방식으로 검사했어요 · AI 검사를 시작해 주세요'), findsWidgets);
     expect(find.text('12/1 10:00 검사'), findsOneWidget);
     expect(find.text('12/1 10:00 · 예전 방식'), findsOneWidget, reason: '왼쪽 목록 줄');
     final criteria = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('criterion-'));
     expect(find.descendant(of: criteria, matching: find.text('검사 전')), findsNWidgets(6));
     expect(find.textContaining('보낸 것:'), findsNothing);
     expect(find.text('.env 가 .gitignore 에 없어요.'), findsNothing, reason: '예전 기준의 이유는 새 기준 칸에 맞지 않아 보이지 않는다');
-    expect(btn('다시 검사'), findsOneWidget);
+    expect(btn('AI 검사 시작'), findsOneWidget);
+    expect(btn('다시 검사'), findsNothing);
   });
 
   testWidgets('#222 [검사 기록 지우기]는 지울 것을 보여 주고, [취소]면 그대로, [기록 지우기]면 처음 상태로', (tester) async {

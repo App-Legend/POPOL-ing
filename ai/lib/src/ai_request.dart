@@ -30,6 +30,11 @@ class AiRequestView<T extends Object> extends StatefulWidget {
     this.description,
     this.checkKey,
     this.onKeysChanged,
+    this.warnMissingKeyOnStart = false,
+    this.keepAfterLeave = false,
+    this.alreadyRunning = false,
+    this.onSent,
+    this.onFinished,
     this.onDone,
     this.onFailed,
     this.onUnreadable,
@@ -75,6 +80,23 @@ class AiRequestView<T extends Object> extends StatefulWidget {
   /// [키 입력]·[키 바꾸기]로 키를 저장하거나 지웠을 때. 화면 머리의 키 상태를 다시 읽게 한다.
   final VoidCallback? onKeysChanged;
 
+  /// true 면 키가 없어도 처음부터 [키 입력] 안내 카드를 띄우지 않고 시작 버튼을 보인다.
+  /// 키 없이 시작 버튼을 누르면 버튼 위에 빨간 글로 알린다(AI 검사 화면).
+  final bool warnMissingKeyOnStart;
+
+  /// true 면 분석을 보낸 뒤 화면이 사라져도(예: 다른 프로젝트를 눌러도) 답을 받아 [onDone]·[onFailed]·[onUnreadable]을 부른다.
+  /// false 면 화면을 떠난 뒤 온 답은 버린다.
+  final bool keepAfterLeave;
+
+  /// 같은 분석이 이미 다른 화면 자리에서 돌고 있다(다른 프로젝트를 눌렀다 돌아옴). 시작 버튼 대신 검사 중 표시만 보인다.
+  final bool alreadyRunning;
+
+  /// [보내기]를 눌러 실제로 보낸 직후 한 번.
+  final VoidCallback? onSent;
+
+  /// 보낸 분석이 끝났을 때(성공·실패·읽지 못함·취소) 한 번. [onSent] 와 짝이다.
+  final VoidCallback? onFinished;
+
   /// 답을 읽었을 때 한 번(분석 기록). 취소한 분석은 부르지 않는다.
   final void Function(T result)? onDone;
 
@@ -94,12 +116,14 @@ class AiRequestView<T extends Object> extends StatefulWidget {
   State<AiRequestView<T>> createState() => _AiRequestViewState<T>();
 }
 
-enum _Phase { loading, missingKey, keyUnreadable, ready, preparing, working, done, failed, unreadable, cancelled }
+enum _Phase { runningElsewhere, loading, missingKey, keyUnreadable, ready, preparing, working, done, failed, unreadable, cancelled }
 
 class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
   _Phase _phase = _Phase.loading;
   T? _result;
   LlmFailure? _failure;
+  bool _keyWarning = false;
+  bool _sentOpen = false;
 
   /// 보낼 때마다 올린다. [취소]·화면 떠남 뒤에 온 답은 번호가 달라 버린다.
   int _attempt = 0;
@@ -107,12 +131,16 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
   @override
   void initState() {
     super.initState();
+    if (widget.alreadyRunning) {
+      _phase = _Phase.runningElsewhere;
+      return;
+    }
     _checkKey();
   }
 
   @override
   void dispose() {
-    _attempt++;
+    if (!widget.keepAfterLeave) _attempt++;
     super.dispose();
   }
 
@@ -132,10 +160,21 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
     if (!configured) {
       _failure = LlmFailure.missingKey;
     }
-    _set(configured ? _Phase.ready : _Phase.missingKey);
+    _set(configured || widget.warnMissingKeyOnStart ? _Phase.ready : _Phase.missingKey);
   }
 
   Future<void> _send() async {
+    if (widget.warnMissingKeyOnStart) {
+      final bool configured;
+      try {
+        configured = await widget.client.isConfigured();
+      } catch (_) {
+        return _set(_Phase.keyUnreadable);
+      }
+      if (!mounted) return;
+      setState(() => _keyWarning = !configured);
+      if (!configured) return;
+    }
     final attempt = ++_attempt;
     final before = _phase;
     var confirmed = false;
@@ -156,6 +195,8 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
         notSent: widget.notSent,
         onConfirmed: () {
           confirmed = true;
+          _sentOpen = true;
+          widget.onSent?.call();
           if (attempt == _attempt) _set(_Phase.working);
         },
       );
@@ -192,11 +233,21 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
       } else {
         _set(_Phase.keyUnreadable);
       }
+    } finally {
+      _finish();
     }
+  }
+
+  /// 보낸 분석이 어떻게든 끝났음을 한 번만 알린다([onSent] 와 짝).
+  void _finish() {
+    if (!_sentOpen) return;
+    _sentOpen = false;
+    widget.onFinished?.call();
   }
 
   void _cancel() {
     _attempt++;
+    _finish();
     _set(_Phase.cancelled);
   }
 
@@ -230,15 +281,22 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
     Widget action(String label, VoidCallback onPressed, {bool primary = false}) =>
         Align(alignment: Alignment.centerRight, child: Btn(label, primary: primary, onPressed: onPressed));
     final description = widget.description;
+    final keyWarning = Align(
+      alignment: Alignment.centerRight,
+      child: Text('API 키를 입력해 주세요.', key: const Key('key-warning'), style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: C.bad.$2)),
+    );
 
     final children = switch (_phase) {
       _Phase.loading => <Widget>[],
+      _Phase.runningElsewhere => [_waiting(widget.workingText, body)],
       _Phase.ready => [
+          if (_keyWarning) keyWarning,
           if (description != null) Text(description, style: muted),
           action(widget.startLabel, _send, primary: true),
         ],
       _Phase.cancelled => [
           const Text('분석을 멈췄어요.', style: body),
+          if (_keyWarning) keyWarning,
           if (description != null) Text(description, style: muted),
           action(widget.startLabel, _send, primary: true),
         ],

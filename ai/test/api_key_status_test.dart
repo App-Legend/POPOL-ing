@@ -14,7 +14,7 @@ const hostKey = ValueKey('host');
 Finder btn(String label) => find.ancestor(of: find.text(label), matching: find.byType(Btn));
 Finder get refresh => find.byTooltip('연결 다시 확인');
 
-Future<void> open(WidgetTester tester, ApiKeyStore keys, {ApiKeyCheck? check, bool alignEnd = false, double width = 900}) async {
+Future<void> open(WidgetTester tester, ApiKeyStore keys, {ApiKeyCheck? check, bool alignEnd = false, double width = 900, VoidCallback? onChanged}) async {
   tester.view.physicalSize = const Size(1280, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -26,7 +26,7 @@ Future<void> open(WidgetTester tester, ApiKeyStore keys, {ApiKeyCheck? check, bo
         child: SizedBox(
           key: hostKey,
           width: width,
-          child: ApiKeyStatus(keys: keys, client: FakeLlmClient(modelName: 'gemini-flash-latest'), checkKey: check, alignEnd: alignEnd),
+          child: ApiKeyStatus(keys: keys, client: FakeLlmClient(modelName: 'gemini-flash-latest'), checkKey: check, alignEnd: alignEnd, onChanged: onChanged),
         ),
       ),
     ),
@@ -35,6 +35,39 @@ Future<void> open(WidgetTester tester, ApiKeyStore keys, {ApiKeyCheck? check, bo
 }
 
 void main() {
+  group('휴지통(키 지우기)', () {
+    testWidgets('키가 없으면 휴지통이 없다', (tester) async {
+      await open(tester, MemoryApiKeyStore());
+      expect(find.byTooltip('키 지우기'), findsNothing);
+    });
+
+    testWidgets('휴지통을 눌러도 [취소]면 키가 그대로다', (tester) async {
+      final keys = MemoryApiKeyStore(fullKey);
+      await open(tester, keys);
+      await tester.tap(find.byTooltip('키 지우기'));
+      await tester.pumpAndSettle();
+      expect(find.text('저장된 API 키를 지울까요?'), findsOneWidget);
+      await tester.tap(find.text('취소'));
+      await tester.pumpAndSettle();
+      expect(await keys.read(), fullKey);
+    });
+
+    testWidgets('확인하면 키를 지우고 [API 키 필요]로 바뀌며 알린다', (tester) async {
+      final keys = MemoryApiKeyStore(fullKey);
+      var changed = 0;
+      await open(tester, keys, onChanged: () => changed++);
+      await tester.tap(find.byTooltip('키 지우기'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('키 지우기'));
+      await tester.pumpAndSettle();
+      expect(await keys.read(), isNull);
+      expect(find.text('API 키 필요'), findsOneWidget);
+      expect(find.byTooltip('키 지우기'), findsNothing);
+      expect(find.text('API 키를 지웠어요. AI 분석을 하려면 다시 넣어 주세요.'), findsOneWidget);
+      expect(changed, 1);
+    });
+  });
+
   group('#302 키 상태 새로고침', () {
     testWidgets('키가 있으면 [연결 다시 확인]이 보이고, 누르면 저장된 키로 연결을 확인해 연결됨으로 바뀐다', (tester) async {
       final checked = <String>[];
@@ -47,7 +80,7 @@ void main() {
       expect(checked, [fullKey]);
       expect(find.text('API 키 연결됨'), findsOneWidget);
       expect(find.text('API 키 입력됨'), findsNothing);
-      expect(find.text('gemini-flash-latest · 키 ••••••••3F2A'), findsOneWidget, reason: '모델·가린 키 줄은 그대로');
+      expect(find.text('키 ••••••••3F2A'), findsOneWidget, reason: '모델·가린 키 줄은 그대로');
       expect(find.textContaining(fullKey), findsNothing, reason: '키 원문은 화면에 없다');
     });
 
