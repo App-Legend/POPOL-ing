@@ -270,7 +270,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('12/11 이름 오른쪽 ▶ 로 프로젝트를 열고, 이름 밑 요약·개수 줄 없이 검사 시각은 기준 목록 아래', (tester) async {
+  testWidgets('12/11 이름 오른쪽 [프로젝트 열기]로 프로젝트를 열고, 이름 밑 요약·개수 줄 없이 검사 시각은 기준 목록 아래', (tester) async {
     final store = CodeCheckStore.memory();
     final sent = prepareCodeCheck(const [CodeCheckFile('api/config.js', 'x'), CodeCheckFile('api/server.js', 'y')], const {});
     final result = parseCodeCheck(reply, projectId: 'my-team-project', at: now, model: 'm', sent: sent)!;
@@ -305,7 +305,7 @@ void main() {
     expect(again.top, greaterThan(tester.getRect(find.byKey(const Key('check-time'))).bottom), reason: '[다시 검사]는 맨 아래');
     expect(again.left, greaterThan(tester.getRect(btn('검사 기록 지우기')).right), reason: '[검사 기록 지우기] 오른쪽');
     expect((again.center.dy - tester.getRect(btn('검사 기록 지우기')).center.dy).abs(), lessThan(4), reason: '같은 줄');
-    expect(btn('프로젝트 열기'), findsNothing, reason: '아래쪽 [프로젝트 열기] 버튼은 없앤다');
+    expect(btn('프로젝트 열기'), findsOneWidget, reason: '이름 옆 한 곳에만');
     final detail = find.ancestor(of: open, matching: find.byType(Column)).first;
     await expand(tester, 'security'); // 위험 카드 안 이유가 요약과 같은 글이라 접고 본다
     expect(find.descendant(of: detail, matching: find.text(result.mostUrgent)), findsNothing);
