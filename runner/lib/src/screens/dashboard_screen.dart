@@ -18,6 +18,7 @@ import 'file_tree_panel.dart';
 import 'health_section.dart';
 import 'item_log_view.dart';
 import '../github/open_url.dart';
+import 'html_page.dart';
 import 'item_status.dart';
 import 'run_flow.dart';
 
@@ -59,6 +60,7 @@ class DashboardScreen extends StatefulWidget {
     this.dockerOff,
     this.webPage,
     this.openUrl = openInBrowser,
+    this.openFile = openFileWithDefaultApp,
   });
 
   final String projectId;
@@ -135,6 +137,9 @@ class DashboardScreen extends StatefulWidget {
   final Future<bool?> Function(int port)? webPage;
   final Future<void> Function(Uri url) openUrl;
 
+  /// HTML 만 있는 프로젝트의 [브라우저로 열기]. 기본 프로그램(대개 브라우저)으로 연다.
+  final Future<void> Function(String path) openFile;
+
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
@@ -144,6 +149,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? _loadError;
   RunSummary? _summary;
   GitStatus? _git;
+
+  /// Git 저장소가 아니라고 확인됐다. 그때만 Git 탭을 숨긴다(읽는 동안 탭이 보였다 사라지며 깜빡이지 않게).
+  var _notGit = false;
   final _reasons = <ItemRef, String?>{};
 
   late final RunnerRunFlow _runFlow = widget.runFlow ??
@@ -225,7 +233,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     Future<void> show() async {
       final read = ++_gitRead;
       final status = await widget.git?.status(folder);
-      if (mounted && read == _gitRead) setState(() => _git = status); // 늦게 끝난 옛 확인이 새 결과를 덮지 않게
+      if (mounted && read == _gitRead) {
+        setState(() {
+          _git = status; // 늦게 끝난 옛 확인이 새 결과를 덮지 않게
+          _notGit = widget.git != null && status == null;
+        });
+      }
     }
 
     await show();
@@ -240,6 +253,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// 밖에서 켜고 끈 항목과 Git 상태(원격 접속 없이)를 다시 읽는다. 창 복귀와 새로고침(F5) 때.
   void _refresh() {
+    _htmlFolder = null; // HTML 만 있는 프로젝트인지 다시 본다
     setState(() => _skipSeen = _summary);
     unawaited(widget.checkExternal?.call(_id));
     unawaited(_checkDocker());
@@ -309,6 +323,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool _outsideDocker(ServiceConfig s) => widget.outsideCompose?.call(_ref(s)) ?? false;
 
   List<ServiceConfig> get _services => _project?.config?.services ?? const [];
+
+  /// 실행 항목 없이 HTML 만 있는 프로젝트면 열 HTML 경로([htmlPageOf]). 이런 프로젝트는 실행 상태·로그 없이 [브라우저로 열기]만 둔다.
+  /// 폴더를 매번 읽지 않게 기억하고, 새로고침 때 다시 본다.
+  String? get _htmlPage {
+    final p = _project;
+    if (p == null || _services.isNotEmpty) return null;
+    if (_htmlFolder != p.folderPath) {
+      _htmlFolder = p.folderPath;
+      _htmlCache = htmlPageOf(p.folderPath);
+    }
+    return _htmlCache;
+  }
+
+  String? _htmlFolder;
+  String? _htmlCache;
+
+  /// 숨긴 탭: HTML 만 있는 프로젝트의 로그 탭(0), Git 저장소가 아닌 프로젝트의 Git 탭.
+  bool _tabHidden(int i) => i == 0 ? _htmlPage != null && widget.tabs.isNotEmpty : _notGit && widget.tabs[i - 1].id == 'git';
+
+  /// 보이는 탭. 고른 탭이 숨겨졌으면 보이는 첫 탭을 보인다.
+  int get _shownTab {
+    if (_tab > widget.tabs.length || !_tabHidden(_tab)) return _tab;
+    for (var i = 0; i <= widget.tabs.length; i++) {
+      if (!_tabHidden(i)) return i;
+    }
+    return _tab;
+  }
+
+  Future<void> _openHtml(String path) async {
+    try {
+      await widget.openFile(path);
+    } on Object {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('브라우저로 열지 못했어요. 이 파일을 직접 열어 주세요: $path')));
+    }
+  }
 
   /// 지금 실패했거나, 마지막 전체 실행에서 실패했고 아직 안 뜬 항목.
   bool _isFailing(ServiceConfig s) {
@@ -571,11 +620,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
       side: MediaQuery.sizeOf(context).width < _railBelow ? null : _rail(p),
       children: [
         if (alerts.isNotEmpty) Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: alerts),
-        if (_tab == 0) ...[
+        if (_shownTab == 0) ...[
           if (_services.isNotEmpty) _flow(),
           _logTab(),
         ] else
-          widget.tabs[_tab - 1].build(context, _id),
+          widget.tabs[_shownTab - 1].build(context, _id),
       ],
       ),
     );
@@ -640,7 +689,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 constraints: BoxConstraints(maxWidth: narrow ? box.maxWidth * 0.6 : 520),
                 child: Text(p.name, overflow: TextOverflow.ellipsis, maxLines: 1, style: TextStyle(fontSize: compact || narrow ? 20 : 24, fontWeight: FontWeight.w700)),
               ),
-              StatusChip(summary.label, summary.tone, loading: states.any(isStarting)),
+              if (_htmlPage == null) StatusChip(summary.label, summary.tone, loading: states.any(isStarting)),
             ]);
         // 좁으면 버튼이 다음 줄로 넘어간다
         Widget actions({required bool compact}) => Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: _runButtons(summary, anyUp, allBusy, compact: compact, narrow: narrow));
@@ -678,7 +727,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ]);
                     final run = Column(crossAxisAlignment: narrow ? CrossAxisAlignment.start : CrossAxisAlignment.end, spacing: 8, children: [
                       actions(compact: false),
-                      Text('마지막 실행 : ${_summary == null ? '없음' : _time(_summary!.startedAt)}', style: const TextStyle(fontSize: 12.5, color: C.text2)),
+                      if (_htmlPage == null) Text('마지막 실행 : ${_summary == null ? '없음' : _time(_summary!.startedAt)}', style: const TextStyle(fontSize: 12.5, color: C.text2)),
                     ]);
                     // 좁으면 옆에 둘 자리가 없어 소개 아래에 버튼을 둔다
                     return narrow
@@ -713,6 +762,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// 실행 전에는 재생 아이콘, 실행 중에는 정지(사각형) 아이콘. 글자는 툴팁·스크린 리더용 이름으로 둔다.
   /// 전체 실행을 기다리는 중에도 정지가 보여, 받는 중·켜는 중 어느 때든 [전체 종료]로 멈춘다.
   List<Widget> _runButtons(({String label, (Color, Color) tone}) summary, bool anyUp, bool allBusy, {required bool compact, required bool narrow}) {
+    if (_htmlPage case final page?) return [_iconAction(compact, '브라우저로 열기', Icons.open_in_browser, () => _openHtml(page))];
     return [
       if (_devices case final model?) DeviceMenu(model: model, compact: compact, iconOnly: narrow),
       if (anyUp || allBusy)
@@ -828,7 +878,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               if (sentence != null) Text(sentence, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: sentenceColor)),
               ?widget.setupPanels.headline?.call(context, p),
-              if (_services.isEmpty && !_configBroken) ?widget.setupPanels.setup?.call(context, p), // 깨진 파일은 실행 방법이 없는 게 아니다
+              if (_services.isEmpty && !_configBroken && _htmlPage == null) ?widget.setupPanels.setup?.call(context, p), // 깨진 파일은 실행 방법이 없는 게 아니다
               // 창이 넓어도 한 줄이 끝없이 길어지지 않게 폭을 제한하고, 세 줄을 넘으면 줄인다(전체는 마우스를 올리면 보인다)
               if (about?.summary case final summary? when summary.trim().isNotEmpty)
                 ConstrainedBox(
@@ -837,9 +887,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 if (repo != null) _repoLink(repo, muted),
-                if (about?.memo case final memo?) ...[if (repo != null) const Text('·', style: muted), Text('메모 ${memo.trim().length}자', style: muted)],
                 if (_summary case final s? when s.items.isNotEmpty) ...[
-                  if (repo != null || about?.memo != null) const Text('·', style: muted),
+                  if (repo != null) const Text('·', style: muted),
                   Text(_counts(s), style: muted),
                 ],
               ]),
@@ -896,6 +945,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (_configBroken && projectSummary(states, configBroken: true).label == '설정 오류') {
       return '설정 파일에 고칠 곳이 있어요. 아래 안내를 보고 설정 탭에서 고쳐 주세요.';
     }
+    if (_htmlPage != null) return null; // [브라우저로 열기] 버튼만으로 충분하다
     if (_services.isEmpty) {
       return widget.setupPanels.setup != null ? '실행 방법을 아직 못 찾았어요.' : '실행 항목이 아직 없어요. popoling.yaml 에 실행 방법을 적어 주세요.';
     }
@@ -1225,13 +1275,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     return Row(key: const ValueKey('project-tabs'), children: [
       for (final (i, label) in labels.indexed)
+        if (!_tabHidden(i))
         InkWell(
           onTap: () => setState(() => _tab = i),
           child: Container(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: _tab == i ? C.primary : Colors.transparent, width: 2))),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: _shownTab == i ? C.primary : Colors.transparent, width: 2))),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(label, key: const ValueKey('tab-label'), style: TextStyle(fontSize: 14, fontWeight: _tab == i ? FontWeight.w600 : FontWeight.w400, color: _tab == i ? C.text : C.text2)),
+              Text(label, key: const ValueKey('tab-label'), style: TextStyle(fontSize: 14, fontWeight: _shownTab == i ? FontWeight.w600 : FontWeight.w400, color: _shownTab == i ? C.text : C.text2)),
               badge(i),
             ]),
           ),

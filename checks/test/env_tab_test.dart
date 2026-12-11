@@ -303,9 +303,10 @@ void main() {
     expect(find.textContaining('>='), findsNothing);
   });
 
-  testWidgets('맨 위 안내에 점검 시각', (tester) async {
+  testWidgets('맨 위에는 점검 시각만 보인다(설명 문장은 뺐다)', (tester) async {
     await pump(tester, tab());
-    expect(find.textContaining(RegExp(r'비교했어요 · \d\d:\d\d에 점검')), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^\d\d:\d\d에 점검$')), findsOneWidget);
+    expect(find.textContaining('도구와 포트를 확인하고'), findsNothing);
   });
 
   testWidgets('[환경 다시 점검]: 점검 중… 글자를 보여 주고, 끝나면 알린다', (tester) async {

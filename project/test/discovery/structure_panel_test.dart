@@ -53,12 +53,17 @@ void main() {
     await pump(t);
     expect(find.text('프로젝트 구조'), findsOneWidget);
     expect(find.textContaining('분석: 11/30 14:02 · 규칙'), findsOneWidget);
+    // 폴더는 찾은 것과 같은 줄, 근거 파일만 아래 칩으로 뺀다
     expect(find.textContaining('백엔드 · backend/ · Java, Spring Boot'), findsOneWidget);
-    expect(find.textContaining('프론트엔드 · frontend/'), findsOneWidget);
-    expect(find.textContaining('근거 docker-compose.yml (mysql:8)'), findsOneWidget);
+    expect(find.textContaining('프론트엔드 · frontend/ · Node.js, React'), findsOneWidget);
+    expect(find.text('backend/build.gradle'), findsOneWidget);
+    expect(find.text('docker-compose.yml (mysql:8)'), findsOneWidget);
     expect(find.textContaining('AWS'), findsWidgets);
     expect(find.text('GET /api/orders'), findsOneWidget);
-    expect(find.textContaining('API 2개 · 근거 backend/openapi.yaml'), findsOneWidget);
+    expect(find.text('API 2개'), findsOneWidget);
+    expect(find.text('backend/openapi.yaml'), findsOneWidget);
+    expect(find.byTooltip('이 파일을 보고 찾았어요'), findsWidgets);
+    expect(find.text('확인할 주소 추가'), findsNothing);
   });
 
   testWidgets('CI/CD: 워크플로마다 종류·이름·실행 조건·이은 폴더 → 배포 대상·근거 파일', (t) async {
@@ -83,9 +88,11 @@ void main() {
     );
     await pump(t);
     expect(find.text('CI/CD'), findsOneWidget);
-    expect(find.text('CI · CI Front · PR 때·push 때 · frontend · 근거 .github/workflows/ci.yml'), findsOneWidget);
-    expect(find.text('배포 · CD Backend · 수동 실행 · backend → AWS EC2 (SSH) · 근거 .github/workflows/cd.yml'), findsOneWidget);
-    expect(find.text('CI · Lint · 저장소 전체 · 근거 .github/workflows/lint.yml'), findsOneWidget);
+    expect(find.text('CI · CI Front · PR 때·push 때 · frontend'), findsOneWidget);
+    expect(find.text('.github/workflows/ci.yml'), findsOneWidget);
+    expect(find.text('배포 · CD Backend · 수동 실행 · backend → AWS EC2 (SSH)'), findsOneWidget);
+    expect(find.text('.github/workflows/cd.yml'), findsOneWidget);
+    expect(find.text('CI · Lint · 저장소 전체'), findsOneWidget);
   });
 
   testWidgets('CI/CD: 워크플로가 없으면(12/10 이전 분석 포함) 줄을 두지 않는다', (t) async {
@@ -153,6 +160,48 @@ void main() {
     await t.tap(find.text('다시 분석'));
     await t.pumpAndSettle();
     expect(find.textContaining('분석: 12/1 09:05'), findsOneWidget);
+    expect(find.textContaining('바뀐 것'), findsOneWidget, reason: '다시 분석하면 앞 결과와 비교해 알려 준다');
+  });
+
+  testWidgets('분석이 못 찾았어도 popoling.yaml 에 그 폴더를 실행하는 항목을 직접 적었으면 "실행 방법 모름"을 안 보인다', (t) async {
+    await store.save(p.id, at38); // 분석이 찾은 실행 항목은 없다
+    await pump(t);
+    expect(find.textContaining('백엔드 · backend/ · Java, Spring Boot · 실행 방법 모름'), findsOneWidget);
+    p = p.copyWith(config: ProjectConfig(services: [ProcessService(id: 'api', command: const ['./gradlew', 'bootRun'], cwd: './backend')]));
+    await pump(t);
+    expect(find.textContaining('백엔드 · backend/ · Java, Spring Boot · 실행 방법 모름'), findsNothing);
+    expect(find.textContaining('프론트엔드 · frontend/ · Node.js, React · 실행 방법 모름'), findsOneWidget, reason: '적지 않은 폴더는 그대로');
+  });
+
+  testWidgets('실행하지 않는 기타 폴더가 2개 이상이면 한 줄에 폴더 칩으로 묶는다', (t) async {
+    await store.save(
+      p.id,
+      ProjectAnalysis(
+        parts: [
+          at38.parts.first,
+          for (final d in ['core', 'runner', 'qa']) ProjectPart(path: d, role: PartRole.other, stack: const ['Flutter'], evidence: Evidence(path: '$d/pubspec.yaml')),
+        ],
+        analyzedAt: DateTime(2026, 12, 11),
+      ),
+    );
+    await pump(t);
+    expect(find.textContaining('백엔드 · backend/'), findsOneWidget, reason: '실행하는 부분은 그대로 한 줄씩');
+    expect(find.text('기타 3개 · 실행하지 않는 폴더(라이브러리 등)'), findsOneWidget);
+    expect(find.text('core/'), findsOneWidget);
+    expect(find.textContaining('기타 · core/'), findsNothing);
+    expect(find.byTooltip('근거 qa/pubspec.yaml'), findsOneWidget);
+  });
+
+  test('changeNote: 같으면 "바뀐 것 없음", 다르면 무엇이 몇 개 늘고 빠졌는지', () {
+    final later = ProjectAnalysis(
+      parts: at38.parts,
+      databases: at38.databases,
+      externals: const [],
+      apis: [...at38.apis, const ApiRoute(method: 'POST', path: '/api/orders', evidence: Evidence(path: 'backend/openapi.yaml'))],
+      analyzedAt: DateTime(2026, 12, 11),
+    );
+    expect(changeNote(at38, at38), '바뀐 것 없음');
+    expect(changeNote(at38, later), '바뀐 것: 외부 연결 1개 빠짐, API 1개 추가');
   });
 }
 

@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
+import '../code_project.dart';
+
 /// 프로젝트 추가 화면의 "이 PC에서 프로젝트로 보이는 폴더 N건" 목록(FR-22).
 class CandidateList extends StatefulWidget {
   const CandidateList({super.key, required this.found, this.home, required this.onRegister, this.busy = false});
@@ -83,6 +85,8 @@ class _CandidateListState extends State<CandidateList> {
               child: Text(_short(d.folderPath), overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 13, color: C.text2)),
             ),
             if (d.registeredId != null) const StatusChip('이미 등록됨', C.idle, dot: false),
+            // 표시 파일이 .git 하나뿐이면 코드가 있는지 한 번 더 본다(코드 파일만 있는 폴더도 .git 하나로 잡힌다)
+            if (d.markers case ['.git'] when codeFolderKind(d.folderPath) == CodeFolder.gitOnly) const StatusChip('실행 파일 없음', C.warn, dot: false),
           ]),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
           Btn('선택한 ${picked.length}개 등록', primary: true, onPressed: picked.isEmpty || widget.busy ? null : () => widget.onRegister(picked)),
