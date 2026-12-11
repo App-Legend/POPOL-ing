@@ -407,4 +407,31 @@ void main() {
       expect(await adapter.history((Directory(at('plain'))..createSync()).path), isNull);
     });
   });
+
+  group('repositoryFolder', () {
+    late Directory root;
+    setUp(() => root = Directory.systemTemp.createTempSync('popoling_repo_folder'));
+    tearDown(() => root.deleteSync(recursive: true));
+    String sep(String a, String b) => '$a${Platform.pathSeparator}$b';
+
+    test('바로 아래에 저장소가 하나면 그 폴더, worktree(.git 파일)는 세지 않는다', () {
+      Directory(sep(sep(root.path, 'app'), '.git')).createSync(recursive: true);
+      Directory(sep(root.path, 'wt-fix')).createSync();
+      File(sep(sep(root.path, 'wt-fix'), '.git')).writeAsStringSync('gitdir: ../app/.git/worktrees/wt-fix');
+      Directory(sep(root.path, 'docs')).createSync();
+      expect(GitAdapter.repositoryFolder(root.path), sep(root.path, 'app'));
+    });
+
+    test('저장소가 둘이면 고르지 않고, 저장소 안이면 그대로 둔다', () {
+      Directory(sep(sep(root.path, 'a'), '.git')).createSync(recursive: true);
+      Directory(sep(sep(root.path, 'b'), '.git')).createSync(recursive: true);
+      expect(GitAdapter.repositoryFolder(root.path), root.path);
+      expect(GitAdapter.repositoryFolder(sep(root.path, 'a')), sep(root.path, 'a'));
+    });
+
+    test('아래에 저장소가 없으면 그대로 둔다', () {
+      Directory(sep(root.path, 'docs')).createSync();
+      expect(GitAdapter.repositoryFolder(root.path), root.path);
+    });
+  });
 }
