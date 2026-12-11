@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:popoling_core/contracts.dart';
@@ -7,12 +9,13 @@ import 'code_check.dart';
 /// 코드 점검에 코드 파일과 따로 보낼 것(README·앱이 아는 실행 정보)을 만든다(기획서 §2 'AI가 보는 것', 12/09).
 ///
 /// README 가 실제와 맞는지는 README 와 앱이 아는 실행 정보를 비교해서 본다. 둘 다 `core` 계약만으로 만들어 규칙 검사(C)를 기다리지 않는다.
-/// 커밋 기록은 규칙 검사에 칸이 생긴 뒤에 잇는다(그동안 빈 목록).
+/// 커밋 기록은 프로젝트 폴더에서 `git log` 로 직접 읽는다(#338, 12/11 규칙 검사를 기다리지 않기로 함). 로그인·인터넷 없이 폴더 안 `.git` 만 본다.
 ///
-/// **보내지 않는 것**: 환경 변수 값(`env`)·`.env` 파일 이름·원격 주소와 준비 확인 주소(host·URL)·내 컴퓨터 경로(도구 설치 경로, 절대 경로 폴더).
+/// **보내지 않는 것**: 환경 변수 값(`env`)·`.env` 파일 이름·원격 주소와 준비 확인 주소(host·URL)·내 컴퓨터 경로(도구 설치 경로, 절대 경로 폴더)·
+/// 커밋 작성자 이름·이메일·본문(읽지도 않는다).
 /// 보내는 줄에 비밀값처럼 보이는 글이 섞여 있으면 [prepareCodeCheck] 가 줄째 `●●●` 로 바꾼다.
 class CheckExtrasBuilder {
-  CheckExtrasBuilder({required this.projects, this.env, this.lastRun, this.analyses, this.readText = _readFile});
+  CheckExtrasBuilder({required this.projects, this.env, this.lastRun, this.analyses, this.readText = _readFile, this.runGit = _runGit});
 
   final ProjectRepository projects;
 
@@ -28,9 +31,13 @@ class CheckExtrasBuilder {
   /// 파일 글을 읽는다. 없거나 못 읽으면 null. 테스트에서 바꿔 끼운다.
   final Future<String?> Function(String path) readText;
 
+  /// [folder] 에서 `git` 을 [args] 로 실행해 출력을 돌려준다. 실패·시간 초과면 null. 테스트에서 바꿔 끼운다.
+  final Future<String?> Function(List<String> args, String folder) runGit;
+
   /// 앱에 등록된 계약으로 만든다. 프로젝트 저장소는 꼭 있어야 하고, 환경 점검·실행기·분석 저장소는 아직 등록되지 않았으면 없는 대로 둔다.
   /// 누를 때마다 만들어 데모 모드 등에서 나중에 바꿔 끼운 구현을 쓴다.
-  factory CheckExtrasBuilder.fromRegistry(AppRegistry app, {Future<String?> Function(String path) readText = _readFile}) {
+  factory CheckExtrasBuilder.fromRegistry(AppRegistry app,
+      {Future<String?> Function(String path) readText = _readFile, Future<String?> Function(List<String> args, String folder) runGit = _runGit}) {
     T? tryRead<T extends Object>() {
       try {
         return app.read<T>();
@@ -45,6 +52,7 @@ class CheckExtrasBuilder {
       lastRun: tryRead<Orchestrator>()?.lastRun,
       analyses: tryRead<ProjectAnalysisStore>(),
       readText: readText,
+      runGit: runGit,
     );
   }
 
@@ -67,7 +75,81 @@ class CheckExtrasBuilder {
     } on Object {
       return const CheckExtras();
     }
-    return CheckExtras(readme: await _readme(project.folderPath), runInfo: await _runInfo(project));
+    return CheckExtras(readme: await _readme(project.folderPath), runInfo: await _runInfo(project), commits: await _commits(project.folderPath));
+  }
+
+  /// 한 커밋에서 보낼 파일 이름 수. 넘으면 `외 N개` 로 줄인다(잠금 파일 같은 큰 커밋이 글을 다 차지하지 않게).
+  static const commitFiles = 10;
+
+  /// `git log` 가 이보다 오래 걸리면 멈추고 빈 목록.
+  static const gitTimeout = Duration(seconds: 10);
+
+  /// 이 폴더를 건드린 최근 커밋 [maxCheckCommits] 개의 번호·제목(첫 줄)·바꾼 파일 이름. 병합 커밋은 뺀다(자동 제목이라 질을 볼 수 없다).
+  /// 작성자·이메일·본문은 형식에 넣지 않아 읽지도 않는다. git 이 없거나 저장소가 아니면 빈 목록.
+  Future<List<CommitInfo>> _commits(String folder) async {
+    if (!await hasGit(folder)) return const []; // 저장소가 아니면 git 을 띄우지 않는다
+    final out = await runGit([
+      '-c', 'core.quotepath=false', // 한글 파일 이름을 \354… 로 바꾸지 않게
+      'log', '-n', '$maxCheckCommits', '--no-merges', '--no-color', '--name-only',
+      '--format=%x1e%h%x1f%s',
+      '--', '.', // 이 폴더를 건드린 커밋만(큰 저장소 안의 하위 폴더 프로젝트)
+    ], folder);
+    if (out == null) return const [];
+    return parseGitLog(out);
+  }
+
+  /// [folder] 나 그 위 폴더에 `.git`(폴더 또는 워크트리의 파일)이 있는가. 읽기만 한다.
+  static Future<bool> hasGit(String folder) async {
+    try {
+      var dir = Directory(folder).absolute;
+      for (var i = 0; i < 64; i++) {
+        final mark = '${dir.path}${Platform.pathSeparator}.git';
+        if (await Directory(mark).exists() || await File(mark).exists()) return true;
+        final up = dir.parent;
+        if (up.path == dir.path) return false; // 맨 위
+        dir = up;
+      }
+    } on Object {
+      return false;
+    }
+    return false;
+  }
+
+  /// `git log --format=%x1e%h%x1f%s --name-only` 출력을 커밋 목록으로.
+  static List<CommitInfo> parseGitLog(String out) {
+    final commits = <CommitInfo>[];
+    for (final record in out.split(String.fromCharCode(0x1e))) {
+      final lines = record.split('\n');
+      final head = lines.first.split(String.fromCharCode(0x1f));
+      if (head.length < 2 || head.first.trim().isEmpty) continue;
+      final files = [for (final l in lines.skip(1)) if (l.trim().isNotEmpty) l.trim()];
+      commits.add(CommitInfo(
+        head.first.trim(),
+        head.sublist(1).join(' ').trim(),
+        files.length <= commitFiles ? files : [...files.take(commitFiles), '외 ${files.length - commitFiles}개'],
+      ));
+    }
+    return commits;
+  }
+
+  /// 셸을 거치지 않고 인자 배열로 `git` 을 실행한다. 끝나지 않으면 [gitTimeout] 뒤에 멈춘다.
+  static Future<String?> _runGit(List<String> args, String folder) async {
+    final Process p;
+    try {
+      if (!await Directory(folder).exists()) return null;
+      p = await Process.start('git', args, workingDirectory: folder, environment: const {'GIT_TERMINAL_PROMPT': '0'});
+    } on Object {
+      return null; // git 이 없음
+    }
+    final out = p.stdout.transform(utf8.decoder).join();
+    unawaited(p.stderr.drain<void>());
+    try {
+      final code = await p.exitCode.timeout(gitTimeout);
+      return code == 0 ? await out : null;
+    } on TimeoutException {
+      p.kill();
+      return null;
+    }
   }
 
   /// 프로젝트 폴더 맨 위의 README(앞 [readmeLines] 줄). 하위 폴더의 README 는 보지 않는다.
