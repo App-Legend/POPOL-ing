@@ -2,6 +2,7 @@
 library;
 
 export 'ui/add_check_dialog.dart';
+export 'ui/detected_checks_dialog.dart';
 export 'ui/fields.dart';
 export 'ui/mascot.dart';
 export 'ui/project_summary.dart';

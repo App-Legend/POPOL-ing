@@ -41,6 +41,7 @@ class DashboardScreen extends StatefulWidget {
     this.panels = const ProjectPanels(),
     this.setupPanels = const ProjectSetupPanels(),
     this.qa,
+    this.suggester,
     this.fileHistory,
     this.runFlow,
     this.rail,
@@ -85,6 +86,7 @@ class DashboardScreen extends StatefulWidget {
 
   /// 로그 탭 아래 헬스체크. 없으면 숨긴다.
   final QaRunner? qa;
+  final CheckSuggester? suggester;
 
   /// pull 뒤 바뀐 명령 확인 창에 popoling.yaml 을 바꾼 커밋을 보여 준다(#103). 없으면 커밋 없이 묻는다.
   final FileHistory? fileHistory;
@@ -1277,7 +1279,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final s = _selectedService;
     final logs = widget.logs;
     final qa = widget.qa;
-    final health = qa == null ? null : HealthSection(projectId: _id, qa: qa, projects: widget.projects, summary: widget.panels.qaSummary, recheck: _recheck);
+    final health = qa == null ? null : HealthSection(projectId: _id, qa: qa, projects: widget.projects, summary: widget.panels.qaSummary, recheck: _recheck, suggester: widget.suggester);
     if (s == null || logs == null) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
         const Text('로그가 있는 실행 항목이 없어요.', style: TextStyle(color: C.muted)),

@@ -48,9 +48,9 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('주소 저장소가 없으면 [검사할 주소 추가]를 숨긴다', (tester) async {
+  testWidgets('주소 저장소가 없으면 [검사 추가]를 숨긴다', (tester) async {
     await _pump(tester, HealthSection(projectId: _id, qa: FakeQaRunner(projects)));
-    expect(find.text('검사할 주소 추가'), findsNothing);
+    expect(find.text('검사 추가'), findsNothing);
   });
 
   testWidgets('표에 검사 시각 칸이 있다', (tester) async {
@@ -60,7 +60,7 @@ void main() {
 
   testWidgets('새 검사를 추가하면 checks 끝에 저장하고 바로 다시 검사한다', (tester) async {
     await openAndCheck(tester);
-    await tester.tap(find.text('검사할 주소 추가').first);
+    await tester.tap(find.text('검사 추가'));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byKey(const ValueKey('check-name')), '결제 API');
@@ -78,11 +78,12 @@ void main() {
 
   testWidgets('주소 칸 아래에 토큰은 \${이름}으로 적으라는 안내가 있고, \${이름} 주소도 저장된다', (tester) async {
     await openAndCheck(tester);
-    await tester.tap(find.text('검사할 주소 추가').first);
+    await tester.tap(find.text('검사 추가'));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('check-env-hint')), findsOneWidget);
-    expect(find.textContaining('.env'), findsWidgets);
+    final hint = tester.widget<Tooltip>(find.byKey(const ValueKey('check-env-hint')));
+    expect(hint.message, contains(r'${API_TOKEN}'));
+    expect(hint.message, contains('.env'));
 
     await tester.enterText(find.byKey(const ValueKey('check-name')), '외부 API');
     await tester.enterText(find.byKey(const ValueKey('check-url')), r'https://api.example.com/health?token=${API_TOKEN}');
@@ -90,6 +91,49 @@ void main() {
     await tester.pumpAndSettle();
 
     expect((await checksOf(_id)).last.url, r'https://api.example.com/health?token=${API_TOKEN}');
+  });
+
+  testWidgets('실행 항목을 고르면 채운 값으로 저장하고, 창을 연 사이 다른 곳에서 더한 검사는 남긴다', (tester) async {
+    final service = (await projects.getProject(_id)).config!.services.first;
+    final suggester = FakeCheckSuggester(suggestions: {
+      service.id: const CheckSuggestion(name: '채운 검사', options: [CheckConfig(name: '채운 검사', port: 1234)]),
+    });
+    await _pump(tester, HealthSection(projectId: _id, qa: FakeQaRunner(projects), projects: projects, suggester: suggester));
+    await tester.tap(find.text('검사 추가'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('직접 입력'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('check-service')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(service.id).last);
+    await tester.pumpAndSettle();
+
+    final p = await projects.getProject(_id);
+    await projects.updateProject(p.copyWith(config: p.config!.copyWith(checks: [...p.config!.checks, const CheckConfig(name: '밖에서 더한 검사', port: 1)])));
+    await tester.tap(find.text('저장'));
+    await tester.pumpAndSettle();
+
+    final names = [for (final c in await checksOf(_id)) c.name];
+    expect(names, containsAll(['밖에서 더한 검사', '채운 검사']));
+  });
+
+  testWidgets('[검사 추가]의 감지 목록에서 고른 것만 저장한다', (tester) async {
+    final services = (await projects.getProject(_id)).config!.services;
+    final before = (await checksOf(_id)).length;
+    final suggester = FakeCheckSuggester(suggestions: {
+      services.first.id: const CheckSuggestion(name: '감지', options: [CheckConfig(name: '감지', port: 4321)]),
+    });
+    await _pump(tester, HealthSection(projectId: _id, qa: FakeQaRunner(projects), projects: projects, suggester: suggester));
+    await tester.tap(find.text('검사 추가'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('감지'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1개 추가'));
+    await tester.pumpAndSettle();
+
+    final checks = await checksOf(_id);
+    expect(checks.length, before + 1);
+    expect(checks.last.toMap(), {'name': '감지', 'port': 4321});
   });
 
   testWidgets('"설정 필요" 줄에서 열면 그 검사에 포트를 채운다', (tester) async {
@@ -112,7 +156,7 @@ void main() {
 
   testWidgets('잘못 적으면 쉬운 말로 알려 주고 저장하지 않는다', (tester) async {
     await openAndCheck(tester);
-    await tester.tap(find.text('검사할 주소 추가').first);
+    await tester.tap(find.text('검사 추가'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('저장'));
@@ -149,7 +193,7 @@ void main() {
     );
     final repo = FakeProjectRepository(projects: [broken]);
     await _pump(tester, HealthSection(projectId: _id, qa: FakeQaRunner(repo), projects: repo));
-    await tester.tap(find.text('검사할 주소 추가'));
+    await tester.tap(find.text('검사 추가'));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('check-name')), findsNothing);
@@ -168,7 +212,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('검사 중…'), findsNothing);
 
-    await tester.tap(find.text('검사할 주소 추가').first);
+    await tester.tap(find.text('검사 추가'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('check-name')), '결제 API');
     await tester.enterText(find.byKey(const ValueKey('check-url')), 'http://localhost:9000/health');

@@ -10,16 +10,19 @@ import 'package:popoling_core/ui.dart';
 /// 로그 탭 아래 헬스체크(FR-10, 목업 v2 3번). [QaRunner] 계약만으로 그린다.
 ///
 /// 진짜 QaRunner 가 아직 없어 가짜면 "샘플" 라벨을 붙인다(가짜 결과가 진짜처럼 보이지 않게).
-/// [projects] 가 있으면 [검사할 주소 추가]로 popoling.yaml 의 checks 에 저장하고(#95), 줄마다 [삭제]로 뺀다(#308).
+/// [projects] 가 있으면 [검사 추가]로 popoling.yaml 의 checks 에 저장하고(#95), 줄마다 [삭제]로 뺀다(#308).
 /// 표에는 지금 설정에 있는 검사만 보인다(지난 검사 기록에 남은 지운 검사는 숨긴다).
 class HealthSection extends StatefulWidget {
-  const HealthSection({super.key, required this.projectId, required this.qa, this.projects, this.summary, this.recheck});
+  const HealthSection({super.key, required this.projectId, required this.qa, this.projects, this.summary, this.recheck, this.suggester});
 
   final String projectId;
   final QaRunner qa;
 
-  /// 검사할 주소를 저장할 곳. 없으면 [검사할 주소 추가]를 숨긴다.
+  /// 검사할 주소를 저장할 곳. 없으면 [검사 추가]를 숨긴다.
   final ProjectRepository? projects;
+
+  /// 있으면 [검사 추가]가 감지 목록부터 열고, 입력 창에서도 실행 항목을 골라 자동으로 채운다(#308). 없으면 바로 입력 창이다.
+  final CheckSuggester? suggester;
 
   /// 결과 아래 [AI 요약] 자리. 없으면 숨긴다.
   final Widget Function(BuildContext context, QaRun run)? summary;
@@ -154,7 +157,70 @@ class _HealthSectionState extends State<HealthSection> {
     }
   }
 
-  /// [검사할 주소 추가]. [fillName] 이면 그 '설정 필요' 검사에 주소를 채운다. 저장한 뒤 바로 다시 검사한다.
+  /// [검사 추가]의 감지 목록. 고른 것만 저장하고 바로 다시 검사한다. [직접 입력]이면 입력 창으로 넘긴다(#308).
+  Future<void> _addDetected() async {
+    final projects = widget.projects!;
+    final Project project;
+    try {
+      project = await projects.getProject(widget.projectId);
+    } catch (_) {
+      if (mounted) setState(() => _error = '프로젝트를 찾지 못했어요');
+      return;
+    }
+    if (!mounted) return;
+    if (project.configIssues.isNotEmpty) {
+      setState(() => _error = '설정 파일(popoling.yaml)에 고칠 곳이 있어 저장할 수 없어요. 설정 탭에서 먼저 확인해 주세요.');
+      return;
+    }
+    final config = project.config ?? const ProjectConfig();
+    final picked = await showDetectedChecksDialog(
+      context,
+      project: project,
+      services: config.services,
+      existing: config.checks,
+      suggester: widget.suggester!,
+    );
+    if (picked == null || !mounted) return;
+    if (picked.isEmpty) return _addCheck();
+    // 창을 열어 둔 사이 설정 파일이 바뀌었을 수 있어 저장 직전에 다시 읽는다. 그 사이 생긴 것과 겹치면 빼거나 번호를 붙인다.
+    final Project latest;
+    try {
+      latest = await projects.getProject(widget.projectId);
+    } catch (_) {
+      if (mounted) setState(() => _error = '프로젝트를 찾지 못했어요');
+      return;
+    }
+    if (!mounted) return;
+    if (latest.configIssues.isNotEmpty) {
+      setState(() => _error = '설정 파일(popoling.yaml)에 고칠 곳이 있어 저장할 수 없어요. 설정 탭에서 먼저 확인해 주세요.');
+      return;
+    }
+    final now = latest.config ?? const ProjectConfig();
+    final checks = [...now.checks];
+    for (final c in picked) {
+      if (checks.any((e) => sameCheckTarget(e, c))) continue;
+      final name = freeCheckName(c.name, {for (final e in checks) e.name});
+      checks.add(CheckConfig(name: name, url: c.url, port: c.port, host: c.host, expectStatus: c.expectStatus));
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await projects.updateProject(latest.copyWith(config: now.copyWith(checks: checks)));
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = '검사할 주소를 저장하지 못했어요';
+        });
+      }
+      return;
+    }
+    if (mounted) await _check();
+  }
+
+  /// 입력 창([직접 입력], 줄의 [검사할 주소 추가]). [fillName] 이면 그 '설정 필요' 검사에 주소를 채운다. 저장한 뒤 바로 다시 검사한다.
   Future<void> _addCheck({String? fillName}) async {
     final projects = widget.projects!;
     final Project project;
@@ -174,17 +240,35 @@ class _HealthSectionState extends State<HealthSection> {
       context,
       fillName: fillName,
       takenNames: {for (final c in config.checks) c.name},
+      project: project,
+      services: config.services,
+      suggester: widget.suggester,
     );
     if (check == null || !mounted) return;
-    final checks = fillName == null
-        ? [...config.checks, check]
-        : [for (final c in config.checks) c.name == fillName ? check : c];
+    // 창을 열어 둔 사이 설정 파일이 바뀌었을 수 있어 저장 직전에 다시 읽는다.
+    final Project latest;
+    try {
+      latest = await projects.getProject(widget.projectId);
+    } catch (_) {
+      if (mounted) setState(() => _error = '프로젝트를 찾지 못했어요');
+      return;
+    }
+    if (!mounted) return;
+    final now = latest.config ?? const ProjectConfig();
+    final exists = now.checks.any((c) => c.name == check.name);
+    if (latest.configIssues.isNotEmpty || (fillName == null && exists)) {
+      setState(() => _error = latest.configIssues.isNotEmpty
+          ? '설정 파일(popoling.yaml)에 고칠 곳이 있어 저장할 수 없어요. 설정 탭에서 먼저 확인해 주세요.'
+          : '그 사이 같은 이름의 검사가 생겨서 저장하지 않았어요.');
+      return;
+    }
+    final checks = exists ? [for (final c in now.checks) c.name == check.name ? check : c] : [...now.checks, check];
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await projects.updateProject(project.copyWith(config: config.copyWith(checks: checks)));
+      await projects.updateProject(latest.copyWith(config: now.copyWith(checks: checks)));
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -208,10 +292,10 @@ class _HealthSectionState extends State<HealthSection> {
       titleAction: _busy
           ? const StatusChip('검사 중…', C.warn, loading: true)
           : run == null ? null : (failed > 0 ? StatusChip('실패 $failed', C.bad) : const StatusChip('모두 통과', C.ok)),
-      subtitle: run == null ? '적어 둔 주소가 지금 응답하는지 확인해요' : '적어 둔 주소가 지금 응답하는지 확인해요 · ${_time(run.startedAt)}',
       actions: [
         if (widget.qa is FakeQaRunner) const StatusChip('샘플 · 진짜 검사 기능이 아직 없어요', C.idle, dot: false),
-        if (widget.projects != null) Btn('검사할 주소 추가', small: true, onPressed: locked ? null : _addCheck),
+        if (widget.projects != null)
+          Btn('검사 추가', small: true, onPressed: locked ? null : (widget.suggester == null ? _addCheck : _addDetected)),
         Btn('다시 검사', small: true, onPressed: locked ? null : _check),
       ],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
@@ -259,5 +343,4 @@ class _HealthSectionState extends State<HealthSection> {
   static String _clock(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
 
-  static String _time(DateTime t) => '${t.month}/${t.day} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 }
