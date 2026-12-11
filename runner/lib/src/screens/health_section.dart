@@ -13,7 +13,7 @@ import 'package:popoling_core/ui.dart';
 /// [projects] 가 있으면 [검사 추가]로 popoling.yaml 의 checks 에 저장하고(#95), 줄마다 [삭제]로 뺀다(#308).
 /// 표에는 지금 설정에 있는 검사만 보인다(지난 검사 기록에 남은 지운 검사는 숨긴다).
 class HealthSection extends StatefulWidget {
-  const HealthSection({super.key, required this.projectId, required this.qa, this.projects, this.summary, this.recheck, this.suggester});
+  const HealthSection({super.key, required this.projectId, required this.qa, this.projects, this.summary, this.recheck, this.suggester, this.changedAt});
 
   final String projectId;
   final QaRunner qa;
@@ -23,6 +23,10 @@ class HealthSection extends StatefulWidget {
 
   /// 있으면 [검사 추가]가 감지 목록부터 열고, 입력 창에서도 실행 항목을 골라 자동으로 채운다(#308). 없으면 바로 입력 창이다.
   final CheckSuggester? suggester;
+
+  /// 항목 상태가 마지막으로 바뀐 시각. 지금 결과가 이보다 오래됐으면 알아서 한 번 다시 검사한다.
+  /// 단, 이 컴퓨터 밖으로 요청을 보내는 검사가 하나라도 있으면 알아서 하지 않는다(누르지 않았는데 `.env` 값이 밖으로 나갈 수 있다).
+  final DateTime? changedAt;
 
   /// 결과 아래 [AI 요약] 자리. 없으면 숨긴다.
   final Widget Function(BuildContext context, QaRun run)? summary;
@@ -48,6 +52,12 @@ class _HealthSectionState extends State<HealthSection> {
   var _deleting = false;
   String? _error;
 
+  /// 지난 검사 기록을 읽었는가. 읽기 전에는 결과가 오래됐는지 모른다.
+  var _loaded = false;
+
+  /// 알아서 검사를 이미 해 본 [HealthSection.changedAt]. 검사가 실패해도 되풀이하지 않게.
+  DateTime? _checkedFor;
+
   @override
   void initState() {
     super.initState();
@@ -67,7 +77,42 @@ class _HealthSectionState extends State<HealthSection> {
     }, onError: (_) {});
     widget.qa.history(widget.projectId).then((h) {
       if (mounted && _last == null && h.isNotEmpty) _show(h.first);
-    }, onError: (_) {}); // 이력을 못 읽으면 빈 상태로 둔다
+    }, onError: (_) {}).whenComplete(() { // 이력을 못 읽으면 빈 상태로 둔다
+      _loaded = true;
+      _checkAfterRun();
+    });
+  }
+
+  @override
+  void didUpdateWidget(HealthSection old) {
+    super.didUpdateWidget(old);
+    if (widget.changedAt != old.changedAt) _checkAfterRun();
+  }
+
+  static bool _leavesThisComputer(CheckConfig check) {
+    const local = {'localhost', '127.0.0.1', '::1', '0.0.0.0'};
+    final url = check.url;
+    if (url != null) return !local.contains(Uri.tryParse(url)?.host);
+    return check.host != null && !local.contains(check.host);
+  }
+
+  /// 상태가 바뀌기 전의 결과를 남겨 두지 않는다. 검사 중이면 그 검사가 끝난 뒤 다시 본다.
+  Future<void> _checkAfterRun() async {
+    final changedAt = widget.changedAt;
+    if (!mounted || !_loaded || _busy || _deleting || changedAt == null || changedAt == _checkedFor) return;
+    final last = _last;
+    if (last != null && !last.startedAt.isBefore(changedAt)) return;
+    _checkedFor = changedAt;
+    final projects = widget.projects;
+    if (projects != null) {
+      try {
+        final checks = (await projects.getProject(widget.projectId)).config?.checks ?? const <CheckConfig>[];
+        if (checks.isEmpty || checks.any(_leavesThisComputer)) return;
+      } catch (_) {
+        return;
+      }
+    }
+    if (mounted && !_busy) await _check();
   }
 
   void _show(QaRun run) => setState(() {
@@ -112,7 +157,10 @@ class _HealthSectionState extends State<HealthSection> {
     } catch (_) {
       if (mounted) setState(() => _error = '헬스체크를 하지 못했어요');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        unawaited(_checkAfterRun());
+      }
     }
   }
 
@@ -154,6 +202,7 @@ class _HealthSectionState extends State<HealthSection> {
         _deleting = false;
         _error = error;
       });
+      unawaited(_checkAfterRun()); // 삭제하는 동안 전체 실행이 끝났을 수 있다
     }
   }
 
