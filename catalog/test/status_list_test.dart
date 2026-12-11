@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_catalog/src/run_info.dart';
 import 'package:popoling_catalog/src/status_list.dart';
+import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
 import 'package:popoling_core/ui.dart';
 
@@ -61,5 +62,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('열림 /dashboard'), findsOneWidget);
     expect(opened.last, 'shop-clone');
+  });
+
+  testWidgets('실패를 눌러 원인을 보고 돌아오면 `실패 · 확인함`으로 흐리게 바뀐다', (tester) async {
+    await pump(tester);
+    await tester.tap(find.text('shop-clone'));
+    await tester.pumpAndSettle();
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('실패 · 눌러서 원인 보기'), findsNothing);
+    expect(find.text('실패 · 확인함'), findsOneWidget);
+    expect(find.text('shop-clone'), findsOneWidget, reason: '목록에는 남아 다시 들어갈 수 있다');
+  });
+
+  testWidgets('앱을 다시 켜 항목이 모두 중지로 읽혀도 마지막 실행이 실패면 실패로 보인다', (tester) async {
+    final runs = FakeRunInfoSource({
+      'shop-clone': RunInfo(lastRunAt: now.subtract(const Duration(hours: 1)), lastSucceeded: false, states: const [ItemState.stopped, ItemState.stopped]),
+    });
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: Scaffold(body: StatusList(projects: FakeProjectRepository.withSamples(), runs: runs, clock: () => now)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('실패 · 눌러서 원인 보기'), findsOneWidget);
   });
 }
