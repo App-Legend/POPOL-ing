@@ -27,7 +27,15 @@ PR을 올리면 GitHub가 자동으로 하는 검사. 설정: `.github/workflows
 
 - 실제 화면과 버튼 동작: PR 체크박스의 macOS·Windows 확인으로 사람이 본다.
 - Windows에서 건너뛰는 테스트(`runner_orchestrator_test.dart` 등)
-- 배포용(release) 빌드
+- 배포용(release) 빌드: PR 검사에는 없고, 아래 "릴리스"에서 따로 만든다
+
+## 릴리스
+
+설정: `.github/workflows/release.yml`
+
+- `v0.9.0` 같은 태그를 올리면 macOS `.dmg`와 Windows 설치 파일을 만들어 GitHub 릴리스에 붙인다.
+- 먼저 그 커밋이 `main`에 병합됐는지, 그 커밋의 CI가 통과했는지 확인한다. 아니면 만들지 않는다.
+- 서명하지 않은 파일이라 설치할 때 OS 경고가 뜬다. 안내는 [README의 설치하기](../README.md#설치하기).
 
 ## 실패하면
 

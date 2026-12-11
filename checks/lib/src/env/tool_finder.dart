@@ -14,17 +14,41 @@ import 'package:popoling_core/models.dart';
 class FoundTool {
   const FoundTool(this.requirement, this.evidence);
 
-  final CliRequirement requirement;
+  final Requirement requirement;
 
   /// 어느 파일에서 무엇을 보고 찾았는지. 예: `package.json 의 engines.node`
   final String evidence;
 
-  String get cli => requirement.cli;
+  /// 같은 도구인지 가르는 이름: 명령은 `node`, 개발 키트는 `android`·`xcode`.
+  String get cli => requirementName(requirement);
+
+  /// 적혀 있던 버전 범위. 없으면 null.
+  String? get version => switch (requirement) {
+        CliRequirement(:final version) => version,
+        _ => null,
+      };
+
+  /// 화면에 보일 이름.
+  String get label => switch (cli) {
+        SdkRequirement.android => 'Android SDK',
+        SdkRequirement.xcode => 'Xcode',
+        final name => name,
+      };
 }
+
+/// [r] 의 이름. 명령이면 명령 이름, 개발 키트면 종류, Docker 면 `docker`.
+String requirementName(Requirement r) => switch (r) {
+      CliRequirement(:final cli) => cli,
+      DockerRequirement() => 'docker',
+      SdkRequirement(:final kind) => kind,
+    };
 
 /// 프로젝트 폴더와 그 바로 아래 폴더의 설정 파일을 읽어 필요한 도구를 찾는다.
 class ToolFinder {
-  const ToolFinder({this.maxSubfolders = 30});
+  const ToolFinder({this.maxSubfolders = 30, this.isMacOS});
+
+  /// null 이면 이 컴퓨터를 따른다. Xcode 는 맥에서만 제안한다.
+  final bool? isMacOS;
 
   /// 훑을 하위 폴더 수 상한. 폴더가 아주 많은 저장소에서 오래 걸리지 않게.
   final int maxSubfolders;
@@ -278,6 +302,22 @@ class ToolFinder {
         out.add(FoundTool(CliRequirement(cli, version: range), '$prefix.tool-versions 의 ${parts[0]} 줄'));
       }
     }
+
+    // 개발 키트: 폴더 이름과 설정 파일만 본다. 안드로이드는 `android/` 의 gradle 파일, Xcode 는 `ios/`·`macos/` 의 Xcode 프로젝트.
+    Future<bool> inside(String sub, bool Function(String lowerName) match) async {
+      final real = lower[sub];
+      if (real == null) return false;
+      return (await _names(Directory('${dir.path}${Platform.pathSeparator}$real'))).any((n) => match(n.toLowerCase()));
+    }
+
+    bool gradle(String n) => n == 'build.gradle' || n == 'build.gradle.kts' || n == 'settings.gradle' || n == 'settings.gradle.kts';
+    bool xcode(String n) => n == 'podfile' || n.endsWith('.xcodeproj') || n.endsWith('.xcworkspace');
+    if (await inside('android', gradle)) {
+      out.add(FoundTool(const SdkRequirement(SdkRequirement.android), '${prefix}android/ 폴더의 gradle 파일'));
+    }
+    if ((isMacOS ?? Platform.isMacOS) && (await inside('ios', xcode) || await inside('macos', xcode) || names.any((n) => xcode(n.toLowerCase())))) {
+      out.add(FoundTool(const SdkRequirement(SdkRequirement.xcode), '${prefix}ios/·macos/ 폴더의 Xcode 프로젝트'));
+    }
     return out;
   }
 
@@ -299,11 +339,16 @@ class ToolFinder {
   };
 
   /// 같은 도구는 한 줄로. 버전이 적힌 제안을 먼저 쓰고, 둘 다 있으면 먼저 찾은 것을 쓴다.
+  static String? _versionOf(FoundTool t) => switch (t.requirement) {
+        CliRequirement(:final version) => version,
+        _ => null,
+      };
+
   static List<FoundTool> _merge(List<FoundTool> all) {
     final byCli = <String, FoundTool>{};
     for (final t in all) {
       final old = byCli[t.cli];
-      if (old == null || (old.requirement.version == null && t.requirement.version != null)) byCli[t.cli] = t;
+      if (old == null || (_versionOf(old) == null && _versionOf(t) != null)) byCli[t.cli] = t;
     }
     return byCli.values.toList();
   }

@@ -42,7 +42,7 @@ Future<bool> showFixGuide(BuildContext context, GuideFix guide) async =>
       builder: (c) => Dialog(
         child: DialogBody(guide.title, maxWidth: 520, [
           Text(guide.body, style: const TextStyle(fontSize: 14, color: C.text2, height: 1.6)),
-          if (guide.command case final cmd?) _CommandBox([commandLine(cmd)], copy: true),
+          if (guide.lines.isNotEmpty) _CommandBox([for (final cmd in guide.lines) commandLine(cmd)], copy: true),
           if (guide.url case final url?)
             Row(spacing: 8, children: [
               const Text('설치 안내', style: TextStyle(fontSize: 13, color: C.text2)),
