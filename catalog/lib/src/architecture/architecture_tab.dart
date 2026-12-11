@@ -5,6 +5,7 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
 import 'architecture.dart';
+import 'pipeline_list.dart';
 
 /// 프로젝트 화면의 `구조` 탭(FR-24, AT-43). 등록 분석 결과와 `popoling.yaml` 로 구조도를 그린다.
 ///
@@ -161,8 +162,7 @@ class _ArchitectureTabState extends State<ArchitectureTab> {
           Expanded(
             child: Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
               const Text('시스템 아키텍처', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              Text('${_date(analysis.analyzedAt)} 분석 · 화살표 ${diagram.arrows.length}개', style: const TextStyle(fontSize: 13, color: C.muted)),
-              const Text('화살표는 근거가 확실한 곳만 그려요. 상자를 누르면 근거가 보여요.', style: TextStyle(fontSize: 13, color: C.muted)),
+              Text('${_date(analysis.analyzedAt)} 분석', style: const TextStyle(fontSize: 13, color: C.muted)),
             ]),
           ),
           ?_aiButton(),
@@ -173,7 +173,17 @@ class _ArchitectureTabState extends State<ArchitectureTab> {
           onTap: (id) => setState(() => _selected = _selected == id ? null : id),
           stateOf: (serviceId) => widget.runner.stateOf(ItemRef(projectId: widget.projectId, serviceId: serviceId)),
         ),
-        if (selected != null) _Detail(box: selected, diagram: diagram),
+        if (selected != null)
+          _Detail(
+            box: selected,
+            diagram: diagram,
+            pipelines: [
+              if (selected.path case final path?)
+                for (final p in analysis.pipelines)
+                  if (p.partPaths.any((x) => x == path || x == './$path')) p,
+            ],
+          ),
+        if (analysis.pipelines.isNotEmpty) PipelineList(analysis.pipelines),
       ]),
     );
   }
@@ -608,6 +618,7 @@ String _subtitle(ArchBox b, ArchDiagram d) => switch (b.kind) {
         },
       ArchKind.database => b.place == ArchPlace.docker ? 'DB · Docker' : 'DB',
       ArchKind.external => '외부 서비스',
+      ArchKind.deploy => '배포 대상',
     };
 
 class _BoxView extends StatelessWidget {
@@ -662,6 +673,7 @@ class _BoxView extends StatelessWidget {
                       ),
                     ]),
                     if (box.stack.isNotEmpty) Wrap(spacing: 6, runSpacing: 6, children: [for (final s in box.stack) Tag(s)]),
+                    if (box.badges.isNotEmpty) Wrap(spacing: 6, runSpacing: 6, children: [for (final b in box.badges) PipelineBadge(b)]),
                     if (box.serviceIds.isNotEmpty || box.ports.isNotEmpty)
                       Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
                         for (final id in box.serviceIds) _chip(stateOf(id), many ? id : null),
@@ -690,7 +702,16 @@ class _ArrowPainter extends CustomPainter {
         ..strokeWidth = hot ? 2.2 : 1.6
         ..strokeJoin = StrokeJoin.round
         ..style = PaintingStyle.stroke;
-      canvas.drawPath(r.path, paint);
+      if (r.arrow.why == ArrowWhy.deploy) {
+        // 배포는 실행 때 부르는 연결(실선)과 구분해 점선으로
+        for (final m in r.path.computeMetrics()) {
+          for (var d = 0.0; d < m.length; d += 10) {
+            canvas.drawPath(m.extractPath(d, d + 6), paint);
+          }
+        }
+      } else {
+        canvas.drawPath(r.path, paint);
+      }
       _head(canvas, r.path, paint.color);
     }
   }
@@ -719,9 +740,12 @@ class _ArrowPainter extends CustomPainter {
 
 /// 고른 상자의 근거와 이어진 화살표.
 class _Detail extends StatelessWidget {
-  const _Detail({required this.box, required this.diagram});
+  const _Detail({required this.box, required this.diagram, this.pipelines = const []});
   final ArchBox box;
   final ArchDiagram diagram;
+
+  /// 이 부분 폴더를 다루는 워크플로.
+  final List<Pipeline> pipelines;
 
   @override
   Widget build(BuildContext context) {
@@ -736,6 +760,7 @@ class _Detail extends StatelessWidget {
               ArrowWhy.entry => '사용자가 이 화면을 열어요',
               ArrowWhy.dependsOn => '설정에 "먼저 시작할 항목"으로 적혀 있어요',
               ArrowWhy.evidence => '근거 파일이 ${title(a.from)} 폴더 안에 있어요',
+              ArrowWhy.deploy => '배포 워크플로가 ${title(a.from)} 폴더를 다뤄요',
             },
           ].join(' · '),
     ];
@@ -750,6 +775,7 @@ class _Detail extends StatelessWidget {
             if (e.detail case final d?) Text(d, style: mono.copyWith(fontSize: 13, color: C.muted)),
           ]),
         if (box.serviceIds.isNotEmpty) Text('실행 항목: ${box.serviceIds.join(', ')}', style: const TextStyle(fontSize: 13, color: C.text2)),
+        if (pipelines.isNotEmpty) Text('CI/CD: ${pipelines.map((p) => p.name).join(', ')}', style: const TextStyle(fontSize: 13, color: C.text2)),
         if (links.isNotEmpty) ...[
           const SizedBox(height: 2),
           const Text('이어진 화살표', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: C.text2)),

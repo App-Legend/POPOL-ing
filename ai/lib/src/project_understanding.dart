@@ -249,6 +249,7 @@ ProjectAnalysis mergeUnderstanding(ProjectAnalysis base, AiUnderstanding ai, Dat
     services: services,
     skipped: base.services.isNotEmpty ? base.skipped : const [], // AI 가 새로 준 실행 항목이면 규칙이 뺀 항목 안내는 맞지 않는다
     requires: requirementsFor(services),
+    pipelines: base.pipelines, // 워크플로는 규칙만 찾는다
     sources: {...base.sources, AnalysisSource.ai},
     analyzedAt: at,
   );

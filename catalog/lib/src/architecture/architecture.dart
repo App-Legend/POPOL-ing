@@ -8,7 +8,15 @@ import 'package:popoling_core/models.dart';
 /// 줄 배치. 왼쪽에서 오른쪽으로 사용자 → 프론트엔드 → 백엔드 → DB·외부 연결.
 enum ArchColumn { entry, client, server, data }
 
-enum ArchKind { user, part, database, external }
+enum ArchKind {
+  user,
+  part,
+  database,
+  external,
+
+  /// 배포 대상(FR-23 CI/CD). 예: `AWS EC2 (SSH)`
+  deploy,
+}
 
 /// 어디서 도는지. 화면에서 점선 묶음으로 감싼다.
 enum ArchPlace {
@@ -67,9 +75,10 @@ class ArchBox {
     this.evidence = const [],
     this.serviceIds = const [],
     this.ports = const [],
+    this.badges = const [],
   });
 
-  /// `user`·`part:<폴더>`·`db:<이름>`·`ext:<이름>`
+  /// `user`·`part:<폴더>`·`db:<이름>`·`ext:<이름>`·`deploy:<이름>`
   final String id;
   final ArchKind kind;
   final ArchColumn column;
@@ -89,7 +98,13 @@ class ArchBox {
   /// 이 상자와 이어진 실행 항목 id. 상태 라벨을 붙인다.
   final List<String> serviceIds;
   final List<int> ports;
+
+  /// 이 부분 폴더를 다루는 워크플로의 종류. `CI`·`배포` 순.
+  final List<String> badges;
 }
+
+const ciBadge = 'CI';
+const deployBadge = '배포';
 
 /// 화살표를 그은 근거.
 enum ArrowWhy {
@@ -101,6 +116,9 @@ enum ArrowWhy {
 
   /// DB·외부 연결의 근거 파일이 그 부분 폴더 안에 있다
   evidence,
+
+  /// 배포 워크플로가 이 부분 폴더를 다루고(working-directory·paths) 배포 대상 단서가 있다. 점선으로 그린다.
+  deploy,
 }
 
 /// [from] 이 [to] 를 쓴다. [label] 은 연결 방식(예: `HTTP`·`JDBC`). 근거로 알 수 없으면 null.
@@ -173,6 +191,23 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
           },
       }.toList();
 
+  List<Pipeline> pipelinesOf(String path) => [for (final x in analysis.pipelines) if (x.partPaths.map(_norm).contains(path)) x];
+
+  // 배포 대상 → 상자 id. 외부 연결로도 찾은 같은 대상(이름이 같거나 `AWS` 와 `AWS EC2 (SSH)`)이면 그 상자 하나에 근거를 모은다.
+  final targetBox = <String, String>{};
+  final extraEvidence = <String, List<Evidence>>{};
+  for (final x in analysis.pipelines) {
+    for (final t in x.targets) {
+      final ext = analysis.externals.where((e) => t.name == e.name || t.name.startsWith('${e.name} ')).firstOrNull;
+      final id = ext == null ? 'deploy:${t.name}' : 'ext:${ext.name}';
+      targetBox[t.name] = id;
+      final list = extraEvidence.putIfAbsent(id, () => []);
+      for (final e in t.evidence) {
+        if (!list.any((o) => o.path == e.path && o.detail == e.detail)) list.add(e);
+      }
+    }
+  }
+
   final partBoxes = [
     for (final (:path, :part) in parts)
       ArchBox(
@@ -190,6 +225,10 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
         evidence: [part.evidence],
         serviceIds: idsFor('part:$path'),
         ports: portsFor('part:$path'),
+        badges: [
+          if (pipelinesOf(path).any((x) => x.kind == PipelineKind.ci)) ciBadge,
+          if (pipelinesOf(path).any((x) => x.kind == PipelineKind.deploy)) deployBadge,
+        ],
       ),
   ];
   // 분석이 못 알아본 실행 항목: 역할을 짐작하지 않고 이름만으로 상자를 둔다(틀린 역할보다 없는 역할이 낫다)
@@ -245,8 +284,19 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
         title: ext.name,
         place: ArchPlace.cloud,
         logo: techLogos[ext.name],
-        evidence: ext.evidence,
+        evidence: [...ext.evidence, ...?extraEvidence['ext:${ext.name}']],
       ),
+    for (final MapEntry(key: name, value: id) in targetBox.entries)
+      if (id.startsWith('deploy:'))
+        ArchBox(
+          id: id,
+          kind: ArchKind.deploy,
+          column: ArchColumn.data,
+          title: name,
+          place: ArchPlace.cloud,
+          logo: techLogos[name],
+          evidence: extraEvidence[id]!,
+        ),
   ];
   final byId = {for (final b in boxes) b.id: b};
 
@@ -254,7 +304,7 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
   final seen = <String>{};
   void add(String from, String to, ArrowWhy why) {
     if (from == to || !seen.add('$from>$to')) return;
-    arrows.add(ArchArrow(from, to, why, _label(byId[from]!, byId[to]!, analysis)));
+    arrows.add(ArchArrow(from, to, why, why == ArrowWhy.deploy ? deployBadge : _label(byId[from]!, byId[to]!, analysis)));
   }
 
   // 0. 사용자 → 화면
@@ -287,6 +337,17 @@ ArchDiagram buildArchitecture(ProjectAnalysis analysis, ProjectConfig? config) {
 
   byEvidence('db', analysis.databases);
   byEvidence('ext', analysis.externals);
+
+  // 3. 배포: 배포 워크플로가 이은 부분 → 배포 대상. 부분에 이어지지 않으면 상자만 둔다.
+  for (final x in analysis.pipelines) {
+    if (x.kind != PipelineKind.deploy) continue;
+    for (final p in x.partPaths.map(_norm)) {
+      if (byId['part:$p'] == null) continue;
+      for (final t in x.targets) {
+        add('part:$p', targetBox[t.name]!, ArrowWhy.deploy);
+      }
+    }
+  }
 
   return ArchDiagram(boxes: boxes, arrows: arrows);
 }

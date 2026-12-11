@@ -92,6 +92,7 @@ class SetupController extends ChangeNotifier {
       services: rules.services.isEmpty ? previous.services : rules.services,
       skipped: rules.services.isEmpty ? previous.skipped : rules.skipped,
       requires: rules.requires.isEmpty ? previous.requires : rules.requires,
+      pipelines: rules.pipelines, // 워크플로는 규칙만 찾는다(AI 가 채우지 않음)
       sources: {...rules.sources, ...previous.sources},
       analyzedAt: rules.analyzedAt,
     );

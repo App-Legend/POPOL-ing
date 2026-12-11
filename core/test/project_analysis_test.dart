@@ -18,6 +18,17 @@ void main() {
         ],
         apis: const [ApiRoute(method: 'GET', path: '/api/users', evidence: Evidence(path: 'backend/openapi.yaml'))],
         services: const [ProcessService(id: 'frontend', command: ['npm', 'run', 'dev'], cwd: 'frontend', ports: [5173])],
+        pipelines: const [
+          Pipeline(
+            name: 'CD Backend',
+            file: '.github/workflows/cd-backend.yml',
+            kind: PipelineKind.deploy,
+            triggers: ['수동 실행'],
+            partPaths: ['backend'],
+            targets: [FoundThing(name: 'AWS EC2 (SSH)', evidence: [Evidence(path: '.github/workflows/cd-backend.yml', detail: '99줄 aws ec2')])],
+            evidence: [Evidence(path: '.github/workflows/cd-backend.yml', detail: 'environment: production')],
+          ),
+        ],
         sources: const {AnalysisSource.rules},
         analyzedAt: DateTime(2026, 11, 30, 14, 2),
       );
@@ -25,6 +36,12 @@ void main() {
   test('ProjectAnalysis 는 toMap/fromMap 으로 그대로 돌아온다', () {
     final a = full();
     expect(ProjectAnalysis.fromMap(a.toMap()).toMap(), a.toMap());
+  });
+
+  test('12/10 이전에 저장한 분석(pipelines 없음)은 빈 목록으로 읽는다', () {
+    final old = full().toMap()..remove('pipelines');
+    expect(ProjectAnalysis.fromMap(old).pipelines, isEmpty);
+    expect(ProjectAnalysis.fromMap(old).parts, hasLength(1));
   });
 
   test('fromMap 으로 돌아온 services 는 같은 명령·폴더·포트를 가진다', () {

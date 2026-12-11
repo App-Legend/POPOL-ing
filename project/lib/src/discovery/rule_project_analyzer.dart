@@ -5,6 +5,7 @@ import 'rules/database_rule.dart';
 import 'rules/external_rule.dart';
 import 'rules/folder_reader.dart';
 import 'rules/parts_rule.dart';
+import 'rules/pipeline_rule.dart';
 import 'rules/services_rule.dart';
 
 /// 규칙으로 구조와 실행 방법을 파악한다(FR-23). 읽기만 하고 명령은 실행하지 않는다.
@@ -66,6 +67,7 @@ class RuleProjectAnalyzer implements ProjectAnalyzer {
     final databases = await findDatabases(r, parts);
     final externals = await findExternals(r, parts);
     final apis = await findApis(r, parts);
+    final pipelines = await findPipelines(r, parts);
     onStep?.call(AnalysisStep.services);
     final services = await findServices(r, parts);
     // 검증에 걸린 항목은 빼고 나머지만 초안으로 둔다. 뺀 항목과 이유는 남겨 화면이 알린다(#315)
@@ -82,6 +84,7 @@ class RuleProjectAnalyzer implements ProjectAnalyzer {
       services: kept,
       skipped: skipped,
       requires: requirementsFor(kept),
+      pipelines: pipelines,
       sources: const {AnalysisSource.rules},
       analyzedAt: _clock(),
     );

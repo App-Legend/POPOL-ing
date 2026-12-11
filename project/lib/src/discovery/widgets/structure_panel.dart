@@ -8,7 +8,7 @@ import '../setup_controller.dart';
 import '../skipped_note.dart';
 import 'ai_busy.dart';
 
-/// 설정 탭 맨 위 "프로젝트 구조" 패널(FR-23). 구성·DB·외부 연결·API 를 근거와 함께 보여 준다.
+/// 설정 탭 맨 위 "프로젝트 구조" 패널(FR-23). 구성·DB·외부 연결·API·CI/CD 를 근거와 함께 보여 준다.
 class StructurePanel extends StatefulWidget {
   const StructurePanel({super.key, required this.project, required this.store, required this.controller, this.ai});
 
@@ -153,7 +153,18 @@ class _StructurePanelState extends State<StructurePanel> {
                   'API ${a.apis.length}개 · 근거 ${{for (final r in a.apis) r.evidence.path}.join(', ')}',
                 ]),
         ),
+        // 워크플로가 없으면(12/10 이전 분석도) 줄을 두지 않는다. 구조 탭과 같다
+        if (a.pipelines.isNotEmpty) ('CI/CD', lines([for (final p in a.pipelines) pipelineLine(p)])),
       ]),
     );
   }
 }
+
+/// CI/CD 한 줄. 예: `배포 · CD Backend · 수동 실행 · backend/server → AWS EC2 (SSH) · 근거 .github/workflows/cd-backend.yml`
+String pipelineLine(Pipeline p) => [
+      p.kind == PipelineKind.deploy ? '배포' : 'CI',
+      p.name,
+      if (p.triggers.isNotEmpty) p.triggers.join('·'),
+      '${p.partPaths.isEmpty ? '저장소 전체' : p.partPaths.join(', ')}${p.targets.isEmpty ? '' : ' → ${p.targets.map((t) => t.name).join(', ')}'}',
+      '근거 ${p.file}',
+    ].join(' · ');
