@@ -78,6 +78,9 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
 
   /// 접힌 목록에 보이는 프로젝트 수.
   static const _foldAt = 6;
+
+  /// 기준 줄을 손으로 펴거나 접은 것. 없으면 `위험` 만 펴 둔다. 프로젝트를 바꾸면 비운다.
+  final _opened = <CheckCriterion, bool>{};
   late final StreamSubscription<List<Project>> _sub;
 
   /// 고른 프로젝트의 "앱이 확인" 줄.
@@ -114,6 +117,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
 
   void _select(String? id) {
     _selected = id;
+    _opened.clear();
     // 고를 때마다 새로 훑는다(그사이 파일이 바뀌었을 수 있어서). 보여 준 줄·보낼 파일은 같은 한 번의 결과다.
     if (id != null) widget.source?.forget(id);
     _findings = id == null ? null : widget.source?.appFindings(id).catchError((Object _) => <CheckCriterion, List<AppFinding>>{});
@@ -291,24 +295,18 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
     final r = _results[p.id];
     const muted = TextStyle(fontSize: 13, color: C.muted, height: 1.6);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: [
-      Text(p.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-      if (r != null) ...[
-        Text(r.mostUrgent, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-        // 예전 결과(기준 3·4개)는 새 기준에 맞출 수 없어 검사 시각만 보여 준다(12/09)
-        Text(r.legacy ? '${_when(r.at)} 검사' : r.countsLabel, style: const TextStyle(fontSize: 13, color: C.text2)),
-      ] else
-        const Text('검사 기록 없음 · 검사 전', style: TextStyle(fontSize: 14, color: C.text2)),
-      FutureBuilder<Map<CheckCriterion, List<AppFinding>>>(
-        future: _findings,
-        builder: (context, snap) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
-          for (final c in CheckCriterion.values)
-            _criterion(c, r?.results.where((x) => x.criterion == c).firstOrNull, snap.data?[c] ?? const []),
-        ]),
-      ),
-      if (r != null && !r.legacy) ...[
-        Text('보낸 것: ${r.sentLabel} · ${r.model} · ${_when(r.at)}', style: mono.copyWith(fontSize: 12, color: C.text2)),
-        const Text(_caution, style: muted),
-      ],
+      // 이름 오른쪽 ▶ 는 프로젝트 화면을 연다. 요약·개수 줄은 두지 않고 검사 시각은 기준 목록 아래에(12/11)
+      Row(spacing: 8, children: [
+        Flexible(child: Text(p.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
+        IconButton(
+          key: const Key('open-project'),
+          tooltip: '프로젝트 열기',
+          icon: const Icon(Icons.play_arrow_rounded, color: C.primary),
+          style: IconButton.styleFrom(backgroundColor: C.primarySoft),
+          onPressed: () => Navigator.pushNamed(context, '/dashboard', arguments: p.id),
+        ),
+      ]),
+      // 검사 시작·진행·다시 검사는 기준 목록 위에 둔다(내리지 않고 바로 누르게, 12/11)
       if (widget.source == null)
         Notice(
           bg: C.headBg,
@@ -332,10 +330,20 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
             _ => _requestView(p, r),
           },
         ),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        Btn('프로젝트 열기', onPressed: () => Navigator.pushNamed(context, '/dashboard', arguments: p.id)),
-        if (r != null) Btn('검사 기록 지우기', onPressed: () => _clear(p, r)),
-      ]),
+      FutureBuilder<Map<CheckCriterion, List<AppFinding>>>(
+        future: _findings,
+        builder: (context, snap) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
+          for (final c in CheckCriterion.values)
+            _criterion(c, r?.results.where((x) => x.criterion == c).firstOrNull, snap.data?[c] ?? const []),
+        ]),
+      ),
+      // 예전 결과(기준 3·4개)도 검사 시각은 보여 준다(12/09)
+      if (r != null) Text('${_when(r.at)} 검사', key: const Key('check-time'), style: const TextStyle(fontSize: 13, color: C.text2)),
+      if (r != null && !r.legacy) ...[
+        Text('보낸 것: ${r.sentLabel} · ${r.model}', style: mono.copyWith(fontSize: 12, color: C.text2)),
+        const Text(_caution, style: muted),
+      ],
+      if (r != null) Align(alignment: Alignment.centerLeft, child: Btn('검사 기록 지우기', onPressed: () => _clear(p, r))),
     ]);
   }
 
@@ -384,25 +392,48 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
       CheckLevel.good => ('좋음', C.ok),
       CheckLevel.unchecked => ('확인 못 함', C.idle),
     };
+    final open = _opened[c] ?? r?.level == CheckLevel.danger;
     return Container(
       key: ValueKey('criterion-${c.name}'),
-      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(color: C.surface, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(10)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
-        Row(spacing: 10, children: [
-          Expanded(child: Text(c.label, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700))),
-          StatusChip(label, tone),
-        ]),
-        if (r != null && !fromAnswer) ...[
-          Text(r.reason, style: const TextStyle(fontSize: 14, height: 1.5)),
-          if (r.fix case final fix?) Text('고칠 방법 · $fix', style: small),
-        ],
-        for (final a in found) answer(a),
-        if (c.appChecks)
-          Text(findings.isEmpty ? '앱이 확인 · 아직 규칙 검사 결과가 없어요' : '앱이 확인 · ${findings.map((f) => f.text).join(' · ')}', style: small),
-        if (r != null && !fromAnswer && r.evidence.isNotEmpty) Text('근거 · ${r.evidence.join(', ')}', style: evidenceStyle),
-        // 확인 못 함 상태면 이유가 이미 같은 말이라 개수 줄을 또 쓰지 않는다
-        if (r != null && r.level != CheckLevel.unchecked && r.uncheckedCount > 0) Text('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 ${r.uncheckedCount}개', style: small),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // 한 줄: 기준 이름 · 상태(글자와 색) · 펼침. 누르면 이유·근거가 펼쳐진다(12/11)
+        Semantics(
+          button: true,
+          expanded: open,
+          label: '${c.label} $label ${open ? '접기' : '펼치기'}',
+          excludeSemantics: true,
+          child: InkWell(
+            key: ValueKey('criterion-head-${c.name}'),
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() => _opened[c] = !open),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(spacing: 10, children: [
+                Expanded(child: Text(c.label, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700))),
+                StatusChip(label, tone),
+                Icon(open ? Icons.expand_less : Icons.expand_more, size: 20, color: C.muted),
+              ]),
+            ),
+          ),
+        ),
+        if (open)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
+              if (r != null && !fromAnswer) ...[
+                Text(r.reason, style: const TextStyle(fontSize: 14, height: 1.5)),
+                if (r.fix case final fix?) Text('고칠 방법 · $fix', style: small),
+              ],
+              for (final a in found) answer(a),
+              if (c.appChecks)
+                Text(findings.isEmpty ? '앱이 확인 · 아직 규칙 검사 결과가 없어요' : '앱이 확인 · ${findings.map((f) => f.text).join(' · ')}', style: small),
+              if (r != null && !fromAnswer && r.evidence.isNotEmpty) Text('근거 · ${r.evidence.join(', ')}', style: evidenceStyle),
+              // 확인 못 함 상태면 이유가 이미 같은 말이라 개수 줄을 또 쓰지 않는다
+              if (r != null && r.level != CheckLevel.unchecked && r.uncheckedCount > 0) Text('보낸 파일에서 볼 곳이 없어 확인 못 한 질문 ${r.uncheckedCount}개', style: small),
+              if (r == null && !c.appChecks) const Text('AI 검사를 하면 여기에 이유와 근거가 나와요.', style: small),
+            ]),
+          ),
       ]),
     );
   }
