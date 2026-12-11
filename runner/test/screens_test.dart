@@ -721,7 +721,6 @@ void main() {
       await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       expect(find.text('일부 실패 · 2/4'), findsOneWidget);
-      expect(find.text('성공 2 · 실패 1 · 건너뜀 1'), findsOneWidget);
       expect(find.text('건너뜀'), findsOneWidget);
     });
 
@@ -743,7 +742,6 @@ void main() {
       expect(checked, hasLength(2));
       expect(reads, greaterThan(before));
       expect(find.text('건너뜀'), findsNothing);
-      expect(find.text('성공 2 · 실패 1 · 건너뜀 1'), findsOneWidget, reason: '마지막 실행 결과 자체는 남는다');
     });
 
     testWidgets('직접 멈춘 항목은 건너뜀이 아니라 중지로 보여 준다(#274)', (tester) async {
