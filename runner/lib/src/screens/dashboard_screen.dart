@@ -236,7 +236,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (mounted && read == _gitRead) {
         setState(() {
           _git = status; // 늦게 끝난 옛 확인이 새 결과를 덮지 않게
-          _notGit = widget.git != null && status == null;
+          // 시간 초과·git 오류도 null 이라, .git 이 정말 없을 때만 숨긴다
+          _notGit = widget.git != null && status == null && !hasGitDir(folder);
         });
       }
     }
@@ -328,7 +329,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// 폴더를 매번 읽지 않게 기억하고, 새로고침 때 다시 본다.
   String? get _htmlPage {
     final p = _project;
-    if (p == null || _services.isNotEmpty) return null;
+    if (p == null || _services.isNotEmpty || _configBroken) return null; // 깨진 파일은 실행 항목을 못 읽은 것이지 없는 게 아니다
     if (_htmlFolder != p.folderPath) {
       _htmlFolder = p.folderPath;
       _htmlCache = htmlPageOf(p.folderPath);

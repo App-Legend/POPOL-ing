@@ -25,6 +25,22 @@ void main() {
     expect(htmlPageOf(dir('one', ['page.htm', 'z.html']).path), endsWith('page.htm'));
     expect(htmlPageOf(dir('app', ['index.html', 'package.json']).path), isNull, reason: '빌드해야 하는 웹앱일 수 있다');
     expect(htmlPageOf(dir('none', ['notes.md']).path), isNull);
+    expect(htmlPageOf(dir('py', ['index.html', 'server.py']).path), isNull, reason: '서버 코드가 맨 위에 있다');
+    dir('mixed', ['index.html', 'app.js']);
+    dir('mixed/backend', ['pom.xml']);
+    expect(htmlPageOf('${root.path}/mixed'), isNull, reason: '하위 폴더에 프로젝트 파일이 있다');
+    dir('deep', ['index.html']);
+    dir('deep/apps/web', ['package.json']);
+    expect(htmlPageOf('${root.path}/deep'), isNull, reason: '두 단계 아래까지 본다');
+    dir('lib', ['index.html']);
+    dir('lib/node_modules/x', ['package.json']);
+    expect(htmlPageOf('${root.path}/lib'), endsWith('index.html'), reason: '받은 라이브러리 폴더는 보지 않는다');
+  });
+
+  test('hasGitDir: 그 폴더나 위 폴더에 .git 이 있으면 true', () {
+    dir('repo/.git', []);
+    expect(hasGitDir(dir('repo/web', []).path), isTrue);
+    expect(hasGitDir(dir('plain', []).path), isFalse);
   });
 
   testWidgets('HTML 만 있는 프로젝트: 실행 대신 [브라우저로 열기], 상태 칩·로그 탭 없이 다음 탭을 보인다', (tester) async {

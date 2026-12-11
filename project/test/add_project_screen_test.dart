@@ -96,7 +96,7 @@ void main() {
     expect(tester.widget<Btn>(find.widgetWithText(Btn, '등록하기')).onPressed, isNotNull);
   });
 
-  test('codeFolderKind: 맨 위나 한 단계 아래에 프로젝트·코드 파일이 있어야 하고, Git 만 있으면 gitOnly', () {
+  test('codeFolderKind: 맨 위부터 두 단계 아래까지 프로젝트·코드 파일이 있어야 하고, Git 만 있으면 gitOnly', () {
     final root = Directory.systemTemp.createTempSync('popoling_code_');
     addTearDown(() => root.deleteSync(recursive: true));
     Directory mk(String rel) => Directory('${root.path}/$rel')..createSync(recursive: true);
@@ -105,6 +105,7 @@ void main() {
     File('${mk('scripts').path}/run.py').writeAsStringSync('print(1)');
     File('${mk('mono/server').path}/go.mod').writeAsStringSync('module x');
     File('${mk('deep/a/b').path}/main.py').writeAsStringSync('');
+    File('${mk('deeper/a/b/c').path}/main.py').writeAsStringSync('');
     File('${mk('onlydeps/node_modules/x').path}/index.js').writeAsStringSync('');
     mk('notes/.git');
     File('${root.path}/notes/meeting.md').writeAsStringSync('');
@@ -115,7 +116,8 @@ void main() {
     expect(kind('docs'), CodeFolder.none);
     expect(kind('scripts'), CodeFolder.code);
     expect(kind('mono'), CodeFolder.code, reason: '한 단계 아래 프로젝트 파일');
-    expect(kind('deep'), CodeFolder.none, reason: '두 단계 아래는 보지 않는다');
+    expect(kind('deep'), CodeFolder.code, reason: '두 단계 아래(apps/web 같은 구성)까지 본다');
+    expect(kind('deeper'), CodeFolder.none, reason: '세 단계 아래는 보지 않는다');
     expect(kind('onlydeps'), CodeFolder.none, reason: 'node_modules 는 건너뛴다');
     expect(kind('notes'), CodeFolder.gitOnly);
     expect(kind('repo'), CodeFolder.code, reason: 'Git 이 있어도 코드가 있으면 프로젝트');

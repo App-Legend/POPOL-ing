@@ -40,9 +40,11 @@ const knownStacks = [
 List<({List<String> command, String why})> suggestCommands(String dir, {String? root}) {
   final out = <({List<String> command, String why})>[];
   try {
-    final (python, pythonWhy) = _pythonFor(dir, root ?? dir);
+    final pythons = _pythonFor(dir, root ?? dir);
     for (final (rel, named) in _pythonMains(dir)) {
-      out.add((command: [python, rel], why: '$pythonWhy · ${named ? '흔히 쓰는 시작 파일' : '__main__ 이 있는 파일'}'));
+      for (final (python, pythonWhy) in pythons) {
+        out.add((command: [python, rel], why: '$pythonWhy · ${named ? '흔히 쓰는 시작 파일' : '__main__ 이 있는 파일'}'));
+      }
     }
     final pkg = File('$dir/package.json');
     if (pkg.existsSync()) {
@@ -117,8 +119,9 @@ List<(String, bool)> _pythonMains(String dir) {
   ];
 }
 
-/// 쓸 파이썬과 그 이유. [dir] 부터 [root] 까지 올라가며 가상환경을 찾는다. 없으면 시스템 python3.
-(String, String) _pythonFor(String dir, String root) {
+/// 쓸 파이썬과 그 이유. [dir] 부터 [root] 까지 올라가며 가상환경을 찾는다.
+/// 없으면 macOS 용 python3 와 Windows 용 python 을 둘 다 준다(macOS 엔 python 이, Windows 엔 python3 가 없는 경우가 많다. 화면에서 OS 를 나누지 않으려고).
+List<(String, String)> _pythonFor(String dir, String root) {
   final rootKey = folderKey(root);
   var at = Directory(dir).absolute;
   var up = '';
@@ -126,14 +129,14 @@ List<(String, bool)> _pythonMains(String dir) {
     for (final v in const ['.venv', 'venv', 'env']) {
       // macOS·Linux 는 bin/python, Windows 는 Scripts/python.exe. 파일이 있는지만 보므로 OS 를 나누지 않는다
       for (final p in ['$v/bin/python', '$v/Scripts/python.exe']) {
-        if (File('${at.path}/$p').existsSync()) return (up.isEmpty ? './$p' : '$up$p', '가상환경(${up.isEmpty ? v : '$up$v'}) 파이썬');
+        if (File('${at.path}/$p').existsSync()) return [(up.isEmpty ? './$p' : '$up$p', '가상환경(${up.isEmpty ? v : '$up$v'}) 파이썬')];
       }
     }
     if (folderKey(at.path) == rootKey || at.parent.path == at.path) break;
     at = at.parent;
     up = '$up../';
   }
-  return ('python3', '시스템 python3 (가상환경 없음)');
+  return const [('python3', '가상환경 없음 · macOS'), ('python', '가상환경 없음 · Windows')];
 }
 
 bool _hasGoMain(String dir) => Directory(dir)
@@ -190,9 +193,17 @@ List<String> splitCommand(String line) {
 }
 
 /// [splitCommand] 의 반대. 띄어쓰기·따옴표가 든 단어나 빈 단어는 따옴표로 묶어 다시 나눠도 같은 단어가 되게 한다.
+/// 큰따옴표와 작은따옴표가 함께 든 단어는 " 만 '"' 로 감싸고 나머지를 "…" 로 감싸 이어 붙인다(따옴표 묶음이 붙어 있으면 한 단어다).
 String joinCommand(List<String> words) => [
       for (final w in words)
-        if (w.isNotEmpty && !w.contains(RegExp(r'''[\s"']'''))) w else if (w.contains('"')) "'$w'" else '"$w"',
+        if (w.isNotEmpty && !w.contains(RegExp(r'''[\s"']''')))
+          w
+        else if (w.contains('"') && w.contains("'"))
+          w.split('"').map((x) => x.isEmpty ? '' : '"$x"').join("'\"'")
+        else if (w.contains('"'))
+          "'$w'"
+        else
+          '"$w"',
     ].join(' ');
 
 /// 프로젝트 화면 설정 탭(목업 v2 6번, #92). 소개·실행 항목·필요한 도구를 고치고 그 패널의 [저장]을 누르면 그 패널만 popoling.yaml 에 쓴다.
@@ -399,8 +410,11 @@ class _SettingsTabState extends State<SettingsTab> {
       return;
     }
     if (section == 'services') {
+      final before = [for (final b in (_baseline()['services'] as List?) ?? const []) b];
       for (final s in _services) {
-        _autoReady(s as Map<String, Object?>);
+        // 손대지 않은 항목은 파일에 적힌 그대로 둔다
+        if (before.any((b) => _same(b, s))) continue;
+        _autoReady(s as Map<String, Object?>, before: before);
       }
     }
     final merged = _baseline();
@@ -445,10 +459,14 @@ class _SettingsTabState extends State<SettingsTab> {
       if (section == 'services')
         for (final (i, s) in _services.indexed)
           for (final (j, w) in ((s as Map)['command'] as List? ?? const []).indexed)
-            if ('$w'.trim().isEmpty) ConfigIssue(path: 'services[$i].command[$j]', message: '빈 칸이에요. 단어를 적거나 × 로 지워 주세요.'),
+            if ('$w'.trim().isEmpty) ConfigIssue(path: 'services[$i].command[$j]', message: '실행 명령에 빈 따옴표("")가 있어요. 지우거나 안에 글자를 적어 주세요.'),
       // 입력칸은 더 못 적게 막지만, 파일에 이미 긴 값이 있으면 그대로 들어와 있어 저장 때 한 번 더 막는다. 글자 수는 칸 아래 숫자와 같은 방식으로 센다
-      if (section == 'about' && _name.trim().characters.length > nameMaxLength) ConfigIssue(path: 'name', message: '프로젝트 명은 $nameMaxLength자까지 적을 수 있어요.'),
-      if (section == 'about' && '${_about['summary'] ?? ''}'.characters.length > summaryMaxLength)
+      // 손대지 않은 긴 값은 막지 않는다. 막으면 그 값을 줄이기 전까지 소개의 다른 값도 저장할 수 없다
+      if (section == 'about' && _name.trim() != _project!.name && _name.trim().characters.length > nameMaxLength)
+        ConfigIssue(path: 'name', message: '프로젝트 명은 $nameMaxLength자까지 적을 수 있어요.'),
+      if (section == 'about' &&
+          _about['summary'] != (_baseline()['about'] as Map?)?['summary'] &&
+          '${_about['summary'] ?? ''}'.characters.length > summaryMaxLength)
         ConfigIssue(path: 'about.summary', message: '프로젝트 소개는 $summaryMaxLength자까지 적을 수 있어요.'),
     ];
     try {
@@ -485,19 +503,31 @@ class _SettingsTabState extends State<SettingsTab> {
     ]);
   }
 
-  /// 준비 확인 칸은 화면에 없어서(원격 제외) 저장할 때 포트로 정한다: 포트가 있으면 첫 포트가 열리면 준비 완료, 없으면 켜지면 바로.
-  /// 파일이나 분석이 정한 다른 방법(주소 응답·로그 글자·Compose healthcheck)과, 아직 포트 목록에 있는 포트 확인은 그대로 둔다.
-  static void _autoReady(Map<String, Object?> s) {
+  /// 준비 확인 칸은 화면에 없어서(원격 제외) 고친 항목을 저장할 때 정한다: 준비 확인이 없으면 첫 포트가 열리면 준비 완료, 포트도 없으면 켜지면 바로.
+  /// 파일에 적힌 확인 방법(none·주소 응답·로그 글자·healthcheck, 포트 목록 밖의 포트)은 그대로 둔다.
+  /// 단 포트 확인이 가리키던 포트를 이번에 포트 목록에서 지웠으면 남은 첫 포트로 옮긴다.
+  static void _autoReady(Map<String, Object?> s, {List<Object?> before = const []}) {
     if (s['type'] == 'remote') return;
     final ready = (s['ready'] as Map?)?.cast<String, Object?>();
-    final type = '${ready?['type'] ?? 'none'}';
-    if (type != 'none' && type != 'port') return;
     final ports = [for (final p in (s['ports'] as List?) ?? const []) ?num.tryParse('$p')];
-    if (type == 'port' && ports.contains(num.tryParse('${ready!['port']}'))) return;
+    if (ready?['type'] == null) {
+      // 준비 대기 시간만 적은 경우도 여기로 온다([_serviceEditor] 고급 설정)
+      if (ports.isEmpty) {
+        s.remove('ready');
+      } else {
+        s['ready'] = <String, Object?>{'type': 'port', 'port': ports.first, 'timeout': ?ready?['timeout']};
+      }
+      return;
+    }
+    if (ready!['type'] != 'port') return;
+    final port = num.tryParse('${ready['port']}');
+    final old = before.whereType<Map>().where((b) => b['id'] == s['id']).firstOrNull;
+    final hadPort = [for (final p in (old?['ports'] as List?) ?? const []) ?num.tryParse('$p')].contains(port);
+    if (!hadPort || ports.contains(port)) return;
     if (ports.isEmpty) {
       s.remove('ready');
     } else {
-      s['ready'] = <String, Object?>{'type': 'port', 'port': ports.first, 'timeout': ?ready?['timeout']};
+      ready['port'] = ports.first;
     }
   }
 
@@ -583,13 +613,15 @@ class _SettingsTabState extends State<SettingsTab> {
       return;
     }
     final m = (ProjectConfig(services: [found]).toMap()['services'] as List).single as Map<String, Object?>;
+    // 직접 적은 주소 응답·로그 글자 확인은 화면에서 다시 적을 칸이 없어 덮지 않는다
+    final ownReady = !{null, 'none', 'port'}.contains((s['ready'] as Map?)?['type']);
     setState(() {
-      for (final k in const ['command', 'ports', 'ready']) {
+      for (final k in ['command', 'ports', if (!ownReady) 'ready']) {
         _put(s, k, m[k]);
       }
       _gen++;
     });
-    say('폴더를 보고 명령·포트를 채웠어요. 확인한 뒤 [저장]을 눌러 주세요');
+    say('폴더를 보고 명령·포트를 채웠어요.${ownReady ? ' 파일에 적힌 준비 확인은 그대로 뒀어요.' : ''} 확인한 뒤 [저장]을 눌러 주세요');
   }
 
   // ── 초안(_draft) 읽고 쓰기 ──
@@ -1003,7 +1035,8 @@ class _SettingsTabState extends State<SettingsTab> {
   final _advancedOpen = <Map<String, Object?>, bool>{};
 
   Widget _serviceEditor(int i, Map<String, Object?> s, bool editable) {
-    final advanced = _advancedOpen[s] ?? (s['envFile'] != null || s['stopTimeout'] != null);
+    final readyTimeout = (s['ready'] as Map?)?['timeout'];
+    final advanced = _advancedOpen[s] ?? (s['envFile'] != null || s['stopTimeout'] != null || readyTimeout != null);
     final p = 'services[$i]';
     final type = s['type'];
     Widget input(String key, void Function(String) set, {String? hint, bool isMono = true}) =>
@@ -1031,7 +1064,7 @@ class _SettingsTabState extends State<SettingsTab> {
       ('먼저 시작할 항목', _dependsEditor(i, s, editable)),
       // 프로세스·Docker 는 포트가 있으면 "포트가 열리면 준비 완료"로 저장할 때 자동으로 정한다([_autoReady]). 원격은 연결할 곳이 필요해 칸을 둔다
       if (type == 'remote') ('준비 확인', _readyEditor(p, s, editable)),
-      if (type == 'process') ...[
+      if (type == 'process' || type == 'compose') ...[
         // 대부분 손댈 일이 없어 접어 둔다. 값이 적혀 있으면 처음부터 펼친다
         (
           '',
@@ -1042,8 +1075,19 @@ class _SettingsTabState extends State<SettingsTab> {
           ),
         ),
         if (advanced) ...[
-          ('비밀값 파일', input('envFile', (v) => _put(s, 'envFile', v.trim()), hint: '.env 파일 경로. 내용은 읽지 않아요')),
-          ('중지 대기', input('stopTimeout', (v) => _put(s, 'stopTimeout', v.trim().isEmpty ? null : _num(v)), hint: '초. 비우면 10초', isMono: false)),
+          // 준비 시간 초과 안내의 [준비 조건 바꾸기]가 여기로 온다. 준비 확인이 없으면 저장할 때 [_autoReady] 가 종류를 채운다
+          (
+            '준비 대기',
+            _input('$p.ready.timeout', readyTimeout, (v) {
+              final ready = (s['ready'] as Map?)?.cast<String, Object?>() ?? <String, Object?>{};
+              _put(ready, 'timeout', v.trim().isEmpty ? null : _num(v));
+              _put(s, 'ready', ready.isEmpty ? null : ready);
+            }, hint: '초. 이 시간 안에 준비되지 않으면 알려요. 비우면 60초', enabled: editable),
+          ),
+          if (type == 'process') ...[
+            ('비밀값 파일', input('envFile', (v) => _put(s, 'envFile', v.trim()), hint: '.env 파일 경로. 내용은 읽지 않아요')),
+            ('중지 대기', input('stopTimeout', (v) => _put(s, 'stopTimeout', v.trim().isEmpty ? null : _num(v)), hint: '초. 비우면 10초', isMono: false)),
+          ],
         ],
       ],
     ]);

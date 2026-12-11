@@ -107,17 +107,16 @@ void main() {
     expect(find.text('0/$summaryMaxLength'), findsOneWidget);
   });
 
-  testWidgets('파일에 이미 넘친 이름·소개가 있으면 저장을 막고 칸 아래 이유를 보인다', (tester) async {
+  testWidgets('파일에 이미 넘친 이름·소개는 손대지 않으면 다른 값 저장을 막지 않는다', (tester) async {
     final repo = FakeProjectRepository.withSamples();
     final p = await repo.getProject('my-team-project');
     final long = await repo.updateProject(p.copyWith(name: '가' * 31, config: p.config!.copyWith(about: About(summary: '나' * 121))));
     await pump(tester, 'my-team-project', repo: repo);
-    await enter(tester, field('about.links.repo'), 'https://github.com/x/y'); // 다른 칸을 고쳐 [저장]을 누를 수 있게
+    await enter(tester, field('about.links.repo'), 'https://github.com/x/y');
     await tapIt(tester, find.byKey(const ValueKey('save-about')));
-    expect(find.textContaining('프로젝트 명은 $nameMaxLength자까지'), findsWidgets);
-    expect(find.textContaining('프로젝트 소개는 $summaryMaxLength자까지'), findsWidgets);
     final after = await repo.getProject('my-team-project');
-    expect((after.name, after.about.summary), (long.name, long.about.summary), reason: '저장하지 않았다');
+    expect(after.about.links['repo'], 'https://github.com/x/y', reason: '긴 이름·소개를 줄이기 전에도 다른 값은 저장한다');
+    expect((after.name, after.about.summary), (long.name, long.about.summary));
   });
 
   testWidgets('기술 스택: 검색해서 고르고, 목록에 없으면 Enter 로 더하고, × 로 뺀다', (tester) async {
@@ -324,6 +323,8 @@ void main() {
       ['node', 'My Project/a.js'],
       ['echo', ''],
       ['say', 'he said "hi"'],
+      ['say', 'it\'s "x"'],
+      ['say', '"\'q'],
     ]) {
       expect(splitCommand(joinCommand(words)), words);
     }
@@ -430,6 +431,13 @@ void main() {
       expect([for (final c in s) joinCommand(c.command)], ['../venv/bin/python scripts/run.py']);
       expect(s.single.why, '가상환경(../venv) 파이썬 · __main__ 이 있는 파일');
     });
+
+    test('Python: 가상환경이 없으면 macOS 용 python3 와 Windows 용 python 을 둘 다 추천한다', () {
+      write('bot/main.py');
+      final s = suggestCommands('${root.path}/bot', root: root.path);
+      expect([for (final c in s) joinCommand(c.command)], ['python3 main.py', 'python main.py']);
+      expect(s.map((c) => c.why), ['가상환경 없음 · macOS · 흔히 쓰는 시작 파일', '가상환경 없음 · Windows · 흔히 쓰는 시작 파일']);
+    });
   });
 
   testWidgets('고급 설정은 접혀 있고 누르면 펼친다. 값이 있으면 처음부터 펼친다', (tester) async {
@@ -508,6 +516,62 @@ void main() {
     await tapIt(tester, find.byKey(const ValueKey('save-services')));
     worker = (await repo.getProject('my-team-project')).config!.services[4];
     expect(worker.ready, isA<NoneReady>(), reason: '포트를 지우면 예전 포트를 기다리지 않는다');
+  });
+
+  group('파일에 적힌 준비 확인은 지키기 (#343 리뷰)', () {
+    const root = '/p/ready';
+    late FakeProjectRepository repo;
+    setUp(() => repo = FakeProjectRepository(projects: [
+          Project(
+            id: 'ready',
+            name: 'ready',
+            folderPath: root,
+            registeredAt: DateTime(2026),
+            config: ProjectConfig(services: [
+              ProcessService(id: 'quiet', command: const ['node', 'a.js'], ports: const [3000], ready: const NoneReady()),
+              ProcessService(id: 'portonly', command: const ['node', 'b.js'], ready: const PortReady(port: 5000)),
+              ProcessService(id: 'web', command: const ['node', 'c.js'], cwd: 'web', ready: const HttpReady(url: 'http://localhost:8080/health')),
+            ]),
+          ),
+        ]));
+    Future<List<ServiceConfig>> saved() async => (await repo.getProject('ready')).config!.services;
+
+    testWidgets('한 항목을 저장해도 손대지 않은 항목의 준비 확인은 그대로다', (tester) async {
+      await pump(tester, 'ready', repo: repo);
+      await tapIt(tester, find.text('web'));
+      await enter(tester, field('services[2].command'), 'node d.js');
+      await tapIt(tester, find.byKey(const ValueKey('save-services')));
+      final s = await saved();
+      expect(s[0].ready, isA<NoneReady>(), reason: '직접 적은 none 을 포트 확인으로 바꾸지 않는다');
+      expect(s[1].ready, isA<PortReady>().having((r) => r.port, 'port', 5000), reason: 'ports 없이 적은 포트 확인도 지우지 않는다');
+      expect(s[2].ready, isA<HttpReady>());
+    });
+
+    testWidgets('[폴더 고르기]는 직접 적은 주소 응답 확인을 덮지 않는다', (tester) async {
+      final analyzer = FakeProjectAnalyzer(byFolder: {
+        root: ProjectAnalysis(
+          services: [ProcessService(id: 'web', command: const ['npm', 'start'], cwd: 'web', ports: const [4000], ready: const PortReady(port: 4000))],
+          analyzedAt: DateTime(2026, 12, 12),
+        ),
+      });
+      await pump(tester, 'ready', repo: repo, analyzer: analyzer, pickFolder: (_) async => '$root/web');
+      await tapIt(tester, find.text('web'));
+      await tapIt(tester, find.byKey(const ValueKey('pick-cwd-2')));
+      expect(find.textContaining('파일에 적힌 준비 확인은 그대로 뒀어요'), findsOneWidget);
+      await tapIt(tester, find.byKey(const ValueKey('save-services')));
+      final web = (await saved())[2] as ProcessService;
+      expect(web.command, ['npm', 'start']);
+      expect(web.ready, isA<HttpReady>());
+    });
+
+    testWidgets('고급 설정의 준비 대기 시간을 바꿀 수 있다(준비 시간 초과 안내가 가리키는 칸)', (tester) async {
+      await pump(tester, 'ready', repo: repo);
+      await tapIt(tester, find.text('web'));
+      await tapIt(tester, find.byKey(const ValueKey('advanced-2')));
+      await enter(tester, field('services[2].ready.timeout'), '120');
+      await tapIt(tester, find.byKey(const ValueKey('save-services')));
+      expect((await saved())[2].ready, isA<HttpReady>().having((r) => r.timeout, 'timeout', const Duration(seconds: 120)));
+    });
   });
 
   testWidgets('필요한 도구를 고칠 수 있다 (#92)', (tester) async {

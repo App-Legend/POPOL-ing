@@ -38,10 +38,10 @@ enum CodeFolder {
   none,
 }
 
-/// [folder] 의 맨 위와 한 단계 아래 폴더에서 프로젝트 파일·코드 파일을 찾는다. 읽을 수 없는 폴더는 [CodeFolder.none].
+/// [folder] 의 맨 위부터 두 단계 아래 폴더까지(분석의 [findParts] 와 같은 깊이, `apps/web/package.json`) 프로젝트 파일·코드 파일을 찾는다. 읽을 수 없는 폴더는 [CodeFolder.none].
 CodeFolder codeFolderKind(String folder) {
   var git = false;
-  bool hasCode(Directory d, {required bool goDeeper}) {
+  bool hasCode(Directory d, int depth) {
     final List<FileSystemEntity> entries;
     try {
       entries = d.listSync(followLinks: false);
@@ -54,11 +54,11 @@ CodeFolder codeFolderKind(String folder) {
       if (name == '.git') git = true;
       if (_projectFiles.contains(name)) return true;
       if (e is File && name.contains('.') && _codeExtensions.contains(name.split('.').last.toLowerCase())) return true;
-      if (e is Directory && goDeeper && !isSkippedDir(name)) subs.add(e);
+      if (e is Directory && depth < 2 && !isSkippedDir(name)) subs.add(e);
     }
-    return subs.any((s) => hasCode(s, goDeeper: false));
+    return subs.any((s) => hasCode(s, depth + 1));
   }
 
-  if (hasCode(Directory(folder), goDeeper: true)) return CodeFolder.code;
+  if (hasCode(Directory(folder), 0)) return CodeFolder.code;
   return git ? CodeFolder.gitOnly : CodeFolder.none;
 }
