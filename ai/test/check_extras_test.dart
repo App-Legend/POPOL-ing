@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:popoling_ai/src/check_extras.dart';
+import 'package:popoling_ai/src/code_check.dart';
 import 'package:popoling_ai/src/project_scan_source.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
@@ -61,6 +64,7 @@ CheckExtrasBuilder builder({
   Future<RunSummary?> Function(String)? lastRun,
   ProjectAnalysisStore? analyses,
   Map<String, String> files = const {},
+  Future<String?> Function(List<String> args, String folder)? git,
 }) =>
     CheckExtrasBuilder(
       projects: FakeProjectRepository(projects: [project(config)]),
@@ -68,9 +72,114 @@ CheckExtrasBuilder builder({
       lastRun: lastRun,
       analyses: analyses,
       readText: (path) async => files[path.replaceAll(r'\', '/')],
+      runGit: git ?? (args, folder) async => null,
     );
 
 void main() {
+  group('커밋 기록(#338)', () {
+    String rec(String hash, String subject, List<String> files) => '\x1e$hash\x1f$subject\n\n${files.join('\n')}\n';
+
+    test('프로젝트 폴더에서 git log 를 인자 배열로 부르고, 번호·제목·바꾼 파일 이름을 읽는다', () async {
+      final dir = await Directory.systemTemp.createTemp('popoling_fakegit');
+      addTearDown(() => dir.delete(recursive: true));
+      await Directory('${dir.path}/.git').create();
+      List<String>? called;
+      String? where;
+      final e = await CheckExtrasBuilder(
+        projects: FakeProjectRepository(projects: [Project(id: 'shop', name: 'shop', folderPath: dir.path, registeredAt: DateTime(2026, 12, 1))]),
+        readText: (_) async => null,
+        runGit: (args, folder) async {
+        called = args;
+        where = folder;
+          return rec('a1b2c3d', 'feat: 로그인 화면', ['web/login.tsx', 'web/api.ts']) + rec('e4f5a6b', 'fix', ['README.md']);
+        },
+      ).build('shop');
+      expect(where, dir.path);
+      expect(called, containsAllInOrder(['log', '-n', '$maxCheckCommits', '--no-merges']));
+      expect(called!.last, '.', reason: '이 폴더를 건드린 커밋만');
+      expect(called!.join(' '), isNot(contains('%an')), reason: '작성자 이름은 읽지 않는다');
+      expect(called!.join(' '), isNot(contains('%ae')));
+      expect(called!.join(' '), isNot(contains('%b')), reason: '본문도 읽지 않는다');
+      expect([for (final c in e.commits) '${c.hash} | ${c.subject} | ${c.files.join(', ')}'], [
+        'a1b2c3d | feat: 로그인 화면 | web/login.tsx, web/api.ts',
+        'e4f5a6b | fix | README.md',
+      ]);
+    });
+
+    test('파일이 많은 커밋은 10개까지만 쓰고 "외 N개"', () {
+      final c = CheckExtrasBuilder.parseGitLog(rec('abc', 'chore: 잠금 파일', [for (var i = 0; i < 25; i++) 'f$i']));
+      expect(c.single.files, hasLength(11));
+      expect(c.single.files.last, '외 15개');
+    });
+
+    test('git 이 없거나 저장소가 아니면(실행 실패) 빈 목록', () async {
+      expect((await builder(git: (args, folder) async => null).build('shop')).commits, isEmpty);
+      expect(CheckExtrasBuilder.parseGitLog(''), isEmpty);
+    });
+
+    test('실제 git: 임시 저장소의 커밋을 읽고 병합 커밋은 빼며, 작성자 이메일은 결과에 없다', () async {
+      final git = await Process.run('git', ['--version']).then((r) => r.exitCode == 0).catchError((Object _) => false);
+      if (!git) {
+        markTestSkipped('git 없음');
+        return;
+      }
+      final dir = await Directory.systemTemp.createTemp('popoling_git');
+      addTearDown(() => dir.delete(recursive: true));
+      Future<void> g(List<String> a) async {
+        final r = await Process.run('git', ['-c', 'user.name=테스트', '-c', 'user.email=secret@example.com', '-c', 'commit.gpgsign=false', ...a], workingDirectory: dir.path);
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+      }
+
+      await g(['init', '-q', '-b', 'main']);
+      await File('${dir.path}/앱.txt').writeAsString('1');
+      await g(['add', '.']);
+      await g(['commit', '-q', '-m', 'feat: 첫 커밋', '-m', '본문은 보내지 않는다']);
+      await g(['checkout', '-q', '-b', 'side']);
+      await File('${dir.path}/b.txt').writeAsString('2');
+      await g(['add', '.']);
+      await g(['commit', '-q', '-m', 'fix: 옆 가지']);
+      await g(['checkout', '-q', 'main']);
+      await g(['merge', '-q', '--no-ff', '-m', 'Merge branch side', 'side']);
+
+      final b = CheckExtrasBuilder(
+        projects: FakeProjectRepository(projects: [Project(id: 'g', name: 'g', folderPath: dir.path, registeredAt: DateTime(2026, 12, 11))]),
+        readText: (_) async => null,
+      );
+      final commits = (await b.build('g')).commits;
+      expect(commits.map((c) => c.subject), ['fix: 옆 가지', 'feat: 첫 커밋']);
+      expect(commits.last.files, ['앱.txt'], reason: '한글 파일 이름 그대로');
+      final all = commits.map((c) => '${c.hash} ${c.subject} ${c.files}').join();
+      expect(all, isNot(contains('secret@example.com')));
+      expect(all, isNot(contains('테스트')));
+      expect(all, isNot(contains('본문은')));
+    });
+
+    test('저장소가 아닌 폴더에서는 git 을 띄우지 않는다', () async {
+      final dir = await Directory.systemTemp.createTemp('popoling_nogit');
+      addTearDown(() => dir.delete(recursive: true));
+      expect(await CheckExtrasBuilder.hasGit(dir.path), isFalse, reason: '임시 폴더 위로 .git 이 없다');
+      var called = false;
+      final e = await CheckExtrasBuilder(
+        projects: FakeProjectRepository(projects: [Project(id: 'n', name: 'n', folderPath: dir.path, registeredAt: DateTime(2026, 12, 11))]),
+        readText: (_) async => null,
+        runGit: (args, folder) async {
+          called = true;
+          return 'x';
+        },
+      ).build('n');
+      expect(called, isFalse);
+      expect(e.commits, isEmpty);
+    });
+
+    test('폴더가 없으면 git 을 부르지 않고 빈 목록', () async {
+      final b = CheckExtrasBuilder(
+        projects: FakeProjectRepository(projects: [Project(id: 'x', name: 'x', folderPath: '/없는/폴더', registeredAt: DateTime(2026, 12, 11))]),
+        readText: (_) async => null,
+      );
+      expect((await b.build('x')).commits, isEmpty);
+    });
+  });
+
   group('README', () {
     test('폴더 맨 위의 README 를 앞 200줄만 읽는다', () async {
       final text = [for (var i = 1; i <= 250; i++) '줄 $i'].join('\n');
