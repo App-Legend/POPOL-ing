@@ -363,12 +363,12 @@ void main() {
 
       await press(LogicalKeyboardKey.keyR);
       expect(checked, hasLength(2));
-      expect(find.text('준비 완료'), findsNothing, reason: 'Cmd R 은 전체 실행이 아니다');
+      expect(find.text('실행 중'), findsNothing, reason: 'Cmd R 은 전체 실행이 아니다');
       await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
-      expect(find.text('준비 완료'), findsWidgets);
+      expect(find.text('실행 중'), findsWidgets);
       await press(LogicalKeyboardKey.period);
-      expect(find.text('준비 완료'), findsNothing);
+      expect(find.text('실행 중'), findsNothing);
     });
 
     testWidgets('다른 탭에서 F5 를 누르면 로그 탭으로 와서 헬스체크를 다시 한다', (tester) async {
@@ -699,7 +699,7 @@ void main() {
       await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       expect(find.text('실행 중 · 4/4'), findsOneWidget);
-      expect(find.text('준비 완료'), findsNWidgets(3));
+      expect(find.text('실행 중'), findsNWidgets(3));
       expect(find.text('연결됨'), findsOneWidget);
     });
 
@@ -1169,7 +1169,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.period);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
       await tester.pumpAndSettle();
-      expect(find.text('준비 완료'), findsNothing);
+      expect(find.text('실행 중'), findsNothing);
       expect(find.byKey(const ValueKey('usage-panel')), findsOneWidget);
 
       await tester.tap(icon);

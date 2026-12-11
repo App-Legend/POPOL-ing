@@ -170,7 +170,7 @@ void main() {
     await env.runner.start(const ItemRef(projectId: 'shop', serviceId: 'api'));
     await t.pumpAndSettle();
 
-    expect(find.descendant(of: _box('part:backend'), matching: find.text('준비 완료')), findsOneWidget);
+    expect(find.descendant(of: _box('part:backend'), matching: find.text('실행 중')), findsOneWidget);
     expect(find.descendant(of: _box('part:frontend'), matching: find.text('중지')), findsOneWidget);
   });
 
