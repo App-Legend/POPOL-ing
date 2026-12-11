@@ -300,15 +300,24 @@ class _CatalogScreenState extends State<CatalogScreen> {
       // 정렬은 늘 필터 칩과 같은 줄에 둔다(#226). 자리가 모자라면 검색칸이 먼저 줄고(최소 110), 그래도 모자라면 칩이 줄바꿈된다.
       // 넓을 때는 정렬이 오른쪽 끝에 붙는다.
       LayoutBuilder(
-        builder: (context, box) => box.maxWidth < 560
-            ? Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+        // 760: 검색칸 최소 110 + 칩 3개 + 정렬 줄(약 405) + 간격이 한 줄에 들어가는 폭. 그보다 좁은데 한 줄로 두면 정렬이 밀려 '프로젝트 추가' 오른쪽 끝과 어긋난다.
+        builder: (context, box) => box.maxWidth < 760
+            ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
                 searchField,
-                Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [...chips, sort]),
+                // 칩과 정렬은 같은 줄. 칩이 길어 모자라면 칩이 줄바꿈된다.
+                Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                  Expanded(child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: chips)),
+                  sort,
+                ]),
               ])
+            // Flexible 과 Spacer 를 한 줄에 두면 남는 폭을 반씩 나눠 가져 정렬이 오른쪽 끝에 못 붙는다. 왼쪽 묶음을 Expanded 로 감싼다.
             : Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-                Flexible(child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 110, maxWidth: 230), child: searchField)),
-                ...chips,
-                const Spacer(),
+                Expanded(
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                    Flexible(child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 110, maxWidth: 230), child: searchField)),
+                    ...chips,
+                  ]),
+                ),
                 sort,
               ]),
       ),
@@ -400,7 +409,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
         height: 38,
         decoration: BoxDecoration(color: C.surface, border: Border.all(color: C.borderStrong), borderRadius: BorderRadius.circular(8)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          for (final (list, icon, tooltip) in [(false, Icons.grid_view, '카드로 보기'), (true, Icons.view_agenda, '목록으로 보기')])
+          for (final (list, icon, tooltip) in [(false, _listView ? Icons.grid_view_outlined : Icons.grid_view, '카드로 보기'), (true, _listView ? Icons.view_agenda : Icons.view_agenda_outlined, '목록으로 보기')])
             SizedBox(
               width: 38,
               height: 38,
