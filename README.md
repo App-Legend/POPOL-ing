@@ -1,13 +1,9 @@
+<!-- prettier-ignore -->
 <p align="center">
-
   <picture>
-
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-lockup-dark.svg">
-
     <img src="docs/assets/logo-lockup.svg" alt="포폴링 로고" width="160">
-
   </picture>
-
 </p>
 
 # 포폴링 (POPOL-ing)
@@ -100,45 +96,11 @@
 - Windows 프로세스 제어는 Dart FFI로 Win32 API 호출
 - AI는 **Gemini API** (`gemini-flash-latest`)
 
-## 개발 시작하기
-
-앱을 쓰기만 한다면 위 [설치하기](#설치하기)로 충분. 코드를 고치려는 경우에만 아래를 따른다.
-
-```sh
-git clone https://github.com/App-Legend/POPOL-ing.git
-cd POPOL-ing
-git switch dev
-cd app
-flutter pub get
-flutter run -d macos     # Windows는 -d windows
-```
-
-필요한 도구와 테스트 방법은 [위키의 개발 환경 설치](https://github.com/App-Legend/POPOL-ing/wiki/개발-환경-설치) 참고.
-
-## 저장소 구조
-
-기능마다 폴더(패키지)를 나누고, 기능끼리는 `core/`에 정해 둔 계약으로만 주고받음.
-
-
-| 폴더         | 하는 일                                 |
-| ---------- | ------------------------------------ |
-| `app/`     | 앱 시작점. 기능을 모아 화면을 조립                 |
-| `core/`    | 기능 사이에 주고받는 데이터·계약·이벤트, 공통 UI, 가짜 구현 |
-| `runner/`  | 실행·종료·로그·실행 기록·복구                    |
-| `project/` | 프로젝트 등록, 설정 파일, 메모                   |
-| `checks/`  | 포트·HTTP 확인, 환경 점검, 환경 기록·비교          |
-| `compose/` | Docker Compose 제어, 원격 연결 항목          |
-| `catalog/` | 카테고리 선택, 프로젝트 카탈로그                   |
-| `ai/`      | AI 검사(Gemini API)                    |
-| `docs/`    | 기획서·일정·역할분담                          |
-
-
 ## 문서
 
+- [개발자 안내](docs/포폴링_개발자_안내.md): 코드를 고칠 때 보는 개발 시작하기·저장소 구조·브랜치 규칙
 - [개발기획서](docs/포폴링_개발기획서.md): 무엇을 왜 만드는지, 기능 목록, 인수 테스트
 - [6주 개발일정](docs/포폴링_6주_개발일정.md)
 - [역할분담](docs/포폴링_역할분담.md): 4명이 A~D 역할로 나눠 맡음
 - [위키](https://github.com/App-Legend/POPOL-ing/wiki): 처음 온 사람을 위한 안내
 - [문제 해결 기록](TROUBLESHOOTING.md)
-
-브랜치는 `feat/<기능명>` → `dev` → `main` 순서로 PR을 통해 합침. 자세한 규칙은 [위키의 브랜치와 PR 규칙](https://github.com/App-Legend/POPOL-ing/wiki/브랜치와-PR-규칙) 참고.
