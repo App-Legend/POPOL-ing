@@ -236,7 +236,7 @@ class CodeCheckResult {
   });
 
   /// 기준을 6개로 나누기 전(12/09 전)에 저장한 결과. 새 기준에 맞출 수 없어 기준별 결과 없이 시각만 남기고,
-  /// "다시 검사해 주세요"로 보인다. 파일은 지우지 않고 다음 검사 때 덮어쓴다.
+  /// "AI 검사를 시작해 주세요"로 보인다. 파일은 지우지 않고 다음 검사 때 덮어쓴다.
   final bool legacy;
 
   final String projectId;
@@ -270,7 +270,7 @@ class CodeCheckResult {
 
   /// 가장 급한 한 줄: 위험 → 주의 → 좋음 → 확인 못 함 순으로 처음 것의 이유. 예전 결과면 다시 검사 안내.
   String get mostUrgent =>
-      legacy ? '예전 방식으로 검사했어요 · 다시 검사해 주세요' : ([...results]..sort((a, b) => a.level.index.compareTo(b.level.index))).first.reason;
+      legacy ? '예전 방식으로 검사했어요 · AI 검사를 시작해 주세요' : ([...results]..sort((a, b) => a.level.index.compareTo(b.level.index))).first.reason;
 
   /// 상태별 개수. 예: `위험 1 · 주의 2 · 좋음 1 · 확인 못 함 2`. 0 인 상태는 뺀다. 예전 결과면 `예전 방식`.
   String get countsLabel => legacy ? '예전 방식' : [for (final l in CheckLevel.values) if (count(l) > 0) '${l.label} ${count(l)}'].join(' · ');

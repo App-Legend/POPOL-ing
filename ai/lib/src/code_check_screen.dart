@@ -45,7 +45,6 @@ class CodeCheckScreen extends StatefulWidget {
   /// 그 프로젝트 `.env` 값(#225). 값이 든 줄을 가린다. 없으면 API 키와 줄 모양으로만 가린다.
   final ProjectSecrets? envSecrets;
 
-  /// 지금 시각. 테스트에서 고정한다.
   final DateTime Function()? clock;
 
   @override
@@ -65,7 +64,7 @@ enum _Filter {
 const _notSent = '.env처럼 비밀값만 담은 파일, API 키, node_modules·build 폴더, 고르지 않은 나머지 파일, 도구 설치 경로, 커밋 작성자 이름·이메일';
 const _sendNote = '코드 파일은 앱이 규칙으로 최대 5개까지 골라요. README·앱이 아는 실행 정보·최근 커밋 제목(30개까지)도 함께 보내요. 비밀값처럼 보이는 줄은 ●●●로 바꿔 보내요.';
 const _working = '보통 20초 안에 끝나요. 그동안 다른 일을 해도 돼요.';
-const _caution = '점수는 매기지 않아요. AI 결과는 틀릴 수 있어요. 근거를 확인한 뒤 판단해 주세요.';
+const _caution = 'AI 결과는 틀릴 수 있어요. 근거를 확인한 뒤 판단해 주세요.';
 
 class _CodeCheckScreenState extends State<CodeCheckScreen> {
   List<Project>? _projects;
@@ -73,13 +72,14 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
   var _filter = _Filter.all;
   String? _selected;
 
-  /// 왼쪽 목록을 다 펼쳤는가. 접혀 있으면 [_foldAt] 개까지만 보인다.
-  var _allProjects = false;
+  /// 목록 높이를 오른쪽 상세와 맞추려고 잰다. 목록은 그 안에서 스크롤한다.
+  final _detailKey = GlobalKey();
+  final _panelKey = GlobalKey();
+  final _listKey = GlobalKey();
+  double? _listHeight;
+  final _listScroll = ScrollController();
 
-  /// 접힌 목록에 보이는 프로젝트 수.
-  static const _foldAt = 6;
-
-  /// 기준 줄을 손으로 펴거나 접은 것. 없으면 `위험` 만 펴 둔다. 프로젝트를 바꾸면 비운다.
+  /// 손으로 펴거나 접은 기준. 없으면 `위험`만 펴 둔다.
   final _opened = <CheckCriterion, bool>{};
   late final StreamSubscription<List<Project>> _sub;
 
@@ -94,6 +94,9 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
 
   /// 기록을 지운 횟수. 검사 화면([AiRequestView])을 처음 상태로 다시 만드는 데 쓴다.
   var _cleared = 0;
+
+  /// 키를 저장하거나 지울 때마다 올려, 검사 카드가 키 상태를 처음부터 다시 읽게 한다.
+  var _keyEpoch = 0;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -112,6 +115,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
   @override
   void dispose() {
     _sub.cancel();
+    _listScroll.dispose();
     super.dispose();
   }
 
@@ -214,8 +218,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
               Text('AI 검사', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
             ]),
           ),
-          // 키 상태는 넓은 자리를 받고 오른쪽 끝에 붙인다. 줄이 바뀌어도 [키 바꾸기]는 오른쪽 끝에 있다(#302)
-          Expanded(flex: 3, child: ApiKeyStatus(keys: widget.keys, client: widget.client, checkKey: widget.checkKey, alignEnd: true)),
+          Expanded(flex: 3, child: ApiKeyStatus(keys: widget.keys, client: widget.client, checkKey: widget.checkKey, alignEnd: true, onChanged: () => setState(() => _keyEpoch++))),
         ]),
         if (projects == null)
           const Loading('프로젝트를 불러오는 중이에요…', 36, true)
@@ -227,7 +230,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
         else
           Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 20, children: [
             SizedBox(width: 280, child: _list(projects)),
-            Expanded(child: _detail(projects.firstWhere((p) => p.id == _selected, orElse: () => projects.first))),
+            Expanded(child: KeyedSubtree(key: _detailKey, child: _detail(projects.firstWhere((p) => p.id == _selected, orElse: () => projects.first)))),
           ]),
       ],
     );
@@ -243,30 +246,48 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
         })
           p,
     ];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _matchHeights();
+    });
     return Panel(
+      key: _panelKey,
       title: '프로젝트',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
         Wrap(spacing: 6, children: [
           for (final f in _Filter.values) ChoiceChip(label: Text(f.label), selected: _filter == f, showCheckmark: false, onSelected: (_) => setState(() => _filter = f)),
         ]),
-        if (shown.isEmpty) const Text('조건에 맞는 프로젝트가 없어요.', style: TextStyle(fontSize: 13, color: C.muted)),
-        // 접혀 있으면 앞 6개만. 고른 프로젝트가 뒤에 있어도 함께 보인다
-        for (final (i, p) in shown.indexed)
-          if (_allProjects || shown.length <= _foldAt || i < _foldAt || p.id == _selected) _row(p),
-        if (shown.length > _foldAt)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Btn(
-              _allProjects ? '접기' : '더 보기 (${shown.length - _foldAt}개)',
-              key: const Key('check-list-fold'),
-              small: true,
-              ghost: true,
-              icon: _allProjects ? Icons.expand_less : Icons.expand_more,
-              onPressed: () => setState(() => _allProjects = !_allProjects),
+        if (shown.isEmpty)
+          const Text('조건에 맞는 프로젝트가 없어요.', style: TextStyle(fontSize: 13, color: C.muted))
+        else
+          SizedBox(
+            key: _listKey,
+            height: _listHeight,
+            child: Scrollbar(
+              controller: _listScroll,
+              thumbVisibility: true,
+              child: ListView.separated(
+                controller: _listScroll,
+                key: const Key('check-list'),
+                shrinkWrap: _listHeight == null,
+                padding: const EdgeInsets.only(right: 10),
+                itemCount: shown.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (_, i) => _row(shown[i]),
+              ),
             ),
           ),
       ]),
     );
+  }
+
+  /// 왼쪽 목록 판의 아래 끝을 오른쪽 상세의 아래 끝에 맞춘다.
+  void _matchHeights() {
+    final detail = _detailKey.currentContext?.size?.height;
+    final panel = _panelKey.currentContext?.size?.height;
+    final list = _listKey.currentContext?.size?.height;
+    if (detail == null || panel == null || list == null) return;
+    final want = (detail - (panel - list)).clamp(160.0, double.infinity);
+    if (_listHeight == null || (want - _listHeight!).abs() > 1) setState(() => _listHeight = want);
   }
 
   Widget _row(Project p) {
@@ -295,14 +316,11 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
     final r = _results[p.id];
     const muted = TextStyle(fontSize: 13, color: C.muted, height: 1.6);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: [
-      // 한 줄: 이름 · [프로젝트 열기]. 요약·개수 줄은 두지 않고 검사 시각은 기준 목록 아래에(12/11)
       Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
         Flexible(child: Text(p.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
         const SizedBox(width: 14),
-        // 프로젝트 화면의 [▶ 전체 실행]과 같은 파란 버튼 모양(12/11)
         Btn('프로젝트 열기', key: const Key('open-project'), primary: true, icon: Icons.play_arrow, onPressed: () => Navigator.pushNamed(context, '/dashboard', arguments: p.id)),
       ]),
-      // 검사를 시작할 수 없는 까닭은 이름 줄 아래에 둔다
       if (widget.source == null)
         Notice(
           bg: C.headBg,
@@ -333,13 +351,12 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
             _criterion(c, r?.results.where((x) => x.criterion == c).firstOrNull, snap.data?[c] ?? const []),
         ]),
       ),
-      // 예전 결과(기준 3·4개)도 검사 시각은 보여 준다(12/09)
       if (r != null) Text('${_when(r.at)} 검사', key: const Key('check-time'), style: const TextStyle(fontSize: 13, color: C.text2)),
       if (r != null && !r.legacy) ...[
-        Text('보낸 것: ${r.sentLabel} · ${r.model}', style: mono.copyWith(fontSize: 12, color: C.text2)),
+        Text('보낸 것: ${r.sentLabel}', style: mono.copyWith(fontSize: 12, color: C.text2)),
         const Text(_caution, style: muted),
       ],
-      // 맨 아래 한 줄: [검사 기록 지우기]는 왼쪽, [AI 검사 시작]·[다시 검사](진행 중·오류도 이 자리)는 오른쪽(12/11)
+      // [검사 기록 지우기]는 왼쪽, [AI 검사 시작]·[다시 검사]는 오른쪽
       Row(crossAxisAlignment: CrossAxisAlignment.end, spacing: 16, children: [
         if (r != null) Btn('검사 기록 지우기', onPressed: () => _clear(p, r)),
         Expanded(
@@ -356,27 +373,26 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
 
   /// [AI 검사 시작] → 확인 창 → 검사 중 → 결과.
   Widget _requestView(Project p, CodeCheckResult? r) => AiRequestView<CodeCheckResult>(
-          key: ValueKey('check-${p.id}-$_cleared'),
+          key: ValueKey('check-${p.id}-$_cleared-$_keyEpoch'),
           client: widget.client,
           keys: widget.keys,
           requestName: 'AI 코드 점검',
           content: () => _content(p.id),
           parse: (reply) => parseCodeCheck(reply, projectId: p.id, at: _now(), model: widget.client.modelName, sent: _sent!),
           done: (context, result, again) => Align(alignment: Alignment.centerRight, child: Btn('다시 검사', onPressed: again)),
-          startLabel: r == null ? 'AI 검사 시작' : '다시 검사',
-          againLabel: '다시 검사',
+          startLabel: r == null || r.legacy ? 'AI 검사 시작' : '다시 검사',
+          againLabel: r == null || r.legacy ? 'AI 검사 시작' : '다시 검사', // 저장된 결과가 없거나 예전 방식이면 다시가 아니라 처음 시작
           system: codeCheckSystem,
           notes: const [_sendNote],
           notSent: _notSent,
           workingText: _working,
           cancelLabel: '검사 취소',
           checkKey: widget.checkKey,
+          warnMissingKeyOnStart: true,
           onDone: _saved,
         );
 
-  /// 기준 하나: 상태(글자로)·이유·고칠 방법·`있음`인 질문 줄·"앱이 확인" 줄·근거·확인 못 한 질문 수(기획서 §2, 12/08).
-  ///
-  /// 이유가 `있음` 질문에서 왔으면 그 질문 줄에만 쓰고 머리에는 다시 쓰지 않는다. 질문 답이 없는 예전 결과는 이유·고칠 방법·근거를 그대로 보인다.
+  /// 기준 하나. 이유가 `있음` 질문에서 왔으면 그 질문 줄에만 쓰고 머리에는 다시 쓰지 않는다. 질문 답이 없는 예전 결과는 이유·고칠 방법·근거를 그대로 보인다.
   Widget _criterion(CheckCriterion c, CriterionResult? r, List<AppFinding> findings) {
     const small = TextStyle(fontSize: 13, color: C.text2, height: 1.5);
     final evidenceStyle = mono.copyWith(fontSize: 12, color: C.text2);
@@ -404,7 +420,6 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
       key: ValueKey('criterion-${c.name}'),
       decoration: BoxDecoration(color: C.surface, border: Border.all(color: C.border), borderRadius: BorderRadius.circular(10)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        // 한 줄: 기준 이름 · 상태(글자와 색) · 펼침. 누르면 이유·근거가 펼쳐진다(12/11)
         Semantics(
           button: true,
           expanded: open,
