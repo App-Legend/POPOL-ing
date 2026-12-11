@@ -221,7 +221,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   var _gitRead = 0;
 
   /// 지금 아는 상태를 먼저 보여 주고, [fetch] 면 원격을 확인한 뒤 다시 보여 준다.
-  Future<void> _loadGit(String folder, {bool fetch = false}) async {
+  Future<void> _loadGit(String projectFolder, {bool fetch = false}) async {
+    final folder = GitAdapter.repositoryFolder(projectFolder); // 프로젝트 폴더 바로 아래 저장소일 수 있다
     Future<void> show() async {
       final read = ++_gitRead;
       final status = await widget.git?.status(folder);

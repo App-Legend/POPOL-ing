@@ -77,12 +77,13 @@ class _GitTabState extends State<GitTab> {
     final read = ++_read;
     try {
       final p = await widget.projects.getProject(widget.projectId);
+      final folder = GitAdapter.repositoryFolder(p.folderPath); // 프로젝트 폴더 바로 아래 저장소일 수 있다
       final (s, h, incoming, incomingFiles, fetchedAt) = await (
-        widget.git.status(p.folderPath),
-        widget.git.history(p.folderPath),
-        widget.git.incoming(p.folderPath),
-        widget.git.incomingFiles(p.folderPath),
-        widget.git.fetchedAt(p.folderPath),
+        widget.git.status(folder),
+        widget.git.history(folder),
+        widget.git.incoming(folder),
+        widget.git.incomingFiles(folder),
+        widget.git.fetchedAt(folder),
       ).wait;
       if (mounted && read == _read) { // 늦게 끝난 옛 확인이 새 결과를 덮지 않게
         setState(() {
@@ -91,7 +92,7 @@ class _GitTabState extends State<GitTab> {
           _incoming = incoming;
           _incomingFiles = incomingFiles;
           _fetchedAt = fetchedAt;
-          _folder = p.folderPath;
+          _folder = folder;
         });
       }
     } catch (_) {
