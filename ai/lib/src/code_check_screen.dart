@@ -299,8 +299,8 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
       Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
         Flexible(child: Text(p.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
         const SizedBox(width: 14),
-        // 홈 카드의 [전체 실행]과 같은 테두리 버튼 모양(12/11)
-        Btn('프로젝트 열기', key: const Key('open-project'), onPressed: () => Navigator.pushNamed(context, '/dashboard', arguments: p.id)),
+        // 프로젝트 화면의 [▶ 전체 실행]과 같은 파란 버튼 모양(12/11)
+        Btn('프로젝트 열기', key: const Key('open-project'), primary: true, icon: Icons.play_arrow, onPressed: () => Navigator.pushNamed(context, '/dashboard', arguments: p.id)),
       ]),
       // 검사를 시작할 수 없는 까닭은 이름 줄 아래에 둔다
       if (widget.source == null)
