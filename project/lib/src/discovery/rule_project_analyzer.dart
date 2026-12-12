@@ -38,7 +38,7 @@ class RuleProjectAnalyzer implements ProjectAnalyzer {
   /// 검증 위치로 짧은 이유를 정한다. `.id` 는 이름 겹침, `.dependsOn[n]` 은 없는 항목, `.dependsOn` 은 순환.
   static String _reason(String path) {
     if (path.endsWith('.id')) return '이름이 같은 항목이 있음';
-    if (RegExp(r'\.dependsOn\[\d+\]$').hasMatch(path)) return '먼저 실행할 항목이 없음';
+    if (RegExp(r'\.dependsOn\[\d+\]$').hasMatch(path)) return '먼저 시작할 항목이 없음';
     if (path.endsWith('.dependsOn')) return '서로 기다리는 순환';
     return '설정이 맞지 않음';
   }

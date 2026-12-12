@@ -6,6 +6,7 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
 import '../command_summary.dart';
+import '../config_path_label.dart';
 import '../confirm_commands_dialog.dart';
 import '../file_project_repository.dart';
 
@@ -164,7 +165,7 @@ class _SettingsTabState extends State<SettingsTab> {
       message = '저장했어요.';
     } on ConfigFormatException catch (e) {
       if (mounted) setState(() => _issues = e.issues);
-      message = '${e.message} 빨간 글씨를 확인해 주세요.';
+      message = '${e.message} 고칠 곳을 확인해 주세요.';
     } on PopolingException catch (e) {
       message = e.message;
     } on FileSystemException {
@@ -191,7 +192,7 @@ class _SettingsTabState extends State<SettingsTab> {
     } on ConfigFormatException catch (e) {
       final issues = [...blanks, ...e.issues.where((i) => blanks.every((b) => b.path != i.path))];
       setState(() => _issues = issues);
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('고칠 곳이 ${issues.length}군데 있어요. 빨간 글씨를 확인해 주세요.')));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('고칠 곳이 ${issues.length}군데 있어요. 아래 안내를 보고 고쳐 주세요.')));
       return null;
     }
   }
@@ -225,7 +226,7 @@ class _SettingsTabState extends State<SettingsTab> {
 
   void _edit(String path, VoidCallback change) => setState(() {
         change();
-        _issues = [..._issues.where((i) => !_at(i.path, path))]; // 고친 칸의 빨간 글씨는 지운다
+        _issues = [..._issues.where((i) => !_at(i.path, path))]; // 고친 칸의 안내는 지운다
       });
 
   /// 한 칸 입력. [path] 는 popoling.yaml 위치(예: `services[1].cwd`)라 그 위치의 문제가 칸 아래 보인다.
@@ -295,7 +296,7 @@ class _SettingsTabState extends State<SettingsTab> {
             Text('설정 파일에 고칠 곳이 ${_issues.length}개 있어요', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.bad.$2)),
             for (final i in _issues)
               Text(
-                i.line != null ? '${i.line}번째 줄: ${i.message}' : (i.path.isEmpty ? i.message : '${i.path}: ${i.message}'),
+                i.line != null ? '${i.line}번째 줄: ${i.message}' : (i.path.isEmpty ? i.message : '${whereInConfig(i.path)}: ${i.message}'),
                 style: TextStyle(fontSize: 13, color: C.bad.$2),
               ),
           ]),
