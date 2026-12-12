@@ -420,10 +420,7 @@ class _EnvTabState extends State<EnvTab> {
       Row(spacing: 10, children: [
         Expanded(
           child: Text(
-            [
-              '도구와 포트를 확인하고, 마지막으로 성공한 실행과 비교했어요',
-              if (at != null) '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}에 점검',
-            ].join(' · '),
+            at == null ? '' : '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}에 점검',
             style: const TextStyle(fontSize: 13, color: C.text2),
           ),
         ),
