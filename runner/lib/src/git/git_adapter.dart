@@ -392,6 +392,24 @@ class GitAdapter {
   static bool _hasDotGit(Directory dir) =>
       FileSystemEntity.typeSync('${dir.path}${Platform.pathSeparator}.git') != FileSystemEntityType.notFound;
 
+  /// Git 을 읽을 폴더. [folder] 가 저장소 안이면 그대로 둔다.
+  /// 아니면 바로 아래 폴더 중 저장소(`.git` 폴더)가 꼭 하나일 때 그 폴더를 준다. 같은 저장소의 worktree(`.git` 파일)는 세지 않는다.
+  /// 저장소를 여러 개 두고 한 폴더로 묶어 등록한 경우(`프로젝트/저장소`, `프로젝트/wt-기능`)에도 Git 탭을 보이려고.
+  static String repositoryFolder(String folder) {
+    if (_inRepository(folder)) return folder;
+    final List<FileSystemEntity> entries;
+    try {
+      entries = Directory(folder).listSync(followLinks: false);
+    } on FileSystemException {
+      return folder;
+    }
+    final repos = [
+      for (final e in entries)
+        if (e is Directory && FileSystemEntity.typeSync('${e.path}${Platform.pathSeparator}.git', followLinks: false) == FileSystemEntityType.directory) e.path,
+    ];
+    return repos.length == 1 ? repos.single : folder;
+  }
+
   /// `.git` 이 없으면 git 을 부르지 않는다. 개발 도구가 없는 macOS 는 git 을 부르면 설치 창이 뜬다.
   static bool _inRepository(String folder) {
     for (var dir = Directory(folder).absolute;; dir = dir.parent) {
