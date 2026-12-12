@@ -330,18 +330,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? get _htmlPage {
     final p = _project;
     if (p == null || _services.isNotEmpty || _configBroken) return null; // 깨진 파일은 실행 항목을 못 읽은 것이지 없는 게 아니다
-    if (_htmlFolder != p.folderPath) {
-      _htmlFolder = p.folderPath;
-      _htmlCache = htmlPageOf(p.folderPath);
-    }
+    _readFolderKind(p.folderPath);
     return _htmlCache;
+  }
+
+  /// 실행 항목이 없고 포폴링이 아직 실행하지 못하는 종류(게임 엔진·아두이노·C++ 등, [isComingSoonProject])면 true.
+  /// 실행 상태·로그 없이 "업데이트 예정" 안내만 둔다. 설정 탭에서 명령을 적으면 실행 항목이 생겨 사라진다.
+  bool get _comingSoon {
+    final p = _project;
+    if (p == null || _services.isNotEmpty || _configBroken) return false;
+    _readFolderKind(p.folderPath);
+    return _htmlCache == null && _soonCache;
+  }
+
+  void _readFolderKind(String folder) {
+    if (_htmlFolder == folder) return;
+    _htmlFolder = folder;
+    _htmlCache = htmlPageOf(folder);
+    _soonCache = isComingSoonProject(folder);
   }
 
   String? _htmlFolder;
   String? _htmlCache;
+  var _soonCache = false;
 
-  /// 숨긴 탭: HTML 만 있는 프로젝트의 로그 탭(0), Git 저장소가 아닌 프로젝트의 Git 탭.
-  bool _tabHidden(int i) => i == 0 ? _htmlPage != null && widget.tabs.isNotEmpty : _notGit && widget.tabs[i - 1].id == 'git';
+  /// 실행하지 않는 프로젝트(HTML 만 있음·아직 실행 못 하는 종류)는 실행 상태·실행 버튼·로그 탭을 두지 않는다.
+  bool get _noRun => _htmlPage != null || _comingSoon;
+
+  /// 숨긴 탭: 실행하지 않는 프로젝트의 로그 탭(0), Git 저장소가 아닌 프로젝트의 Git 탭.
+  bool _tabHidden(int i) => i == 0 ? _noRun && widget.tabs.isNotEmpty : _notGit && widget.tabs[i - 1].id == 'git';
 
   /// 보이는 탭. 고른 탭이 숨겨졌으면 보이는 첫 탭을 보인다.
   int get _shownTab {
@@ -690,7 +707,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 constraints: BoxConstraints(maxWidth: narrow ? box.maxWidth * 0.6 : 520),
                 child: Text(p.name, overflow: TextOverflow.ellipsis, maxLines: 1, style: TextStyle(fontSize: compact || narrow ? 20 : 24, fontWeight: FontWeight.w700)),
               ),
-              if (_htmlPage == null) StatusChip(summary.label, summary.tone, loading: states.any(isStarting)),
+              if (!_noRun) StatusChip(summary.label, summary.tone, loading: states.any(isStarting)),
             ]);
         // 좁으면 버튼이 다음 줄로 넘어간다
         Widget actions({required bool compact}) => Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: _runButtons(summary, anyUp, allBusy, compact: compact, narrow: narrow));
@@ -728,7 +745,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ]);
                     final run = Column(crossAxisAlignment: narrow ? CrossAxisAlignment.start : CrossAxisAlignment.end, spacing: 8, children: [
                       actions(compact: false),
-                      if (_htmlPage == null) Text('마지막 실행 : ${_summary == null ? '없음' : _time(_summary!.startedAt)}', style: const TextStyle(fontSize: 12.5, color: C.text2)),
+                      if (!_noRun) Text('마지막 실행 : ${_summary == null ? '없음' : _time(_summary!.startedAt)}', style: const TextStyle(fontSize: 12.5, color: C.text2)),
                     ]);
                     // 좁으면 옆에 둘 자리가 없어 소개 아래에 버튼을 둔다
                     return narrow
@@ -764,6 +781,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// 전체 실행을 기다리는 중에도 정지가 보여, 받는 중·켜는 중 어느 때든 [전체 종료]로 멈춘다.
   List<Widget> _runButtons(({String label, (Color, Color) tone}) summary, bool anyUp, bool allBusy, {required bool compact, required bool narrow}) {
     if (_htmlPage case final page?) return [_iconAction(compact, '브라우저로 열기', Icons.open_in_browser, () => _openHtml(page))];
+    if (_comingSoon) return const [];
     return [
       if (_devices case final model?) DeviceMenu(model: model, compact: compact, iconOnly: narrow),
       if (anyUp || allBusy)
@@ -879,7 +897,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               if (sentence != null) Text(sentence, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: sentenceColor)),
               ?widget.setupPanels.headline?.call(context, p),
-              if (_services.isEmpty && !_configBroken && _htmlPage == null) ?widget.setupPanels.setup?.call(context, p), // 깨진 파일은 실행 방법이 없는 게 아니다
+              if (_comingSoon) const ComingSoonNotice(),
+              if (_services.isEmpty && !_configBroken && !_noRun) ?widget.setupPanels.setup?.call(context, p), // 깨진 파일은 실행 방법이 없는 게 아니다
               // 창이 넓어도 한 줄이 끝없이 길어지지 않게 폭을 제한하고, 세 줄을 넘으면 줄인다(전체는 마우스를 올리면 보인다)
               if (about?.summary case final summary? when summary.trim().isNotEmpty)
                 ConstrainedBox(
@@ -946,7 +965,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (_configBroken && projectSummary(states, configBroken: true).label == '설정 오류') {
       return '설정 파일에 고칠 곳이 있어요. 아래 안내를 보고 설정 탭에서 고쳐 주세요.';
     }
-    if (_htmlPage != null) return null; // [브라우저로 열기] 버튼만으로 충분하다
+    if (_noRun) return null; // [브라우저로 열기] 버튼이나 업데이트 예정 안내로 충분하다
     if (_services.isEmpty) {
       return widget.setupPanels.setup != null ? '실행 방법을 아직 못 찾았어요.' : '실행 항목이 아직 없어요. popoling.yaml 에 실행 방법을 적어 주세요.';
     }
@@ -1421,5 +1440,21 @@ class _Toggle extends StatelessWidget {
             ),
           ),
         ),
+      );
+}
+
+/// 포폴링이 아직 실행하지 못하는 종류의 프로젝트 안내. 마스코트(실행 방법 없음 자세)와 함께 보인다.
+class ComingSoonNotice extends StatelessWidget {
+  const ComingSoonNotice({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        key: const ValueKey('coming-soon'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: C.warn.$1, borderRadius: BorderRadius.circular(10)),
+        child: Row(mainAxisSize: MainAxisSize.min, spacing: 14, children: [
+          const Mascot(MascotPose.empty, size: 56),
+          Flexible(child: Text('해당 프로젝트 실행은 업데이트 예정입니다.', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: C.warn.$2))),
+        ]),
       );
 }

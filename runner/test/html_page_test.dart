@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/fakes.dart';
+import 'package:popoling_core/ui.dart';
 import 'package:popoling_runner/src/git/git_adapter.dart';
 import 'package:popoling_runner/src/screens/dashboard_screen.dart';
 import 'package:popoling_runner/src/screens/html_page.dart';
@@ -72,10 +73,52 @@ void main() {
     expect(opened.single, endsWith('index.html'));
   });
 
+  test('isComingSoonProject: 게임 엔진·아두이노·C++ 등은 true, 지원하는 언어가 섞이면 false', () {
+    dir('unity/ProjectSettings', ['ProjectVersion.txt']);
+    dir('unity/Assets', ['Player.cs']);
+    dir('unity/Library/x', ['a.js']); // 만들어진 폴더는 보지 않는다
+    expect(isComingSoonProject('${root.path}/unity'), isTrue);
+    expect(isComingSoonProject(dir('arduino', ['blink.ino']).path), isTrue);
+    expect(isComingSoonProject(dir('unreal', ['Game.uproject']).path), isTrue);
+    expect(isComingSoonProject(dir('cpp', ['CMakeLists.txt', 'main.cpp']).path), isTrue);
+    expect(isComingSoonProject(dir('mix', ['main.cpp', 'requirements.txt']).path), isFalse, reason: 'Python 은 설정 탭에서 실행 방법을 찾는다');
+    expect(isComingSoonProject(dir('py', ['main.py']).path), isFalse);
+    dir('robot/firmware', ['blink.ino']);
+    dir('robot/apps/api', ['package.json']);
+    expect(isComingSoonProject('${root.path}/robot'), isFalse, reason: '두 단계 아래 실행할 수 있는 부분이 있으면 그쪽을 실행한다');
+    expect(isComingSoonProject(dir('empty', ['notes.md']).path), isFalse);
+  });
+
+  testWidgets('아직 실행 못 하는 종류: 실행 버튼·상태·로그 탭 없이 마스코트와 업데이트 예정 안내', (tester) async {
+    final game = dir('game', ['blink.ino']);
+    final projects = FakeProjectRepository(projects: [Project(id: 'game', name: 'game', folderPath: game.path, registeredAt: DateTime(2026))]);
+    tester.view.physicalSize = const Size(1280, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: DashboardScreen(
+        projectId: 'game',
+        projects: projects,
+        runner: FakeOrchestrator(projects),
+        ports: FakePortProbe(),
+        runtime: FakeRuntimeQuery(),
+        tabs: [ProjectTab(id: 'settings', label: '설정', order: 30, build: (_, _) => const Text('설정 내용'))],
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('해당 프로젝트 실행은 업데이트 예정입니다.'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('coming-soon')), matching: find.byType(Mascot)), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').startsWith('전체 실행')), findsNothing);
+    expect(find.textContaining('실행 방법'), findsNothing);
+    expect(find.text('로그'), findsNothing);
+    expect(find.text('설정 내용'), findsOneWidget);
+  });
+
   testWidgets('Git 저장소가 아니면 Git 탭을 숨기고, 저장소면 보인다', (tester) async {
     final projects = FakeProjectRepository(projects: [
-      Project(id: 'plain', name: 'plain', folderPath: '/p/plain', registeredAt: DateTime(2026)),
-      Project(id: 'repo', name: 'repo', folderPath: '/p/repo', registeredAt: DateTime(2026)),
+      // 실제 임시 폴더를 쓴다. '/p/plain' 은 Windows 에서 상대 경로라 CI 체크아웃 폴더(저장소)의 .git 을 찾는다
+      Project(id: 'plain', name: 'plain', folderPath: dir('plain', []).path, registeredAt: DateTime(2026)),
+      Project(id: 'repo', name: 'repo', folderPath: dir('repo', []).path, registeredAt: DateTime(2026)),
     ]);
     tester.view.physicalSize = const Size(1280, 1600);
     tester.view.devicePixelRatio = 1;

@@ -17,12 +17,15 @@ const _projectFiles = {
   'CMakeLists.txt',
   'Makefile',
   'Dockerfile',
+  'project.godot',
+  'platformio.ini',
 };
 
 /// 이 확장자 파일이 있어도 프로그래밍 프로젝트로 본다(표시 파일 없이 스크립트만 있는 폴더).
 const _codeExtensions = {
   'py', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'go', 'java', 'kt', 'dart', 'rs', 'c', 'h', 'cpp', 'cc', 'hpp', 'cs', 'rb', 'php', 'swift', 'scala', //
   'sh', 'vue', 'svelte', 'csproj', 'sln', //
+  'ino', 'uproject', 'gd', // 아두이노·Unreal·Godot. 프로젝트 화면에서 실행 대신 "업데이트 예정" 안내를 둔다
   'html', 'htm', // 정적 웹페이지. 프로젝트 화면에서 실행 대신 [브라우저로 열기]를 둔다
 };
 

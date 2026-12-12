@@ -123,6 +123,9 @@ void main() {
     expect(kind('repo'), CodeFolder.code, reason: 'Git 이 있어도 코드가 있으면 프로젝트');
     File('${mk('site').path}/index.html').writeAsStringSync('');
     expect(kind('site'), CodeFolder.code, reason: 'HTML 하나만 있는 정적 웹페이지도 등록한다');
+    File('${mk('arduino').path}/blink.ino').writeAsStringSync('');
+    File('${mk('godot').path}/project.godot').writeAsStringSync('');
+    expect((kind('arduino'), kind('godot')), (CodeFolder.code, CodeFolder.code), reason: '실행은 못 해도 등록은 한다');
   });
 
   testWidgets('폴더 고르기를 닫으면 아무것도 바뀌지 않는다', (tester) async {
