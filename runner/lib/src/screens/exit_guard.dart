@@ -139,13 +139,15 @@ class _ExitDialogState extends State<_ExitDialog> {
         // 항목은 켜 둔 채 포폴링만 닫는다. 다시 열면 FR-11 이 켜져 있는 항목을 되찾는다.
         Btn('유지하고 종료', onPressed: () => _close(true)),
         // Btn 은 자동 포커스를 받지 못한다. Enter 가 기본값이 되려면 포커스가 있어야 한다.
+        // 옆 버튼과 크기가 같도록 Btn(primary) 의 높이·여백·글자 값을 그대로 쓴다.
         FilledButton(
           autofocus: true,
           onPressed: _stopAndExit,
           style: FilledButton.styleFrom(
-            minimumSize: const Size(0, 44),
+            minimumSize: const Size(0, 38),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+            textStyle: const TextStyle(fontFamily: bodyFont, fontSize: 14, fontWeight: FontWeight.w600),
           ),
           child: const Text('전체 종료'),
         ),

@@ -113,7 +113,7 @@ FailureGuide failureGuide(ItemResult result) {
     ReadyTimeout(:final timeout) => FailureGuide(
         what: '$id 항목이 ${timeout.inSeconds}초 안에 준비되지 않았어요. 프로그램은 아직 켜져 있어요.',
         evidence: logs,
-        tryThis: '로그를 보고 아직 시작 중인지 확인해 주세요. 원래 오래 걸린다면 설정 탭에서 준비 조건의 시간을 늘려 주세요.',
+        tryThis: '로그를 보고 아직 시작 중인지 확인해 주세요. 원래 오래 걸린다면 설정 탭 실행 항목의 고급 설정에서 준비 대기 시간을 늘려 주세요.',
         actions: const [(GuideAction.stop, '끄기')],
       ),
     Crashed(:final exitCode) => FailureGuide(
