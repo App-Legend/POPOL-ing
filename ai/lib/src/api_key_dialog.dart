@@ -11,9 +11,13 @@ enum ApiKeyChange { saved, deleted }
 /// 키로 연결되는지 확인한다. 되면 끝나고, 안 되면 [LlmException]. 예: `GeminiLlmClient.checkKey`.
 typedef ApiKeyCheck = Future<void> Function(String key);
 
-/// "Gemini API 키 입력" 창을 띄운다. 저장·삭제는 창 안에서 [store] 에 바로 한다. 취소하면 null.
-/// [check] 를 주면 [연결 확인] 버튼이 생긴다.
-/// [resume] 이면 하려던 AI 분석을 멈추고 연 "AI 키 없음" 창이라 버튼이 [나중에]·[저장하고 계속]이다(기획서 §9).
+/// 키를 만드는 Google AI Studio 페이지.
+final apiKeyPage = Uri.parse('https://aistudio.google.com/apikey');
+
+/// 브라우저로 주소를 연다. `app/` 이 `register` 로 넣어 준다. null 이면 [키 발급 사이트 열기] 대신 주소만 보인다.
+Future<void> Function(Uri url)? openApiKeyPage;
+
+/// API 키 입력 창. 취소하면 null. [resume] 이면 버튼이 [나중에]·[저장하고 계속]이다(기획서 §9).
 Future<ApiKeyChange?> showApiKeyDialog(BuildContext context, ApiKeyStore store, {ApiKeyCheck? check, bool resume = false}) async {
   final hasKey = await store.read() != null;
   if (!context.mounted) {
@@ -31,7 +35,7 @@ class ApiKeyDialog extends StatefulWidget {
 
   final ApiKeyStore store;
 
-  /// 이미 저장된 키가 있는지. 있으면 [키 지우기]를 보여준다.
+  /// 이미 저장된 키가 있는지. 있으면 제목이 [키 바꾸기]가 된다.
   final bool hasKey;
 
   /// [연결 확인]에 쓴다. null 이면 버튼이 없다.
@@ -47,12 +51,7 @@ class ApiKeyDialog extends StatefulWidget {
 /// [연결 확인] 결과 한 줄.
 sealed class _CheckResult {}
 
-class _Connected implements _CheckResult {
-  _Connected({required this.saved});
-
-  /// 저장된 키로 확인했다(칸이 비어 있었다).
-  final bool saved;
-}
+class _Connected implements _CheckResult {}
 
 class _NotConnected implements _CheckResult {
   _NotConnected(this.failure);
@@ -69,8 +68,13 @@ class _ApiKeyDialogState extends State<ApiKeyDialog> {
 
   Future<void> _connect(ApiKeyCheck check) async {
     final typed = _field.text.trim();
-    var key = typed;
-    final saved = key.isEmpty;
+    if (typed.isEmpty) {
+      setState(() {
+        _check = null;
+        _error = 'API 키를 넣어 주세요.';
+      });
+      return;
+    }
     setState(() {
       _error = null;
       _check = null;
@@ -78,13 +82,8 @@ class _ApiKeyDialogState extends State<ApiKeyDialog> {
     });
     _CheckResult? result;
     try {
-      if (saved) {
-        key = await widget.store.read() ?? '';
-      }
-      if (key.isNotEmpty) {
-        await check(key);
-        result = _Connected(saved: saved);
-      }
+      await check(typed);
+      result = _Connected();
     } on LlmException catch (e) {
       result = _NotConnected(e.failure);
     } catch (_) {
@@ -118,9 +117,6 @@ class _ApiKeyDialogState extends State<ApiKeyDialog> {
     await _change(() => widget.store.write(key), ApiKeyChange.saved, '키를 저장하지 못했어요. 이 컴퓨터의 보안 저장소를 쓸 수 없어요.');
   }
 
-  Future<void> _delete() =>
-      _change(widget.store.delete, ApiKeyChange.deleted, '키를 지우지 못했어요. 이 컴퓨터의 보안 저장소를 쓸 수 없어요.');
-
   /// 저장소를 바꾸고 창을 닫는다. 실패하면 창에 [failure] 를 보이고 다시 누를 수 있게 둔다.
   Future<void> _change(Future<void> Function() action, ApiKeyChange done, String failure) async {
     setState(() {
@@ -152,10 +148,16 @@ class _ApiKeyDialogState extends State<ApiKeyDialog> {
         '키가 없어도 실행·종료·헬스체크는 그대로 쓸 수 있어요. 키는 Google AI Studio에서 무료로 만들 수 있어요.',
         style: TextStyle(fontSize: 14, color: C.text2, height: 1.6),
       ),
-      Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
-        const Text('키 만드는 방법: 아래 주소를 브라우저에 붙여 넣고 Google 계정으로 로그인한 뒤, 새 API 키를 만들어 복사해 오세요.', style: note),
-        SelectableText('https://aistudio.google.com/apikey', style: mono.copyWith(fontSize: 12.5, color: C.text2)),
-      ]),
+      if (openApiKeyPage case final open?)
+        Row(spacing: 10, children: [
+          const Expanded(child: Text('Google 계정으로 로그인해 새 API 키를 만든 뒤 복사해 오세요.', style: note)),
+          Btn('키 발급 사이트 열기', key: const Key('open-key-page'), small: true, icon: Icons.open_in_new, onPressed: () => open(apiKeyPage)),
+        ])
+      else
+        Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
+          const Text('키 만드는 방법: 아래 주소를 브라우저에 붙여 넣고 Google 계정으로 로그인한 뒤, 새 API 키를 만들어 복사해 오세요.', style: note),
+          SelectableText('$apiKeyPage', style: mono.copyWith(fontSize: 12.5, color: C.text2)),
+        ]),
       TextField(
         key: const Key('api-key-field'),
         controller: _field,
@@ -189,7 +191,6 @@ class _ApiKeyDialogState extends State<ApiKeyDialog> {
       if (check != null) const Text('[연결 확인]은 이 키로 Google에 연결되는지만 봐요. 다른 내용은 보내지 않아요.', style: note),
       const Text('무료 등급 키는 사용량 제한이 있고, 보낸 내용이 Google 서비스 개선에 쓰일 수 있어요. 팀원도 각자 자기 키를 넣어 주세요.', style: note),
       Row(spacing: 8, children: [
-        if (widget.hasKey) Btn('키 지우기', ghost: true, onPressed: _busy ? null : _delete),
         const Spacer(),
         if (check != null)
           _checking ? const Btn('확인하는 중…', onPressed: null) : Btn('연결 확인', onPressed: _busy ? null : () => _connect(check)),
@@ -202,7 +203,6 @@ class _ApiKeyDialogState extends State<ApiKeyDialog> {
   /// [연결 확인] 결과. 실패하면 오류 안내 4종의 제목과 설명을 그대로 쓴다.
   Widget _checkLine(_CheckResult result) {
     final (icon, color, title, body) = switch (result) {
-      _Connected(saved: true) => (Icons.check_circle_outline, C.ok.$2, null, '연결됐어요. 저장된 키로 AI 분석을 쓸 수 있어요.'),
       _Connected() => (Icons.check_circle_outline, C.ok.$2, null, '연결됐어요. [저장]을 누르면 이 키를 써요.'),
       _NotConnected(:final failure) => (Icons.error_outline, C.bad.$2, llmErrorText(failure).title, llmErrorText(failure).body),
     };

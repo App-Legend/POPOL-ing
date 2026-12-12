@@ -25,25 +25,14 @@ class AppSettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const note = TextStyle(fontSize: 13, color: C.text2, height: 1.6);
     return AppPage(
       crumbs: const [('앱 설정', null)],
       children: [
-        const Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 6, children: [
-          Text('앱 설정', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
-          Text('이 컴퓨터의 포폴링에만 적용돼요. 팀원과 나누지 않아요.', style: TextStyle(fontSize: 14, color: C.text2)),
-        ]),
+        const Text('앱 설정', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
         Panel(
           title: 'Gemini API 키',
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
             ApiKeyStatus(keys: keys, client: client, checkKey: checkKey),
-            const Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-              Icon(Icons.lock_outline, size: 16, color: C.muted),
-              Expanded(
-                child: Text('키는 이 컴퓨터의 보안 저장소에만 두고, 화면에는 끝 4자리만 보여요. popoling.yaml과 로그에는 쓰지 않아요.', style: note),
-              ),
-            ]),
-            const Text('키가 없어도 실행·종료·헬스체크는 그대로 쓸 수 있어요. AI 기능([원인 분석]·[AI 요약]·AI 검사·[AI로 파악하기])에만 필요해요.', style: note),
           ]),
         ),
         if (panels.github case final github?) Panel(title: 'GitHub 연동', child: github(context)),

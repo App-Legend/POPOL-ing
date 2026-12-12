@@ -154,10 +154,10 @@ class _GitTabState extends State<GitTab> {
             : s.behind == 0
                 ? '받을 커밋 없음'
                 : null;
-    Widget row(Widget child, {Widget? trailing}) => Container(
+    Widget row(Widget child, {Widget? trailing, bool top = false}) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.divider))),
-          child: trailing == null ? child : Row(spacing: 12, children: [Expanded(child: child), trailing]),
+          child: trailing == null ? child : Row(spacing: 12, crossAxisAlignment: top ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [Expanded(child: child), trailing]),
         );
     final comparePanel = Panel(
       title: '원격과 비교',
@@ -198,6 +198,7 @@ class _GitTabState extends State<GitTab> {
                 if (_incoming.length < s.behind) Text('… 그 밖에 ${s.behind - _incoming.length}개', style: const TextStyle(fontSize: 13, color: C.muted)),
               ],
             ]),
+            top: true, // 펼치면 목록이 길어져, 가운데에 두면 버튼이 목록 중간에 떠 보인다
             trailing: Btn(_showIncoming ? '접기' : '펼치기', small: true, ghost: true, onPressed: () => setState(() => _showIncoming = !_showIncoming)),
           ),
         if (s.changed > 0)

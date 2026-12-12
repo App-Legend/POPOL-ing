@@ -109,7 +109,7 @@ void main() {
     expect(old.legacy, isTrue);
     expect(old.results, isEmpty);
     expect(old.at, DateTime(2026, 12, 1, 10));
-    expect(old.mostUrgent, '예전 방식으로 검사했어요 · 다시 검사해 주세요');
+    expect(old.mostUrgent, '예전 방식으로 검사했어요 · AI 검사를 시작해 주세요');
     expect(old.countsLabel, '예전 방식');
     expect(old.sentLabel, '코드 파일 1개 · 가린 비밀값 1개');
   });

@@ -363,12 +363,25 @@ void main() {
 
       await press(LogicalKeyboardKey.keyR);
       expect(checked, hasLength(2));
-      expect(find.text('준비 완료'), findsNothing, reason: 'Cmd R 은 전체 실행이 아니다');
+      expect(find.text('실행 중'), findsNothing, reason: 'Cmd R 은 전체 실행이 아니다');
       await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
-      expect(find.text('준비 완료'), findsWidgets);
+      expect(find.text('실행 중'), findsWidgets);
       await press(LogicalKeyboardKey.period);
-      expect(find.text('준비 완료'), findsNothing);
+      expect(find.text('실행 중'), findsNothing);
+    });
+
+    testWidgets('화면을 열 때와 항목을 켜고 끌 때 헬스체크를 다시 한다', (tester) async {
+      final qa = _CountingQa(projects);
+      final runner = FakeOrchestrator(projects);
+      await pumpScreen(tester, dashboard(runner, qa: qa));
+      expect(qa.checks, 1, reason: '지난 기록만 보여 주지 않고 열 때 한 번 검사한다');
+      await runner.start(_web);
+      await tester.pumpAndSettle();
+      expect(qa.checks, 2);
+      await runner.stop(_web);
+      await tester.pumpAndSettle();
+      expect(qa.checks, 3, reason: '끈 뒤에도 다시 검사한다');
     });
 
     testWidgets('다른 탭에서 F5 를 누르면 로그 탭으로 와서 헬스체크를 다시 한다', (tester) async {
@@ -380,7 +393,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.f5);
       await tester.pumpAndSettle();
       expect(find.text('다른 탭 내용'), findsNothing);
-      expect(qa.checks, 1);
+      expect(qa.checks, 2, reason: '열 때 한 번, F5 로 한 번');
     });
 
     testWidgets('머리를 접으면 이름·요약 상태·버튼만 남는다', (tester) async {
@@ -699,7 +712,7 @@ void main() {
       await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       expect(find.text('실행 중 · 4/4'), findsOneWidget);
-      expect(find.text('준비 완료'), findsNWidgets(3));
+      expect(find.text('실행 중'), findsNWidgets(3));
       expect(find.text('연결됨'), findsOneWidget);
     });
 
@@ -721,7 +734,6 @@ void main() {
       await tester.tap(tip('전체 실행'));
       await tester.pumpAndSettle();
       expect(find.text('일부 실패 · 2/4'), findsOneWidget);
-      expect(find.text('성공 2 · 실패 1 · 건너뜀 1'), findsOneWidget);
       expect(find.text('건너뜀'), findsOneWidget);
     });
 
@@ -743,7 +755,6 @@ void main() {
       expect(checked, hasLength(2));
       expect(reads, greaterThan(before));
       expect(find.text('건너뜀'), findsNothing);
-      expect(find.text('성공 2 · 실패 1 · 건너뜀 1'), findsOneWidget, reason: '마지막 실행 결과 자체는 남는다');
     });
 
     testWidgets('직접 멈춘 항목은 건너뜀이 아니라 중지로 보여 준다(#274)', (tester) async {
@@ -1169,7 +1180,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.period);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
       await tester.pumpAndSettle();
-      expect(find.text('준비 완료'), findsNothing);
+      expect(find.text('실행 중'), findsNothing);
       expect(find.byKey(const ValueKey('usage-panel')), findsOneWidget);
 
       await tester.tap(icon);

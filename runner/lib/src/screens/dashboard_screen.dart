@@ -42,6 +42,7 @@ class DashboardScreen extends StatefulWidget {
     this.panels = const ProjectPanels(),
     this.setupPanels = const ProjectSetupPanels(),
     this.qa,
+    this.suggester,
     this.fileHistory,
     this.runFlow,
     this.rail,
@@ -87,6 +88,7 @@ class DashboardScreen extends StatefulWidget {
 
   /// 로그 탭 아래 헬스체크. 없으면 숨긴다.
   final QaRunner? qa;
+  final CheckSuggester? suggester;
 
   /// pull 뒤 바뀐 명령 확인 창에 popoling.yaml 을 바꾼 커밋을 보여 준다(#103). 없으면 커밋 없이 묻는다.
   final FileHistory? fileHistory;
@@ -148,6 +150,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Project? _project;
   String? _loadError;
   RunSummary? _summary;
+
+  /// 항목 상태가 마지막으로 정해진 시각(처음에는 화면을 연 시각). 이보다 오래된 헬스체크 결과는 다시 검사한다.
+  var _changedAt = DateTime.now();
   GitStatus? _git;
 
   /// Git 저장소가 아니라고 확인됐다. 그때만 Git 탭을 숨긴다(읽는 동안 탭이 보였다 사라지며 깜빡이지 않게).
@@ -275,6 +280,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _loadError = p == null ? '목록에 없는 프로젝트예요: $_id' : null;
       });
       unawaited(_checkDocker());
+      // 등록 직후엔 설정이 늦게 생겨 처음엔 모바일 앱이 없다고 읽힐 수 있다. 프로젝트가 바뀔 때 다시 확인한다.
+      if (widget.deviceList != null && _devices?.mobile == false) unawaited(_devices!.load());
       if (p != null && !_gitLoaded) {
         _gitLoaded = true;
         unawaited(_loadGit(p.folderPath, fetch: true));
@@ -283,6 +290,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _eventSub = widget.runner.events.listen((e) {
       if (e case ItemStateChanged(:final item, :final state, :final reason, :final cause) when item.projectId == _id) {
         setState(() {
+          // 켜지는 중·꺼지는 중처럼 지나가는 상태에는 검사하지 않는다
+          if (!const {ItemState.starting, ItemState.running, ItemState.stopping, ItemState.waiting}.contains(state)) _changedAt = DateTime.now();
           _reasons[item] = reason;
           // 시작 단계에서 실패한 항목은 볼 로그가 없어, 로그 칸을 그 항목으로 바꾸면 보던 로그가 빈 화면으로 바뀐다. 실패 안내 카드는 따로 따라간다([_failedService]).
           final service = _services.where((s) => s.id == item.serviceId).firstOrNull;
@@ -392,6 +401,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   ItemRef _ref(ServiceConfig s) => ItemRef(projectId: _id, serviceId: s.id);
+
+  static DateTime _later(DateTime? a, DateTime b) => a != null && a.isAfter(b) ? a : b;
 
   /// [key] 버튼을 막아 두고 [action] 을 한다. 예외는 화면 아래에 알린다.
   Future<void> _run(String key, Future<void> Function() action) async {
@@ -907,10 +918,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 if (repo != null) _repoLink(repo, muted),
-                if (_summary case final s? when s.items.isNotEmpty) ...[
-                  if (repo != null) const Text('·', style: muted),
-                  Text(_counts(s), style: muted),
-                ],
               ]),
             ];
   }
@@ -1348,7 +1355,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final s = _selectedService;
     final logs = widget.logs;
     final qa = widget.qa;
-    final health = qa == null ? null : HealthSection(projectId: _id, qa: qa, projects: widget.projects, summary: widget.panels.qaSummary, recheck: _recheck);
+    final health = qa == null ? null : HealthSection(projectId: _id, qa: qa, projects: widget.projects, summary: widget.panels.qaSummary, recheck: _recheck, suggester: widget.suggester, changedAt: _later(_summary?.finishedAt, _changedAt));
     if (s == null || logs == null) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
         const Text('로그가 있는 실행 항목이 없어요.', style: TextStyle(color: C.muted)),
@@ -1375,19 +1382,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ItemLogView(key: ValueKey(item), item: item, service: s, runner: widget.runner, logs: logs, launcher: widget.launcher, failure: _reasons[item] ?? _lastRunReason(item)),
       ?health,
     ]);
-  }
-
-  /// `성공 2 · 실패 1 · 중지 1 · 건너뜀 1` 처럼 있는 결과만. Git pull 은 항목이 아니라 세지 않는다.
-  static String _counts(RunSummary s) {
-    String label(ItemResult r) => switch (r.outcome) {
-          ItemOutcome.ok => '성공',
-          ItemOutcome.failed => '실패',
-          ItemOutcome.skipped => r.stoppedByUser ? '중지' : '건너뜀',
-        };
-    return [
-      for (final name in const ['성공', '실패', '중지', '건너뜀'])
-        if (s.items.where((r) => label(r) == name).length case final n when n > 0) '$name $n',
-    ].join(' · ');
   }
 
   /// 예: `12월 1일 17:56`, 올해가 아니면 `25년 12월 1일 17:56`

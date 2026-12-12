@@ -19,11 +19,14 @@ enum _Connection { unknown, checking, connected, failed }
 /// 키 전체는 화면 상태에 두지 않고 가린 글만 둔다. [연결 다시 확인]은 저장된 키를 다시 읽고,
 /// [checkKey] 가 있으면 그 키로 Google 에 연결되는지 본다(내용은 보내지 않는다, #302).
 class ApiKeyStatus extends StatefulWidget {
-  const ApiKeyStatus({super.key, required this.keys, required this.client, this.checkKey, this.alignEnd = false});
+  const ApiKeyStatus({super.key, required this.keys, required this.client, this.checkKey, this.onChanged, this.alignEnd = false});
 
   final ApiKeyStore keys;
   final LlmClient client;
   final ApiKeyCheck? checkKey;
+
+  /// 키를 저장하거나 지웠을 때. 같은 화면의 다른 부분이 키 상태를 다시 읽게 한다.
+  final VoidCallback? onChanged;
 
   /// 주어진 폭을 다 쓰고 오른쪽 끝에 붙인다(AI 검사 화면 머리). 줄이 바뀌어도 [키 바꾸기]는 오른쪽 끝에 있다.
   final bool alignEnd;
@@ -100,8 +103,8 @@ class _ApiKeyStatusState extends State<ApiKeyStatus> {
       return;
     }
     if (change == null) return;
-    // 창이 돌려준 결과 대신 저장소를 다시 읽는다. 보안 저장소에 실제로 들어갔는지 화면만 보고 알 수 있게.
     await _load();
+    widget.onChanged?.call();
     messenger.showSnackBar(SnackBar(
       content: Text(switch (change) {
         ApiKeyChange.saved => 'API 키를 저장했어요.',
@@ -110,16 +113,45 @@ class _ApiKeyStatusState extends State<ApiKeyStatus> {
     ));
   }
 
+  /// 휴지통: 확인을 한 번 받고 키를 지운다. 취소하면 아무것도 바꾸지 않는다.
+  Future<void> _confirmDelete() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => Dialog(
+            child: DialogBody('저장된 API 키를 지울까요?', [
+              const Text('이 컴퓨터의 보안 저장소에서 키를 지워요. 키를 다시 넣기 전까지 AI 분석을 쓸 수 없어요.', style: TextStyle(fontSize: 14, color: C.text2, height: 1.6)),
+              Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: [
+                // 기본(Enter) 포커스는 [취소]. 키를 실수로 지우지 않게 한다.
+                OutlinedButton(autofocus: true, onPressed: () => closeDialog(c, false), child: const Text('취소')),
+                FilledButton(onPressed: () => closeDialog(c, true), child: const Text('키 지우기')),
+              ]),
+            ]),
+          ),
+        ) ??
+        false;
+    if (!ok || !mounted) return;
+    try {
+      await widget.keys.delete();
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(content: Text('키를 지우지 못했어요. 이 컴퓨터의 보안 저장소를 쓸 수 없어요.')));
+      return;
+    }
+    await _load();
+    widget.onChanged?.call();
+    messenger.showSnackBar(const SnackBar(content: Text('API 키를 지웠어요. AI 분석을 하려면 다시 넣어 주세요.')));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final model = '${widget.client.modelName} · 키 $_masked';
+    final model = '키 $_masked';
     final (label, tone, description) = switch ((_status, _connection)) {
       (_KeyStatus.loading, _) => ('키 확인 중', C.idle, ''),
       (_KeyStatus.present, _Connection.checking) => ('연결 확인 중', C.idle, model),
       (_KeyStatus.present, _Connection.connected) => ('API 키 연결됨', C.ok, model),
       (_KeyStatus.present, _Connection.failed) => ('API 키 연결 안 됨', C.bad, llmErrorText(_failure ?? LlmFailure.network).title),
       (_KeyStatus.present, _) => ('API 키 입력됨', C.ok, model),
-      (_KeyStatus.missing, _) => ('API 키 필요', C.idle, 'Gemini API 키를 넣으면 AI 분석을 쓸 수 있어요.'),
+      (_KeyStatus.missing, _) => ('API 키 필요', C.idle, ''),
       (_KeyStatus.unreadable, _) => ('키를 읽지 못함', C.bad, '이 컴퓨터의 보안 저장소에서 API 키를 읽지 못했어요.'),
     };
     final hasKey = _status == _KeyStatus.present;
@@ -138,6 +170,12 @@ class _ApiKeyStatusState extends State<ApiKeyStatus> {
           height: 28,
           child: IconButton(padding: EdgeInsets.zero, tooltip: '연결 다시 확인', onPressed: busy ? null : _refresh, icon: const Icon(Icons.refresh, size: 18, color: C.muted)),
         ),
+        if (hasKey)
+          SizedBox(
+            width: 28,
+            height: 28,
+            child: IconButton(padding: EdgeInsets.zero, tooltip: '키 지우기', onPressed: busy ? null : _confirmDelete, icon: const Icon(Icons.delete_outline, size: 18, color: C.muted)),
+          ),
         Btn(hasKey ? '키 바꾸기' : '키 입력', small: true, primary: !hasKey, onPressed: _status == _KeyStatus.loading ? null : _openDialog),
       ],
     );

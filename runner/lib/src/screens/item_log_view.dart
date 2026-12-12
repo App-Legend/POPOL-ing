@@ -16,7 +16,8 @@ import 'log_tab.dart';
 // shortcut: "0 errors" 같은 줄도 걸린다. 오탐이 거슬리면 제외 규칙을 더한다.
 // 줄 머리에 WARNING·INFO·DEBUG 수준이 있으면 오류가 아니다(vLLM 의 "ulimit ... failed to automatically increase" 경고가 매번 빨갛게 칠해졌다). 머리 앞에 `(APIServer pid=1)` 같은 꼬리표는 올 수 있다.
 bool isErrorLine(String text) => !_notError.hasMatch(text) && _errorWord.hasMatch(text);
-final _notError = RegExp(r'^(\([^)]*\)\s+)?(WARNING|WARN|INFO|DEBUG)\b');
+// 컴파일러 경고(`file:1:2: warning: ...`)와 "앞으로 오류가 된다" 안내도 오류가 아니다(Swift·Flutter 빌드 로그에 많다).
+final _notError = RegExp(r'^(\([^)]*\)\s+)?(WARNING|WARN|INFO|DEBUG)\b|\bwarning:|will become an error');
 final _errorWord = RegExp(r'\b(error|exception|fatal|panic|failed|traceback)\b', caseSensitive: false);
 
 /// 프로젝트 화면 로그 탭의 항목 로그(목업 v2). 항목이 바뀌면 `key` 로 새로 만든다.

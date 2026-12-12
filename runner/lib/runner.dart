@@ -110,6 +110,7 @@ void register(AppRegistry app, {Future<Directory> Function()? logsDir}) {
       setupPanels: _tryRead<ProjectSetupPanels>(app) ?? const ProjectSetupPanels(),
       rail: _tryRead<ProjectRail>(app),
       qa: _tryRead<QaRunner>(app),
+      suggester: _tryRead<CheckSuggester>(app),
       fileHistory: history,
       runFlow: runFlow,
       usage: real ? usage : null,
