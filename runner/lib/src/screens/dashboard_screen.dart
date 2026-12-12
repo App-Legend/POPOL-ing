@@ -265,6 +265,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _loadError = p == null ? '목록에 없는 프로젝트예요: $_id' : null;
       });
       unawaited(_checkDocker());
+      // 등록 직후엔 설정이 늦게 생겨 처음엔 모바일 앱이 없다고 읽힐 수 있다. 프로젝트가 바뀔 때 다시 확인한다.
+      if (widget.deviceList != null && _devices?.mobile == false) unawaited(_devices!.load());
       if (p != null && !_gitLoaded) {
         _gitLoaded = true;
         unawaited(_loadGit(p.folderPath, fetch: true));
@@ -847,10 +849,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 if (repo != null) _repoLink(repo, muted),
                 if (about?.memo case final memo?) ...[if (repo != null) const Text('·', style: muted), Text('메모 ${memo.trim().length}자', style: muted)],
-                if (_summary case final s? when s.items.isNotEmpty) ...[
-                  if (repo != null || about?.memo != null) const Text('·', style: muted),
-                  Text(_counts(s), style: muted),
-                ],
               ]),
             ];
   }
@@ -1313,19 +1311,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ItemLogView(key: ValueKey(item), item: item, service: s, runner: widget.runner, logs: logs, launcher: widget.launcher, failure: _reasons[item] ?? _lastRunReason(item)),
       ?health,
     ]);
-  }
-
-  /// `성공 2 · 실패 1 · 중지 1 · 건너뜀 1` 처럼 있는 결과만. Git pull 은 항목이 아니라 세지 않는다.
-  static String _counts(RunSummary s) {
-    String label(ItemResult r) => switch (r.outcome) {
-          ItemOutcome.ok => '성공',
-          ItemOutcome.failed => '실패',
-          ItemOutcome.skipped => r.stoppedByUser ? '중지' : '건너뜀',
-        };
-    return [
-      for (final name in const ['성공', '실패', '중지', '건너뜀'])
-        if (s.items.where((r) => label(r) == name).length case final n when n > 0) '$name $n',
-    ].join(' · ');
   }
 
   /// 예: `12월 1일 17:56`, 올해가 아니면 `25년 12월 1일 17:56`
