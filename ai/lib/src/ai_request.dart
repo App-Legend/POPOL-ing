@@ -123,7 +123,10 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
   T? _result;
   LlmFailure? _failure;
   bool _keyWarning = false;
-  bool _sentOpen = false;
+
+  /// 보내 놓고 아직 끝나지 않은 분석의 번호([_attempt]). 없으면 null.
+  /// 취소한 분석의 답이 늦게 와도, 그 사이 새로 보낸 분석을 끝난 것으로 알리지 않게 번호로 가린다(#346).
+  int? _sentOpen;
 
   /// 보낼 때마다 올린다. [취소]·화면 떠남 뒤에 온 답은 번호가 달라 버린다.
   int _attempt = 0;
@@ -195,7 +198,7 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
         notSent: widget.notSent,
         onConfirmed: () {
           confirmed = true;
-          _sentOpen = true;
+          _sentOpen = attempt;
           widget.onSent?.call();
           if (attempt == _attempt) _set(_Phase.working);
         },
@@ -234,14 +237,14 @@ class _AiRequestViewState<T extends Object> extends State<AiRequestView<T>> {
         _set(_Phase.keyUnreadable);
       }
     } finally {
-      _finish();
+      if (_sentOpen == attempt) _finish();
     }
   }
 
   /// 보낸 분석이 어떻게든 끝났음을 한 번만 알린다([onSent] 와 짝).
   void _finish() {
-    if (!_sentOpen) return;
-    _sentOpen = false;
+    if (_sentOpen == null) return;
+    _sentOpen = null;
     widget.onFinished?.call();
   }
 

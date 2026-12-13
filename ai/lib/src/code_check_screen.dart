@@ -89,18 +89,22 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
   final _sentFor = <String, PreparedCheck>{};
 
   /// 지금 AI 가 검사하고 있는 프로젝트. 다른 프로젝트를 눌러도 검사는 이어서 하고, 돌아오면 검사 중으로 보인다.
-  final _running = <String>{};
+  /// 값은 그 검사를 보낸 카드([_cardOf]). 카드가 새로 만들어진 뒤 예전 카드의 검사가 끝나도 새 검사를 끝난 것으로 보지 않는다(#346).
+  final _running = <String, String>{};
 
-  /// 지금 화면에 떠 있는 검사 카드가 직접 보낸 프로젝트. 다른 프로젝트를 누르면 비운다.
+  /// 지금 화면에 떠 있으면서 직접 검사를 보낸 카드([_cardOf]). 다른 프로젝트를 누르면 비운다.
   String? _sender;
 
-  /// 기록을 지운 횟수. 검사 화면([AiRequestView])을 처음 상태로 다시 만드는 데 쓴다.
-  var _cleared = 0;
+  /// 프로젝트마다 기록을 지운 횟수. 검사 화면([AiRequestView])을 처음 상태로 다시 만들고, 지우기 전에 보낸 검사의 답을 버리는 데 쓴다.
+  final _cleared = <String, int>{};
 
   /// 키를 저장하거나 지울 때마다 올려, 검사 카드가 키 상태를 처음부터 다시 읽게 한다.
   var _keyEpoch = 0;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  /// 프로젝트 [id] 의 검사 카드 이름. 기록을 지우거나 키를 바꾸면 새 카드가 된다.
+  String _cardOf(String id) => '$id-${_cleared[id] ?? 0}-$_keyEpoch';
 
   @override
   void initState() {
@@ -170,12 +174,14 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
       // 기록 파일을 못 읽으면 개수 없이 묻는다
     }
     if (!mounted || !await _confirmClear(p, r, analyses)) return;
-    await widget.store.remove(p.id);
-    if (!mounted) return;
+    // 검사 중이면 [검사 취소]와 같게 그 답은 버린다. 지운 뒤에 온 답이 저장돼 기록이 되살아나지 않게(#346).
     setState(() {
       _results = {..._results}..remove(p.id);
-      _cleared++;
+      _cleared[p.id] = (_cleared[p.id] ?? 0) + 1;
+      _running.remove(p.id);
     });
+    await widget.store.remove(p.id);
+    if (!mounted) return;
     try {
       await history?.removeProject(p.id);
     } on Object {
@@ -359,7 +365,7 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
 
   /// 검사는 한 번에 한 프로젝트만. 다른 프로젝트를 검사하는 중이면 시작 버튼을 막고 무엇을 기다리는지 알린다.
   Widget _startOrWait(Project p, CodeCheckResult? r) {
-    final other = _running.where((id) => id != p.id).firstOrNull;
+    final other = _running.keys.where((id) => id != p.id).firstOrNull;
     if (other == null) return _requestView(p, r);
     final name = _projects?.where((x) => x.id == other).firstOrNull?.name ?? '다른 프로젝트';
     return Column(crossAxisAlignment: CrossAxisAlignment.end, spacing: 8, children: [
@@ -369,9 +375,13 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
   }
 
   /// [AI 검사 시작] → 확인 창 → 검사 중 → 결과.
-  Widget _requestView(Project p, CodeCheckResult? r) => AiRequestView<CodeCheckResult>(
-          key: ValueKey('check-${p.id}-$_cleared-$_keyEpoch-${_running.contains(p.id) && _sender != p.id}'),
-          alreadyRunning: _running.contains(p.id) && _sender != p.id,
+  Widget _requestView(Project p, CodeCheckResult? r) {
+    final card = _cardOf(p.id);
+    final cleared = _cleared[p.id];
+    final elsewhere = _running.containsKey(p.id) && _sender != card; // 이 카드가 보낸 것이 아닌 검사가 돌고 있다
+    return AiRequestView<CodeCheckResult>(
+          key: ValueKey('check-$card-$elsewhere'),
+          alreadyRunning: elsewhere,
           client: widget.client,
           keys: widget.keys,
           requestName: 'AI 코드 점검',
@@ -389,15 +399,18 @@ class _CodeCheckScreenState extends State<CodeCheckScreen> {
           warnMissingKeyOnStart: true,
           keepAfterLeave: true,
           onSent: () {
-            _running.add(p.id);
-            _sender = p.id;
+            _running[p.id] = card;
+            _sender = card;
           },
           onFinished: () {
-            _running.remove(p.id);
+            if (_running[p.id] == card) _running.remove(p.id);
             if (mounted) setState(() {});
           },
-          onDone: _saved,
+          onDone: (result) {
+            if (_cleared[p.id] == cleared) _saved(result); // 그 사이 기록을 지웠으면 버린다
+          },
         );
+  }
 
   /// 기준 하나. 이유가 `있음` 질문에서 왔으면 그 질문 줄에만 쓰고 머리에는 다시 쓰지 않는다. 질문 답이 없는 예전 결과는 이유·고칠 방법·근거를 그대로 보인다.
   Widget _criterion(CheckCriterion c, CriterionResult? r, List<AppFinding> findings) {

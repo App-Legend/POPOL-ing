@@ -154,6 +154,39 @@ void main() {
       expect(all, isNot(contains('본문은')));
     });
 
+    test('#347 실제 git: 저장소가 바로 안쪽 폴더 하나에 있고 커밋 제목이 UTF-8 이 아니어도, 커밋과 README 를 읽는다', () async {
+      final git = await Process.run('git', ['--version']).then((r) => r.exitCode == 0).catchError((Object _) => false);
+      if (!git) {
+        markTestSkipped('git 없음');
+        return;
+      }
+      final dir = await Directory.systemTemp.createTemp('popoling_inner');
+      addTearDown(() => dir.delete(recursive: true));
+      final repo = await Directory('${dir.path}/app').create();
+      Future<void> g(List<String> a) async {
+        final r = await Process.run('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], workingDirectory: repo.path);
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+      }
+
+      await g(['init', '-q', '-b', 'main']);
+      await File('${repo.path}/a.txt').writeAsString('1');
+      await g(['add', 'a.txt']);
+      await File('${dir.path}/msg.txt').writeAsBytes([...'fix: '.codeUnits, 0xC7, 0xD1, 0xB1, 0xDB]); // CP949 로 쓴 "한글"
+      await g(['commit', '-q', '-F', '${dir.path}/msg.txt']);
+      await File('${dir.path}/README.md').writeAsString('# 앱');
+
+      CheckExtrasBuilder b() => CheckExtrasBuilder(
+            projects: FakeProjectRepository(projects: [Project(id: 'i', name: 'i', folderPath: dir.path, registeredAt: DateTime(2026, 12, 13))]),
+          );
+      final e = await b().build('i');
+      expect(e.readme?.text, '# 앱', reason: '커밋을 못 읽어도 README 는 남아야 한다');
+      expect(e.commits.single.subject, startsWith('fix: '));
+      expect(e.commits.single.files, ['a.txt']);
+
+      await Directory('${dir.path}/other/.git').create(recursive: true);
+      expect((await b().build('i')).commits, isEmpty, reason: '안쪽 저장소가 둘이면 어느 것인지 모른다');
+    });
+
     test('저장소가 아닌 폴더에서는 git 을 띄우지 않는다', () async {
       final dir = await Directory.systemTemp.createTemp('popoling_nogit');
       addTearDown(() => dir.delete(recursive: true));

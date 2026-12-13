@@ -86,8 +86,9 @@ class CheckExtrasBuilder {
 
   /// 이 폴더를 건드린 최근 커밋 [maxCheckCommits] 개의 번호·제목(첫 줄)·바꾼 파일 이름. 병합 커밋은 뺀다(자동 제목이라 질을 볼 수 없다).
   /// 작성자·이메일·본문은 형식에 넣지 않아 읽지도 않는다. git 이 없거나 저장소가 아니면 빈 목록.
-  Future<List<CommitInfo>> _commits(String folder) async {
-    if (!await hasGit(folder)) return const []; // 저장소가 아니면 git 을 띄우지 않는다
+  Future<List<CommitInfo>> _commits(String projectFolder) async {
+    final folder = await repositoryFolder(projectFolder);
+    if (folder == null) return const []; // 저장소가 아니면 git 을 띄우지 않는다
     final out = await runGit([
       '-c', 'core.quotepath=false', // 한글 파일 이름을 \354… 로 바꾸지 않게
       'log', '-n', '$maxCheckCommits', '--no-merges', '--no-color', '--name-only',
@@ -96,6 +97,23 @@ class CheckExtrasBuilder {
     ], folder);
     if (out == null) return const [];
     return parseGitLog(out);
+  }
+
+  /// git 을 읽을 폴더. Git 탭(`runner/` 의 `GitAdapter.repositoryFolder`)과 같은 규칙이라 Git 탭에 보이는 커밋을 검사도 읽는다(#347).
+  /// [folder] 가 저장소 안이면 그대로, 아니면 바로 아래 폴더 중 저장소(`.git` 폴더)가 꼭 하나일 때 그 폴더. 없으면 null.
+  static Future<String?> repositoryFolder(String folder) async {
+    if (await hasGit(folder)) return folder;
+    try {
+      final repos = [
+        await for (final e in Directory(folder).list(followLinks: false))
+          if (e is Directory &&
+              await FileSystemEntity.type('${e.path}${Platform.pathSeparator}.git', followLinks: false) == FileSystemEntityType.directory)
+            e.path,
+      ];
+      return repos.length == 1 ? repos.single : null;
+    } on FileSystemException {
+      return null;
+    }
   }
 
   /// [folder] 나 그 위 폴더에 `.git`(폴더 또는 워크트리의 파일)이 있는가. 읽기만 한다.
@@ -141,7 +159,8 @@ class CheckExtrasBuilder {
     } on Object {
       return null; // git 이 없음
     }
-    final out = p.stdout.transform(utf8.decoder).join();
+    // UTF-8 이 아닌 커밋 제목·파일 이름(Windows 의 CP949 등)은 깨진 글자로 두고 나머지를 읽는다. 여기서 실패하면 README·실행 정보까지 빠졌다(#347).
+    final out = p.stdout.transform(const Utf8Decoder(allowMalformed: true)).join().then<String?>((s) => s, onError: (Object _) => null);
     unawaited(p.stderr.drain<void>());
     try {
       final code = await p.exitCode.timeout(gitTimeout);
