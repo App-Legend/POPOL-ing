@@ -562,6 +562,30 @@ void main() {
       expect(s[2].ready, isA<HttpReady>());
     });
 
+    testWidgets('파일에 ready: none 을 직접 적은 항목은 고쳐 저장해도 포트 확인으로 바꾸지 않는다', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('popoling_none_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      File('${dir.path}/popoling.yaml').writeAsStringSync('services:\n  - id: quiet\n    ready: {type: none}\n  - id: plain\n');
+      repo = FakeProjectRepository(projects: [
+        Project(
+          id: 'ready',
+          name: 'ready',
+          folderPath: dir.path,
+          registeredAt: DateTime(2026),
+          config: ProjectConfig(services: [
+            ProcessService(id: 'quiet', command: const ['node', 'a.js'], ports: const [3000]),
+            ProcessService(id: 'plain', command: const ['node', 'b.js'], ports: const [4000]),
+          ]),
+        ),
+      ]);
+      await pump(tester, 'ready', repo: repo);
+      await tapIt(tester, find.text('quiet').first);
+      await enter(tester, field('services[0].command'), 'node x.js');
+      await tapIt(tester, find.byKey(const ValueKey('save-services')));
+      final s = await saved();
+      expect(s[0].ready, isA<NoneReady>(), reason: '설정으로 읽으면 기본값 none 이 사라져 원문을 본다');
+    });
+
     testWidgets('[폴더 고르기]는 직접 적은 주소 응답 확인을 덮지 않는다', (tester) async {
       final analyzer = FakeProjectAnalyzer(byFolder: {
         root: ProjectAnalysis(
