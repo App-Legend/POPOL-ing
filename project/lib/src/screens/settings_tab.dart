@@ -6,6 +6,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
+import 'package:yaml/yaml.dart';
 
 import '../command_summary.dart';
 import '../confirm_commands_dialog.dart';
@@ -411,10 +412,11 @@ class _SettingsTabState extends State<SettingsTab> {
     }
     if (section == 'services') {
       final before = [for (final b in (_baseline()['services'] as List?) ?? const []) b];
+      final noneIds = _noneReadyIds();
       for (final s in _services) {
         // 손대지 않은 항목은 파일에 적힌 그대로 둔다
         if (before.any((b) => _same(b, s))) continue;
-        _autoReady(s as Map<String, Object?>, before: before);
+        _autoReady(s as Map<String, Object?>, before: before, keepNone: noneIds.contains(s['id']));
       }
     }
     final merged = _baseline();
@@ -506,10 +508,14 @@ class _SettingsTabState extends State<SettingsTab> {
   /// 준비 확인 칸은 화면에 없어서(원격 제외) 고친 항목을 저장할 때 정한다: 준비 확인이 없으면 첫 포트가 열리면 준비 완료, 포트도 없으면 켜지면 바로.
   /// 파일에 적힌 확인 방법(none·주소 응답·로그 글자·healthcheck, 포트 목록 밖의 포트)은 그대로 둔다.
   /// 단 포트 확인이 가리키던 포트를 이번에 포트 목록에서 지웠으면 남은 첫 포트로 옮긴다.
-  static void _autoReady(Map<String, Object?> s, {List<Object?> before = const []}) {
+  static void _autoReady(Map<String, Object?> s, {List<Object?> before = const [], bool keepNone = false}) {
     if (s['type'] == 'remote') return;
     final ready = (s['ready'] as Map?)?.cast<String, Object?>();
     final ports = [for (final p in (s['ports'] as List?) ?? const []) ?num.tryParse('$p')];
+    if (ready?['type'] == null && keepNone) {
+      ready?['type'] = 'none'; // 준비 대기 시간만 적었으면 none 에 붙인다
+      return;
+    }
     if (ready?['type'] == null) {
       // 준비 대기 시간만 적은 경우도 여기로 온다([_serviceEditor] 고급 설정)
       if (ports.isEmpty) {
@@ -528,6 +534,17 @@ class _SettingsTabState extends State<SettingsTab> {
       s.remove('ready');
     } else {
       ready['port'] = ports.first;
+    }
+  }
+
+  /// 파일에 `ready: {type: none}` 을 직접 적은 항목 id. 기본값이라 설정으로 읽으면 사라져 "안 적음"과 구분하려고 원문을 본다.
+  Set<Object?> _noneReadyIds() {
+    try {
+      final doc = loadYaml(File('${_project!.folderPath}/${FileProjectRepository.configFileName}').readAsStringSync());
+      final services = doc is Map ? doc['services'] : null;
+      return {for (final s in services is List ? services : const []) if (s is Map && s['ready'] is Map && s['ready']['type'] == 'none') s['id']};
+    } on Exception {
+      return const {}; // 파일이 없거나 읽지 못하면 예전처럼 채운다
     }
   }
 
