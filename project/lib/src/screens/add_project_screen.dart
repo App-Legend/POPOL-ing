@@ -145,7 +145,7 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
       // 문제가 있는 채로 등록하면 나중에 파일을 고쳤을 때 명령을 확인받지 않고 실행하게 된다
       if (preview.configIssues case [final issue, ...]) {
         final at = issue.line == null ? '' : ' (${issue.line}번째 줄)';
-        if (mounted) setState(() => _error = 'popoling.yaml 에 문제가 있어 등록하지 않았어요: ${issue.message}$at. 파일을 고친 뒤 다시 등록해 주세요.');
+        if (mounted) setState(() => _error = 'popoling.yaml 에 문제가 있어 등록하지 못했어요: ${issue.message}$at. 파일을 고친 뒤 다시 등록해 주세요.');
         return;
       }
       final services = preview.config?.services ?? const <ServiceConfig>[];

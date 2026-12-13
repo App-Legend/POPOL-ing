@@ -104,7 +104,7 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
     final config = project.config;
     if (config != null && before.config == null && before.configIssues.isNotEmpty) {
       // 읽지 못한 설정 위에 새 설정을 쓰면 services 등 원래 내용이 지워진다. 파일을 먼저 고치게 한다.
-      throw PopolingException('popoling.yaml 에 문제가 있어 저장하지 않았어요. 파일을 먼저 고쳐 주세요.');
+      throw PopolingException('popoling.yaml 에 문제가 있어 저장하지 못했어요. 파일을 먼저 고쳐 주세요.');
     }
     var updated = before.copyWith(name: project.name);
     if (config != null) {
@@ -144,7 +144,7 @@ class FileProjectRepository implements ProjectRepository, ConfigFileSync {
     final current = projects[i];
     final key = commandsKey(current.config);
     if (key != commandsKey(seen.config)) {
-      throw PopolingException('그사이 popoling.yaml 의 명령이 바뀌었어요. 다시 불러온 뒤 확인해 주세요.');
+      throw PopolingException('그 사이 popoling.yaml 의 명령이 바뀌었어요. 다시 불러온 뒤 확인해 주세요.');
     }
     final confirmedBefore = _confirmed[seen.id];
     _confirmed[seen.id] = key;

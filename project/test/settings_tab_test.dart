@@ -265,6 +265,21 @@ void main() {
     expect(find.text('저장'), findsNothing, reason: '읽지 못한 설정 위에 저장하면 원래 내용이 지워진다');
   });
 
+  testWidgets('줄 번호가 없으면 설정 파일의 키 이름 대신 칸 이름으로 알려 준다 (#56)', (tester) async {
+    final repo = FakeProjectRepository(projects: [
+      Project(
+        id: 'bad',
+        name: 'bad',
+        folderPath: '/projects/bad',
+        registeredAt: DateTime(2026),
+        configIssues: const [ConfigIssue(path: 'services[0].dependsOn', message: '먼저 시작할 항목으로 적은 db 항목이 없어요.')],
+      ),
+    ]);
+    await pump(tester, 'bad', repo: repo);
+    expect(find.text('1번째 항목 · 먼저 시작할 항목: 먼저 시작할 항목으로 적은 db 항목이 없어요.'), findsOneWidget);
+    expect(find.textContaining('services[0]'), findsNothing, reason: '설정 파일의 키 이름은 화면에 내보내지 않는다');
+  });
+
   testWidgets('명령을 단어마다 고치고 저장하면 그대로 저장된다 (#92)', (tester) async {
     final repo = FakeProjectRepository.withSamples();
     await pump(tester, 'my-team-project', repo: repo);
