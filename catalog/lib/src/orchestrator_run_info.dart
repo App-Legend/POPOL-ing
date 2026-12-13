@@ -18,6 +18,8 @@ class OrchestratorRunInfoSource implements RunInfoSource {
 
   static const _up = {ItemState.starting, ItemState.running, ItemState.ready, ItemState.stopping};
 
+  static bool _failed(ItemState s) => s.isFailure || s == ItemState.portBusy;
+
   @override
   Stream<Map<String, RunInfo>> watchRunInfo() {
     late final StreamController<Map<String, RunInfo>> controller;
@@ -25,11 +27,12 @@ class OrchestratorRunInfoSource implements RunInfoSource {
     StreamSubscription<List<Project>>? projects;
     var current = const <Project>[];
     var latest = 0;
+    final failures = <String, int>{}; // 프로젝트 ID → 실패로 바뀐 횟수
 
     Future<void> refresh() async {
       final ticket = ++latest;
       try {
-        final info = await _read(current);
+        final info = await _read(current, failures);
         // 늦게 끝난 옛 계산이 새 결과를 덮지 않게, 마지막으로 시작한 것만 보낸다.
         if (ticket == latest && !controller.isClosed) controller.add(info);
       } catch (e, st) {
@@ -40,7 +43,11 @@ class OrchestratorRunInfoSource implements RunInfoSource {
 
     controller = StreamController(
       onListen: () {
-        events = _runner.events.listen((_) => refresh());
+        events = _runner.events.listen((e) {
+          // 상태를 읽을 때가 아니라 여기서 센다. 잇달아 바뀌면 중간 상태는 화면까지 가지 않는다.
+          if (e is ItemStateChanged && _failed(e.state)) failures[e.item.projectId] = (failures[e.item.projectId] ?? 0) + 1;
+          refresh();
+        });
         projects = _projects.watchProjects().listen((p) {
           current = p;
           refresh();
@@ -54,7 +61,7 @@ class OrchestratorRunInfoSource implements RunInfoSource {
     return controller.stream;
   }
 
-  Future<Map<String, RunInfo>> _read(List<Project> projects) async {
+  Future<Map<String, RunInfo>> _read(List<Project> projects, Map<String, int> failures) async {
     final info = <String, RunInfo>{};
     for (final p in projects) {
       RunSummary? last;
@@ -69,8 +76,8 @@ class OrchestratorRunInfoSource implements RunInfoSource {
       // 프로젝트 화면과 같은 칩을 만들 수 있게 항목마다의 상태를 함께 준다. 띄운 항목이 없으면 연결됨은 실행 중으로 세지 않는다.
       final raw = [for (final s in p.config?.services ?? const <ServiceConfig>[]) _runner.stateOf(ItemRef(projectId: p.id, serviceId: s.id))];
       final states = running > 0 ? raw : [for (final s in raw) s == ItemState.connected ? ItemState.stopped : s];
-      if (last != null || running > 0 || states.any((s) => s.isFailure || s == ItemState.portBusy)) {
-        info[p.id] = RunInfo(lastRunAt: last?.startedAt, lastSucceeded: last?.succeeded, running: running, states: states);
+      if (last != null || running > 0 || states.any(_failed)) {
+        info[p.id] = RunInfo(lastRunAt: last?.startedAt, lastSucceeded: last?.succeeded, running: running, states: states, failures: failures[p.id] ?? 0);
       }
     }
     return info;
