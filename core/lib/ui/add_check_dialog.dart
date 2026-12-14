@@ -5,7 +5,7 @@ import '../models/check_suggestion.dart';
 import '../models/probe.dart';
 import '../models/project.dart';
 import '../models/service_config.dart';
-import 'choice_row.dart';
+import 'choice_dropdown.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -263,51 +263,18 @@ class _AddCheckFormState extends State<AddCheckForm> {
         below: below,
       );
 
-  /// 누르면 바로 아래에 목록이 열리는 선택 상자. 목록 줄은 감지 목록과 같은 모양([ChoiceRow])이다.
-  Widget _select<T>({required Key key, required T? value, required List<T> items, required String Function(T) label, required TextStyle style, required ValueChanged<T> onPick}) =>
+  /// 누르면 아래에 목록이 열리는 선택 상자. 목록 모양은 공용 [ChoiceDropdown] 을 쓴다(#301).
+  Widget _select<T>({required Key key, required T? value, required List<T> items, required String Function(T) label, required TextStyle style, required ValueChanged<T> onPick, String? tooltip}) =>
       LayoutBuilder(builder: (context, box) {
-        return MenuAnchor(
-          crossAxisUnconstrained: false,
-          alignmentOffset: const Offset(0, 4),
-          style: MenuStyle(
-            backgroundColor: const WidgetStatePropertyAll(C.surface),
-            surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-            padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-            minimumSize: WidgetStatePropertyAll(Size(box.maxWidth, 0)),
-            maximumSize: WidgetStatePropertyAll(Size(box.maxWidth, 280)),
-            shape: WidgetStatePropertyAll(RoundedRectangleBorder(side: const BorderSide(color: C.border), borderRadius: BorderRadius.circular(10))),
-          ),
-          menuChildren: [
-            for (final (i, item) in items.indexed) ...[
-              if (i > 0) const Divider(height: 1, color: C.divider),
-              Builder(
-                builder: (context) => SizedBox(
-                  width: box.maxWidth,
-                  child: ChoiceRow(
-                    selected: item == value,
-                    onTap: () {
-                      MenuController.maybeOf(context)?.close();
-                      onPick(item);
-                    },
-                    child: Text(label(item), style: style),
-                  ),
-                ),
-              ),
-            ],
-          ],
-          builder: (context, menu, _) => InkWell(
+        return SizedBox(
+          width: box.maxWidth,
+          child: ChoiceDropdown<T>(
             key: key,
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => menu.isOpen ? menu.close() : menu.open(),
-            child: InputDecorator(
-              decoration: _decoration(),
-              child: Row(spacing: 8, children: [
-                Expanded(
-                  child: Text(value == null ? '' : label(value), overflow: TextOverflow.ellipsis, style: style),
-                ),
-                const Icon(Icons.arrow_drop_down, size: 20, color: C.muted),
-              ]),
-            ),
+            value: value,
+            items: [for (final item in items) (item, label(item))],
+            itemStyle: style,
+            tooltip: tooltip,
+            onChanged: onPick,
           ),
         );
       });
@@ -321,6 +288,7 @@ class _AddCheckFormState extends State<AddCheckForm> {
           items: [for (final s in widget.services) s.id],
           label: (id) => id,
           style: const TextStyle(fontSize: 14, color: C.text),
+          tooltip: '검사할 실행 항목',
           onPick: (id) => _pick(widget.services.firstWhere((s) => s.id == id)),
         ),
         below: [if (_finding) const Text('찾는 중…', style: _hint)],
@@ -355,6 +323,7 @@ class _AddCheckFormState extends State<AddCheckForm> {
             items: [for (var i = 0; i < found.options.length; i++) i],
             label: (i) => found.options[i].url ?? '${found.options[i].port}',
             style: mono.copyWith(fontSize: 13, color: C.text),
+            tooltip: '검사할 주소',
             onPick: _apply,
           ),
         if (_suggestion?.note case final note?) Text(note, style: _hint),
