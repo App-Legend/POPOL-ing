@@ -22,6 +22,9 @@ const nameMaxLength = 30;
 /// README 에서 자동으로 채우는 소개도 120자다.
 const summaryMaxLength = 120;
 
+/// 프로젝트 메모 최대 글자 수(FR-15).
+const memoMaxLength = 500;
+
 /// 기술 스택 칸에서 검색할 이름. 분석이 찾는 이름(`parts_rule.dart`)을 모두 담는다. 목록에 없는 기술은 적고 Enter 로 더한다.
 const knownStacks = [
   'JavaScript', 'TypeScript', 'Python', 'Java', 'Kotlin', 'Dart', 'Go', 'Rust', 'C', 'C++', 'C#', 'Swift', 'PHP', 'Ruby', //
@@ -443,7 +446,7 @@ class _SettingsTabState extends State<SettingsTab> {
       message = '저장했어요.';
     } on ConfigFormatException catch (e) {
       if (mounted) setState(() => _issues = e.issues);
-      message = '${e.message} 고칠 곳을 확인해 주세요.';
+      message = '${e.message} 아래 안내를 보고 고쳐 주세요.';
     } on PopolingException catch (e) {
       message = e.message;
     } on FileSystemException {
@@ -462,7 +465,7 @@ class _SettingsTabState extends State<SettingsTab> {
       if (section == 'services')
         for (final (i, s) in _services.indexed)
           for (final (j, w) in ((s as Map)['command'] as List? ?? const []).indexed)
-            if ('$w'.trim().isEmpty) ConfigIssue(path: 'services[$i].command[$j]', message: '실행 명령에 빈 따옴표("")가 있어요. 지우거나 안에 글자를 적어 주세요.'),
+            if ('$w'.trim().isEmpty) ConfigIssue(path: 'services[$i].command[$j]', message: '실행 명령에 빈 따옴표("")가 있어요. 지우거나 글자를 적어 주세요.'),
       // 입력칸은 더 못 적게 막지만, 파일에 이미 긴 값이 있으면 그대로 들어와 있어 저장 때 한 번 더 막는다. 글자 수는 칸 아래 숫자와 같은 방식으로 센다
       // 손대지 않은 긴 값은 막지 않는다. 막으면 그 값을 줄이기 전까지 소개의 다른 값도 저장할 수 없다
       if (section == 'about' && _name.trim() != _project!.name && _name.trim().characters.length > nameMaxLength)
@@ -471,6 +474,10 @@ class _SettingsTabState extends State<SettingsTab> {
           _about['summary'] != (_baseline()['about'] as Map?)?['summary'] &&
           '${_about['summary'] ?? ''}'.characters.length > summaryMaxLength)
         ConfigIssue(path: 'about.summary', message: '프로젝트 소개는 $summaryMaxLength자까지 적을 수 있어요.'),
+      if (section == 'about' &&
+          _about['memo'] != (_baseline()['about'] as Map?)?['memo'] &&
+          '${_about['memo'] ?? ''}'.characters.length > memoMaxLength)
+        ConfigIssue(path: 'about.memo', message: '메모는 $memoMaxLength자까지 적을 수 있어요.'),
     ];
     try {
       final config = ProjectConfig.fromMap(map);
@@ -836,7 +843,7 @@ class _SettingsTabState extends State<SettingsTab> {
           iconColor: C.warn.$2,
           trailing: [Btn('다시 불러오기', small: true, primary: true, onPressed: _reload)],
           child: Text(
-            '앱 밖에서 popoling.yaml 이 바뀌었어요. 다시 불러오면 새 내용이 보여요. 실행 중인 항목은 다음에 시작할 때부터 새 설정을 써요.',
+            '앱 밖에서 popoling.yaml 이 바뀌었어요. 다시 불러오면 새 내용이 보여요. 실행 중인 항목에는 다음 시작부터 새 설정을 써요.',
             style: TextStyle(fontSize: 14, color: C.warn.$2),
           ),
         ),
@@ -891,6 +898,11 @@ class _SettingsTabState extends State<SettingsTab> {
                   hint: '어떤 프로젝트인지 적어 주세요', maxLines: 3, maxLength: summaryMaxLength, enabled: editable)),
             );
             final stack = ('기술 스택', _stackEditor(about, editable));
+            final memo = (
+              '메모',
+              _narrow(640, _input('about.memo', about['memo'], (v) => _put(about, 'memo', v.trim()),
+                  hint: '이 프로젝트에 대해 남길 메모. 비밀값은 적지 마세요', maxLines: 3, maxLength: memoMaxLength, enabled: editable)),
+            );
             final repo = (
               '저장소',
               _narrow(640, _input('about.links.repo', links?['repo'], (v) {
@@ -901,13 +913,13 @@ class _SettingsTabState extends State<SettingsTab> {
             );
             final file = ('설정 파일', _configFileLink(p));
             // 넓으면 2단(왼쪽 이름·소개, 오른쪽 기술·저장소)으로 둬서 칸이 왼쪽에만 몰려 오른쪽이 비지 않게 한다
-            if (box.maxWidth < 900) return KeyValues([name, summary, stack, repo, file]);
+            if (box.maxWidth < 900) return KeyValues([name, summary, stack, memo, repo, file]);
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
               Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 32, children: [
                 Expanded(child: KeyValues([name, summary])),
                 Expanded(child: KeyValues([stack, repo])),
               ]),
-              KeyValues([file]),
+              KeyValues([memo, file]),
             ]);
           }),
           if (editable) _saveBar('about'),
@@ -946,7 +958,7 @@ class _SettingsTabState extends State<SettingsTab> {
       await widget.openFile!('${p.folderPath}/${FileProjectRepository.configFileName}');
       return;
     } on Object {
-      message = '파일을 열지 못했어요. 이 파일을 직접 열어 주세요: ${p.folderPath}/${FileProjectRepository.configFileName}';
+      message = '파일을 열지 못했어요. 직접 열어 주세요: ${p.folderPath}/${FileProjectRepository.configFileName}';
     }
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
@@ -965,7 +977,7 @@ class _SettingsTabState extends State<SettingsTab> {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
             // 빈 상태에서 무엇을 하면 되는지 알려 준다(#56). 파일을 못 읽었으면 [항목 추가] 도 없으므로 뒷말은 뺀다
-            child: Text(editable ? '실행 방법이 아직 없어요. [항목 추가]로 직접 적을 수 있어요. 실행할 폴더를 고르면 명령과 포트를 찾아 채워요.' : '실행 방법이 아직 없어요', style: const TextStyle(fontSize: 14)),
+            child: Text(editable ? '실행 방법이 아직 없어요. [항목 추가]로 직접 적을 수 있어요. 실행할 폴더를 고르면 명령과 포트를 찾아 줘요.' : '실행 방법이 아직 없어요', style: const TextStyle(fontSize: 14)),
           )
         else
           // 좁은 창(#227)에서는 표 전체가 한 덩어리로 가로 스크롤돼야 머리줄과 내용 줄이 같이 움직인다
@@ -1216,10 +1228,11 @@ class _SettingsTabState extends State<SettingsTab> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
       Align(
         alignment: Alignment.centerLeft,
-        child: DropdownButton<String>(
+        child: ChoiceDropdown<String>(
           value: allowed.contains(type) ? type : null, // 원격 항목은 none 이 없어 처음엔 비워 둔다
-          hint: const Text('확인 방법을 골라 주세요'),
-          items: [for (final t in allowed) DropdownMenuItem(value: t, child: Text(_readyLabels[t]!, style: const TextStyle(fontSize: 14)))],
+          hint: '확인 방법을 골라 주세요',
+          items: [for (final t in allowed) (t, _readyLabels[t]!)],
+          tooltip: '준비 확인 방법',
           onChanged: editable
               ? (t) => _edit(rp, () {
                     // 종류마다 적는 칸이 달라 최대 시간만 남기고 새로 시작한다.
