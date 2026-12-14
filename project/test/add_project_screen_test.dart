@@ -83,7 +83,7 @@ void main() {
     await pump(tester, picked: '/h/photos');
     await tester.tap(find.text('폴더 고르기'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('프로그래밍 프로젝트 폴더를 골라 주세요'), findsOneWidget);
+    expect(find.textContaining('다른 폴더를 골라 주세요'), findsOneWidget);
     expect(tester.widget<Btn>(find.widgetWithText(Btn, '등록하기')).onPressed, isNull);
   });
 

@@ -89,14 +89,18 @@ void main() {
     expect(find.text('3306'), findsOneWidget);
   });
 
-  testWidgets('메모 칸은 없고, 파일의 메모는 저장해도 그대로 남는다', (tester) async {
+  testWidgets('메모 칸을 고쳐 저장하고, 손대지 않으면 파일의 메모는 그대로 남는다', (tester) async {
     final repo = FakeProjectRepository.withSamples();
     final memo = (await repo.getProject('my-team-project')).about.memo;
     await pump(tester, 'my-team-project', repo: repo);
-    expect(field('about.memo'), findsNothing);
+    await enter(tester, field('about.memo'), '새 메모');
+    await tapIt(tester, find.byKey(const ValueKey('save-about')));
+    expect((await repo.getProject('my-team-project')).about.memo, '새 메모');
+    // 다른 값만 고쳐 저장해도 손대지 않은 메모는 지우지 않는다
     await enter(tester, field('about.summary'), '새 설명');
     await tapIt(tester, find.byKey(const ValueKey('save-about')));
-    expect((await repo.getProject('my-team-project')).about.memo, memo);
+    expect((await repo.getProject('my-team-project')).about.memo, '새 메모', reason: '손대지 않은 메모는 그대로 둔다');
+    expect(memo, isNotNull, reason: '가짜 저장소의 원래 메모는 있다');
   });
 
   testWidgets('프로젝트 명 30자·소개 120자까지, 글자 수를 0/30 처럼 보인다', (tester) async {

@@ -66,7 +66,7 @@ class SchemaConfigValidator implements ConfigValidator {
     for (final i in cycleOf.keys.toList()..sort()) {
       issues.add(ConfigIssue(
         path: 'services[$i].dependsOn',
-        message: '항목끼리 서로 먼저 시작하기를 기다려서 시작할 수 없어요(${cycleOf[i]}). 이 중 한 곳의 먼저 시작할 항목을 빼 주세요.',
+        message: '항목끼리 서로 기다려서 시작할 수 없어요(${cycleOf[i]}). 이 중 한 곳의 먼저 시작할 항목을 빼 주세요.',
       ));
     }
     return issues;

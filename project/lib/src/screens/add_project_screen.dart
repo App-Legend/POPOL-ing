@@ -119,7 +119,7 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
       setState(() {
         _folder = null;
         _gitOnly = false;
-        _error = '이 폴더에서 코드나 프로젝트 파일(package.json·pubspec.yaml·.py 등)을 찾지 못했어요. 프로그래밍 프로젝트 폴더를 골라 주세요.';
+        _error = '이 폴더에서 코드나 프로젝트 파일(package.json·pubspec.yaml·.py 등)을 찾지 못했어요. 다른 폴더를 골라 주세요.';
         _existingId = null;
       });
       return;
@@ -172,7 +172,7 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
   Future<bool> _confirm(List<ServiceConfig> services, FileCommit? commit) => confirmCommandsDialog(
         context,
         title: '이 폴더의 명령을 확인해 주세요',
-        message: '[전체 실행]을 누르면 아래 명령이 실행돼요. 직접 만든 설정이 아니면 내용을 꼭 확인해 주세요.',
+        message: '[전체 실행]을 누르면 아래 명령이 실행돼요. 직접 만든 설정이 아니면 내용을 먼저 확인해 주세요.',
         services: services,
         confirmLabel: '확인하고 등록',
         note: commit == null ? null : configCommitNote(commit),
@@ -214,7 +214,7 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
               ],
               child: Text(error, style: TextStyle(fontSize: 14, color: C.bad.$2)),
             ),
-          const Text('실행할 명령이 있으면 등록하기 전에 목록을 보여 주고 확인받아요. 폴더 안의 파일은 바꾸거나 지우지 않아요.', style: TextStyle(fontSize: 13, color: C.muted)),
+          const Text('실행할 명령이 있으면 등록 전에 목록을 보여 주고 확인받아요. 폴더 안의 파일은 바꾸거나 지우지 않아요.', style: TextStyle(fontSize: 13, color: C.muted)),
           SizedBox(
             width: double.infinity, // Column(start) 안에서는 Wrap 이 내용 폭만 차지해 end 정렬이 안 먹힌다
             child: Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: [
