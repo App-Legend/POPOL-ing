@@ -94,7 +94,7 @@ class _SetupStatusState extends State<SetupStatus> {
                       : File('${widget.project.folderPath}/index.html').existsSync()
                           ? 'index.html 은 실행 없이 브라우저로 바로 열기 가능'
                           : analysis.parts.isEmpty
-                              ? '나중에 코드를 넣었다면 [다시 분석]으로 실행 방법을 다시 찾아요.'
+                              ? '나중에 코드를 넣었다면 [다시 분석]으로 실행 방법을 찾아요.'
                               : '[다시 분석]으로 코드를 다시 살펴봐요.',
                   style: small,
                 ),

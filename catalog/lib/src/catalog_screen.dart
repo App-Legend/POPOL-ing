@@ -279,20 +279,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
             );
     final chips = [for (final f in filters) _filterChip(f)];
     final sort = Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
-          Container(
-            height: 38,
-            padding: const EdgeInsets.only(left: 12, right: 6),
-            decoration: BoxDecoration(color: C.surface, border: Border.all(color: C.borderStrong), borderRadius: BorderRadius.circular(8)),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<CatalogSort>(
-                key: const Key('catalog-sort'),
-                value: _sort,
-                style: const TextStyle(fontFamily: bodyFont, fontSize: 13.5, color: C.text),
-                icon: const Icon(Icons.expand_more, size: 18),
-                items: [for (final s in CatalogSort.values) DropdownMenuItem(value: s, child: Text(s.label))],
-                onChanged: (v) => setState(() => _sort = v!),
-              ),
-            ),
+          ChoiceDropdown<CatalogSort>(
+            key: const Key('catalog-sort'),
+            value: _sort,
+            items: [for (final s in CatalogSort.values) (s, s.label)],
+            tooltip: '정렬 기준',
+            onChanged: (v) => setState(() => _sort = v),
           ),
           _viewToggle(),
         ]);
@@ -389,16 +381,16 @@ class _CatalogScreenState extends State<CatalogScreen> {
       SizedBox(
         width: 26,
         height: 26,
-        child: PopupMenuButton<int>(
-          padding: EdgeInsets.zero,
+        child: ChoiceIconMenuButton(
           tooltip: '묶음 정하기',
-          icon: const Icon(Icons.more_horiz, size: 16, color: C.muted),
+          icon: Icons.more_horiz,
           // 0~2 는 HomeGroup 순서, 3 은 묶음 없음(null 값은 고르지 않은 것으로 취급돼서 번호로 고른다).
-          onSelected: (i) => _place(p.id, (l) => l.setGroup(p.id, i < HomeGroup.values.length ? HomeGroup.values[i] : null)),
-          itemBuilder: (_) => [
-            for (final (i, g) in HomeGroup.values.indexed) CheckedPopupMenuItem(value: i, checked: placed.group == g, child: Text(g.label)),
-            CheckedPopupMenuItem(value: HomeGroup.values.length, checked: placed.group == null, child: const Text('묶음 없음')),
+          items: [
+            for (final (i, g) in HomeGroup.values.indexed) (i, g.label),
+            (HomeGroup.values.length, '묶음 없음'),
           ],
+          value: placed.group == null ? HomeGroup.values.length : HomeGroup.values.indexOf(placed.group!),
+          onChanged: (i) => _place(p.id, (l) => l.setGroup(p.id, i < HomeGroup.values.length ? HomeGroup.values[i] : null)),
         ),
       ),
     ];
