@@ -158,6 +158,10 @@ class SystemCheckSuggester implements CheckSuggester {
         for (final m in _route.allMatches(text)) {
           found.add(m.group(1)!);
         }
+        // 라우터 없이 `req.url === '/health'` 로 직접 가르는 서버. 헬스 이름과 정확히 같을 때만 믿는다.
+        for (final m in _directCompare.allMatches(text)) {
+          found.add(m.group(1)!);
+        }
       }
     }
 
@@ -198,6 +202,9 @@ class SystemCheckSuggester implements CheckSuggester {
   static final _springPathKey = RegExp(r'context-?path|base-?path|servlet\.path|path-mapping', caseSensitive: false);
   static final _nextRoute = RegExp(r'^(?:src/)?(?:app/api/health/route|pages/api/health)\.[jt]s$');
   // 어디에 붙는지 아는 선언만: app·server·fastify 에 바로 건 GET 과 Spring 의 @GetMapping. router 는 앞 경로를 몰라 뺀다.
+  static final _directCompare = RegExp(
+    r'''(?:\b(?:req|request)\.(?:url|path)|\bpathname)\s*={2,3}\s*['"`](/health(?:z|check|-check)?)/?['"`]''',
+  );
   static final _route = RegExp(
     r'''(?:\b(?:app|server|fastify)\.(?:get|route)|@GetMapping)\(\s*(?:value\s*=\s*)?['"`](/(?:api/)?(?:health|healthz|healthcheck|health-check))/?['"`]''',
   );

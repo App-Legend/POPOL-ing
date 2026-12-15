@@ -153,6 +153,39 @@ void main() {
       expect(s.note, contains('경로를 못 찾았'));
     });
 
+    test('Node http 서버의 req.url 직접 비교도 찾는다', () async {
+      await write('backend/server.js', "http.createServer((req, res) => {\n  if (req.url === '/health') return ok(res);\n});");
+      expect(urls(await suggest(api())), ['http://localhost:8080/health']);
+    });
+
+    test('== 와 따옴표 모양·pathname·req.path 도 찾는다', () async {
+      for (final (code, path) in [
+        ('if (req.url == "/healthz") {}', '/healthz'),
+        ("if (request.url === `/healthcheck`) {}", '/healthcheck'),
+        ("if (url.pathname === '/health') {}", '/health'),
+        ("if (req.path === '/health-check') {}", '/health-check'),
+        ("if (req.url === '/health/') {}", '/health'),
+      ]) {
+        await write('backend/server.js', code);
+        expect(urls(await suggest(api())), ['http://localhost:8080$path'], reason: code);
+      }
+    });
+
+    test('헬스 이름이 아니거나 정확히 같지 않은 비교는 쓰지 않는다', () async {
+      for (final code in [
+        "if (req.url === '/users') {}",
+        "if (req.url.startsWith('/health')) {}",
+        "if (req.url === '/healthy-food') {}",
+        "if (req.url !== '/health') {}",
+        "const x = other.url === '/health';",
+      ]) {
+        await write('backend/server.js', code);
+        final s = await suggest(api());
+        expect(urls(s), ['http://localhost:8080/'], reason: code);
+        expect(s.note, contains('경로를 못 찾았'), reason: code);
+      }
+    });
+
     test('FastAPI 경로', () async {
       await write('backend/main.py', '@app.get("/health")\ndef health(): ...');
       expect(urls(await suggest(api(p: [8000]))), ['http://localhost:8000/health']);
