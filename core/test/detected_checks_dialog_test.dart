@@ -83,6 +83,48 @@ void main() {
     ]);
   });
 
+  testWidgets('고른 줄은 색이 아니라 체크 칸으로도 구분된다', (tester) async {
+    await open(tester, FakeCheckSuggester(suggestions: _suggestions, probe: const ProbeResult(target: '', ok: false, statusCode: 404)));
+    expect(find.byIcon(Icons.check_box_outline_blank), findsNWidgets(4), reason: '아직 아무것도 안 골랐다');
+    expect(find.byIcon(Icons.check_box), findsNothing);
+
+    await tester.tap(find.text('api 헬스').first);
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check_box), findsOneWidget);
+    expect(find.byIcon(Icons.check_box_outline_blank), findsNWidgets(3));
+    expect(find.descendant(of: find.byKey(const ValueKey('detected-api 헬스-0')), matching: find.byIcon(Icons.check_box)), findsOneWidget, reason: '누른 줄이 체크됐다');
+
+    await tester.tap(find.text('api 헬스').first); // 다시 누르면 빈 칸으로 돌아온다
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check_box), findsNothing);
+    expect(find.byIcon(Icons.check_box_outline_blank), findsNWidgets(4));
+  });
+
+  testWidgets('이미 등록된 줄에는 체크 칸이 없고, 이름은 다른 줄과 같은 자리에 선다', (tester) async {
+    await open(tester, FakeCheckSuggester(suggestions: _suggestions), existing: const [
+      CheckConfig(name: '상점 첫 화면', url: 'http://localhost:5174'),
+    ]);
+    expect(find.text('등록됨'), findsOneWidget);
+    expect(find.byIcon(Icons.check_box_outline_blank), findsNWidgets(3), reason: '등록된 web 말고 api·worker·db 만 고를 수 있다');
+    await tester.tap(find.text('web 헬스'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check_box), findsNothing, reason: '등록된 줄은 눌러도 안 골라진다');
+    expect(tester.getTopLeft(find.text('web 헬스')).dx, tester.getTopLeft(find.text('api 헬스').first).dx);
+  });
+
+  testWidgets('확인하는 중에 골라도 체크 칸이 바로 바뀐다', (tester) async {
+    final suggester = _SlowProbe();
+    await open(tester, suggester);
+    await tester.tap(find.text('worker 헬스'));
+    await tester.pump();
+    expect(find.byIcon(Icons.check_box), findsOneWidget);
+    for (final probe in suggester.probes) {
+      probe.complete(null);
+    }
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check_box), findsOneWidget, reason: '늦은 답이 와도 고른 채로 있다');
+  });
+
   testWidgets('이미 있는 곳은 등록됨으로 두고, 이름이 겹치면 번호를 붙인다', (tester) async {
     await open(tester, FakeCheckSuggester(suggestions: _suggestions), existing: const [
       CheckConfig(name: '상점 첫 화면', url: 'http://localhost:5174'),
