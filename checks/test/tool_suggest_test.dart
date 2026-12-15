@@ -69,7 +69,7 @@ void main() {
     expect(find.byKey(const ValueKey('tool-add-pnpm')), findsOneWidget);
     expect(find.byKey(const ValueKey('tool-add-go')), findsOneWidget);
     expect(find.byKey(const ValueKey('tool-add-node')), findsNothing);
-    expect(find.text('설치돼 있으면 돼요'), findsWidgets);
+    expect(find.text('0 이상'), findsWidgets);
   });
 
   testWidgets('보기만 해서는 popoling.yaml 에 아무것도 쓰지 않는다', (tester) async {
