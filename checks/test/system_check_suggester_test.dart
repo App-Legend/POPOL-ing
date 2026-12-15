@@ -153,6 +153,39 @@ void main() {
       expect(s.note, contains('경로를 못 찾았'));
     });
 
+    test('Node http 서버의 req.url 직접 비교도 찾는다', () async {
+      await write('backend/server.js', "http.createServer((req, res) => {\n  if (req.url === '/health') return ok(res);\n});");
+      expect(urls(await suggest(api())), ['http://localhost:8080/health']);
+    });
+
+    test('== 와 따옴표 모양·pathname·req.path 도 찾는다', () async {
+      for (final (code, path) in [
+        ('if (req.url == "/healthz") {}', '/healthz'),
+        ("if (request.url === `/healthcheck`) {}", '/healthcheck'),
+        ("if (url.pathname === '/health') {}", '/health'),
+        ("if (req.path === '/health-check') {}", '/health-check'),
+        ("if (req.url === '/health/') {}", '/health'),
+      ]) {
+        await write('backend/server.js', code);
+        expect(urls(await suggest(api())), ['http://localhost:8080$path'], reason: code);
+      }
+    });
+
+    test('헬스 이름이 아니거나 정확히 같지 않은 비교는 쓰지 않는다', () async {
+      for (final code in [
+        "if (req.url === '/users') {}",
+        "if (req.url.startsWith('/health')) {}",
+        "if (req.url === '/healthy-food') {}",
+        "if (req.url !== '/health') {}",
+        "const x = other.url === '/health';",
+      ]) {
+        await write('backend/server.js', code);
+        final s = await suggest(api());
+        expect(urls(s), ['http://localhost:8080/'], reason: code);
+        expect(s.note, contains('경로를 못 찾았'), reason: code);
+      }
+    });
+
     test('FastAPI 경로', () async {
       await write('backend/main.py', '@app.get("/health")\ndef health(): ...');
       expect(urls(await suggest(api(p: [8000]))), ['http://localhost:8000/health']);
@@ -187,6 +220,91 @@ void main() {
       final inner = Project(id: 'shop', name: 'shop', folderPath: '${dir.path}/inside', registeredAt: DateTime(2026));
       final s = await suggester.suggest(inner, api(cwd: '..'));
       expect(urls(s), ['http://localhost:8080/']);
+    });
+  });
+
+  group('.env 의 포트 값', () {
+    ProcessService envApi({String? envFile = './backend/.env', Map<String, String> env = const {}, List<int> p = const []}) =>
+        ProcessService(id: 'api', command: const ['x'], cwd: './backend', envFile: envFile, env: env, ports: p);
+    Future<List<String?>> fromEnv(String text, {Map<String, String> env = const {}, List<int> p = const []}) async {
+      await write('backend/.env', text);
+      return urls(await suggest(envApi(env: env, p: p)));
+    }
+
+    test('PORT 값으로 주소를 채운다', () async {
+      expect(await fromEnv('PORT=3000\n'), ['http://localhost:3000/']);
+    });
+
+    test('SERVER_PORT 도 읽는다', () async {
+      expect(await fromEnv('SERVER_PORT=8090\n'), ['http://localhost:8090/']);
+    });
+
+    test('export·따옴표·뒤의 주석이 있어도 읽는다', () async {
+      expect(await fromEnv('export PORT="3001"\n'), ['http://localhost:3001/']);
+      expect(await fromEnv("PORT='3002' # dev\n"), ['http://localhost:3002/']);
+      expect(await fromEnv('PORT=3003 # dev\n'), ['http://localhost:3003/']);
+    });
+
+    test('DB_PORT 처럼 이름이 다른 포트는 읽지 않는다', () async {
+      final s = await (() async {
+        await write('backend/.env', 'DB_PORT=5432\nREDIS_PORT=6379\n');
+        return suggest(envApi());
+      })();
+      expect(s.options, isEmpty);
+      expect(s.note, contains('포트'));
+    });
+
+    test('포트가 아닌 값은 근거가 없는 것으로 본다', () async {
+      for (final bad in ['PORT=\n', 'PORT=\${PORT}\n', 'PORT=abc\n', 'PORT=0\n', 'PORT=70000\n', 'PORT=30 00\n', '# PORT=3000\n']) {
+        expect(await fromEnv(bad), isEmpty, reason: bad);
+      }
+    });
+
+    test('같은 키가 여러 번이면 마지막 값(실행기와 같다)', () async {
+      expect(await fromEnv('PORT=3000\nPORT=3100\n'), ['http://localhost:3100/']);
+    });
+
+    test('PORT 와 SERVER_PORT 가 둘 다 있으면 둘 다 후보', () async {
+      expect(await fromEnv('PORT=3000\nSERVER_PORT=8090\n'), ['http://localhost:3000/', 'http://localhost:8090/']);
+    });
+
+    test('popoling.yaml 의 env 가 .env 보다 먼저다', () async {
+      expect(await fromEnv('PORT=3000\n', env: {'PORT': '4000'}), ['http://localhost:4000/']);
+    });
+
+    test('popoling.yaml 의 ports 가 있으면 .env 는 읽지 않는다', () async {
+      expect(await fromEnv('PORT=3000\n', p: [8080]), ['http://localhost:8080/']);
+    });
+
+    test('.env 가 없거나 프로젝트 폴더 밖이면 비워 두고 이유를 알린다', () async {
+      final other = await Directory('${dir.path}_out').create(); // 프로젝트 폴더 밖에 실제로 있는 .env
+      addTearDown(() => other.delete(recursive: true));
+      await File('${other.path}/.env').writeAsString('PORT=3000\n');
+      final outside = '../${other.uri.pathSegments.where((s) => s.isNotEmpty).last}/.env';
+      for (final file in ['./backend/.env', outside]) {
+        final s = await suggest(envApi(envFile: file));
+        expect(s.options, isEmpty, reason: file);
+        expect(s.note, contains('포트'), reason: file);
+      }
+    });
+
+    test('envFile 이 없으면 .env 를 찾아 읽지 않는다', () async {
+      await write('backend/.env', 'PORT=3000\n');
+      final s = await suggest(envApi(envFile: null));
+      expect(s.options, isEmpty);
+    });
+
+    test('DB 포트가 .env 에서 오면 포트만 확인한다', () async {
+      await write('backend/.env', 'PORT=5432\n');
+      final s = await suggest(envApi());
+      expect(s.portOnly, isTrue);
+      expect([for (final o in s.options) o.port], [5432]);
+    });
+
+    test('.env 를 못 읽어도 멈추지 않고 비워 둔다', () async {
+      await Directory('${dir.path}/backend/.env').create(recursive: true); // 파일이 아니라 폴더
+      final s = await suggest(envApi());
+      expect(s.options, isEmpty);
     });
   });
 
