@@ -133,6 +133,18 @@ class NoKeyLlm extends CountingLlm {
   Future<bool> isConfigured() async => false;
 }
 
+/// 보낸 순서대로 답을 하나씩 풀어 주는 AI.
+class QueueLlm extends CountingLlm {
+  final gates = <Completer<String>>[];
+
+  @override
+  Future<String> complete(String prompt, {String? system}) {
+    sent.add(prompt);
+    gates.add(Completer());
+    return gates.last.future;
+  }
+}
+
 /// 답을 직접 풀어 줄 때까지 기다리는 AI.
 class GatedLlm extends CountingLlm {
   final gate = Completer<String>();
@@ -175,6 +187,66 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<Btn>(btn('AI 검사 시작')).onPressed, isNotNull, reason: '끝나면 다른 프로젝트도 검사할 수 있다');
     expect(tester.takeException(), isNull);
+  });
+
+  /// [label] 을 눌러 확인 창에서 [보내기]까지. 검사 중 표시는 계속 움직여서 pumpAndSettle 을 쓰지 않는다.
+  Future<void> send(WidgetTester tester, String label) async {
+    await tester.tap(btn(label));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(btn('보내기'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  testWidgets('#346 취소하고 다시 시작한 뒤 취소한 검사의 답이 와도, 새 검사는 검사 중 그대로다', (tester) async {
+    final client = QueueLlm();
+    final store = CodeCheckStore.memory();
+    await open(tester, source: FakeSource(), client: client, store: store);
+    final rows = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('check-row-'));
+    await send(tester, 'AI 검사 시작');
+    await tester.tap(btn('검사 취소'));
+    await tester.pumpAndSettle();
+    await send(tester, 'AI 검사 시작');
+    expect(client.gates, hasLength(2));
+
+    client.gates.first.complete(reply);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(btn('검사 취소'), findsOneWidget, reason: '두 번째 검사는 아직 돌고 있다');
+    expect(await store.load(), isEmpty, reason: '취소한 검사의 답은 버린다');
+    await tester.tap(rows.at(1));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const Key('check-busy')), findsOneWidget, reason: '검사는 한 번에 하나만');
+
+    client.gates.last.complete(reply);
+    await tester.pumpAndSettle();
+    expect(await store.load(), hasLength(1));
+    expect(find.byKey(const Key('check-busy')), findsNothing);
+  });
+
+  testWidgets('#346 검사 중에 기록을 지우면 그 검사의 답은 버리고, 바로 새로 시작할 수 있다', (tester) async {
+    final client = QueueLlm();
+    final store = CodeCheckStore.memory();
+    final sent = prepareCodeCheck(const [CodeCheckFile('api/config.js', 'x')], const {});
+    await store.save(parseCodeCheck(reply, projectId: 'my-team-project', at: now, model: 'm', sent: sent)!);
+    await open(tester, source: FakeSource(), client: client, store: store);
+    await send(tester, '다시 검사');
+    await tester.tap(btn('검사 기록 지우기'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.widgetWithText(FilledButton, '기록 지우기'));
+    await tester.pumpAndSettle();
+    expect(btn('AI 검사 시작'), findsOneWidget);
+
+    await send(tester, 'AI 검사 시작');
+    client.gates.first.complete(reply);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(await store.load(), isEmpty, reason: '지운 기록이 되살아나지 않는다');
+    expect(btn('검사 취소'), findsOneWidget, reason: '새 검사는 그대로 돈다');
+    client.gates.last.complete(reply);
+    await tester.pumpAndSettle();
+    expect((await store.load()).keys, ['my-team-project']);
   });
 
   testWidgets('키가 없어도 처음엔 [AI 검사 시작]만 보이고, 누르면 위에 빨간 글로 키를 입력하라고 한다', (tester) async {
