@@ -371,17 +371,33 @@ void main() {
       expect(find.text('실행 중'), findsNothing);
     });
 
-    testWidgets('화면을 열 때와 항목을 켜고 끌 때 헬스체크를 다시 한다', (tester) async {
+    testWidgets('아무것도 실행하지 않았으면 화면을 열어도 헬스체크를 하지 않는다', (tester) async {
+      final qa = _CountingQa(projects);
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), qa: qa));
+      expect(qa.checks, 0, reason: '실행한 적이 없는데 검사하면 실패 기록만 쌓인다');
+      await tester.pumpWidget(const SizedBox());
+      await pumpScreen(tester, dashboard(FakeOrchestrator(projects), qa: qa));
+      expect(qa.checks, 0, reason: '다시 열어도 기록이 늘지 않는다');
+    });
+
+    testWidgets('화면을 켜 둔 채 항목을 켜고 끌 때 헬스체크를 다시 한다', (tester) async {
       final qa = _CountingQa(projects);
       final runner = FakeOrchestrator(projects);
       await pumpScreen(tester, dashboard(runner, qa: qa));
-      expect(qa.checks, 1, reason: '지난 기록만 보여 주지 않고 열 때 한 번 검사한다');
       await runner.start(_web);
       await tester.pumpAndSettle();
-      expect(qa.checks, 2);
+      expect(qa.checks, 1);
       await runner.stop(_web);
       await tester.pumpAndSettle();
-      expect(qa.checks, 3, reason: '끈 뒤에도 다시 검사한다');
+      expect(qa.checks, 2, reason: '끈 뒤에도 다시 검사한다');
+    });
+
+    testWidgets('전체 실행이 끝난 기록이 있으면 화면을 열 때 한 번 검사한다', (tester) async {
+      final qa = _CountingQa(projects);
+      final runner = FakeOrchestrator(projects);
+      await runner.runAll(_web.projectId);
+      await pumpScreen(tester, dashboard(runner, qa: qa));
+      expect(qa.checks, 1, reason: '지난 결과가 실행보다 오래됐으면 새로 본다');
     });
 
     testWidgets('다른 탭에서 F5 를 누르면 로그 탭으로 와서 헬스체크를 다시 한다', (tester) async {
@@ -393,7 +409,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.f5);
       await tester.pumpAndSettle();
       expect(find.text('다른 탭 내용'), findsNothing);
-      expect(qa.checks, 2, reason: '열 때 한 번, F5 로 한 번');
+      expect(qa.checks, 1, reason: '실행한 적이 없어 열 때는 검사하지 않고, F5 로 한 번');
     });
 
     testWidgets('머리를 접으면 이름·요약 상태·버튼만 남는다', (tester) async {
