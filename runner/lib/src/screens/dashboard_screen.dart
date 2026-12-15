@@ -151,8 +151,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? _loadError;
   RunSummary? _summary;
 
-  /// 항목 상태가 마지막으로 정해진 시각(처음에는 화면을 연 시각). 이보다 오래된 헬스체크 결과는 다시 검사한다.
-  var _changedAt = DateTime.now();
+  /// 화면을 켜 둔 동안 항목 상태가 마지막으로 정해진 시각. 이보다 오래된 헬스체크 결과는 다시 검사한다.
+  /// 처음엔 null: 화면을 연 시각으로 두면 아무것도 실행하지 않아도 열 때마다 검사가 돌아 실패 기록이 쌓인다.
+  DateTime? _changedAt;
   GitStatus? _git;
 
   /// Git 저장소가 아니라고 확인됐다. 그때만 Git 탭을 숨긴다(읽는 동안 탭이 보였다 사라지며 깜빡이지 않게).
@@ -403,7 +404,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   ItemRef _ref(ServiceConfig s) => ItemRef(projectId: _id, serviceId: s.id);
 
-  static DateTime _later(DateTime? a, DateTime b) => a != null && a.isAfter(b) ? a : b;
+  static DateTime? _later(DateTime? a, DateTime? b) => a == null ? b : (b != null && b.isAfter(a) ? b : a);
 
   /// [key] 버튼을 막아 두고 [action] 을 한다. 예외는 화면 아래에 알린다.
   Future<void> _run(String key, Future<void> Function() action) async {
