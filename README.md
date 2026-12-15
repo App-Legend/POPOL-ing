@@ -16,7 +16,7 @@
 [![macOS 받기](https://img.shields.io/badge/macOS-%EB%B0%9B%EA%B8%B0-000000?logo=apple&logoColor=white)](https://github.com/App-Legend/POPOL-ing/releases/latest)
 [![Windows 받기](https://img.shields.io/badge/Windows-%EB%B0%9B%EA%B8%B0-0078D4?logo=windows&logoColor=white)](https://github.com/App-Legend/POPOL-ing/releases/latest)
 
-> **지금 상태:** 첫 버전(v0.9.0) 내려받기 가능. 개발 중이라 기능이 바뀔 수 있음(최종 발표 2026-12-17).
+> **지금 상태:** v1.0.0 내려받기 가능. 개발 중이라 기능이 바뀔 수 있음(최종 발표 2026-12-17).
 
 ## 화면
 
