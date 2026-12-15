@@ -4,6 +4,7 @@ import 'package:popoling_core/contracts.dart';
 import 'package:popoling_core/ui.dart';
 
 import '../confirm_commands_dialog.dart';
+import '../discovery/code_project.dart';
 import '../discovery/setup_controller.dart';
 import '../discovery/widgets/candidate_list.dart';
 import '../file_project_repository.dart';
@@ -18,6 +19,7 @@ class AddProjectScreen extends StatefulWidget {
     super.key,
     required this.projects,
     this.pickFolder = _pick,
+    this.folderKind = codeFolderKind,
     this.readConfig = FileProjectRepository.withFolderConfig,
     this.discovery,
     this.roots = const [],
@@ -44,6 +46,9 @@ class AddProjectScreen extends StatefulWidget {
   /// 폴더 고르기 창. 닫으면 null.
   final Future<String?> Function() pickFolder;
 
+  /// 고른 폴더가 프로그래밍 프로젝트인지. 코드도 Git 도 없으면(사진·문서 폴더) 등록하지 않고, Git 만 있으면 실행 파일이 없다고 알린다. 테스트가 바꿔 끼운다.
+  final CodeFolder Function(String folder) folderKind;
+
   /// 등록 전에 폴더의 popoling.yaml 을 읽어 붙인다. 등록할 때 저장소가 읽는 것과 같은 방법이다.
   final Future<Project> Function(Project) readConfig;
 
@@ -57,6 +62,9 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
   final _name = TextEditingController();
   String? _folder;
   String? _error;
+
+  /// 고른 폴더에 Git 기록만 있고 코드가 없다. 등록은 되지만 실행 파일이 없다고 알린다.
+  bool _gitOnly = false;
 
   /// 이미 등록된 폴더면 그 프로젝트 ID. [그 프로젝트로 이동]에 쓴다.
   String? _existingId;
@@ -105,8 +113,20 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
   Future<void> _choose() async {
     final folder = await widget.pickFolder();
     if (folder == null || !mounted) return;
+    // 사진·문서 폴더처럼 코드가 없는 폴더는 등록하지 않는다(자동으로 찾은 후보도 프로젝트 파일이 있는 폴더만 보인다)
+    final kind = widget.folderKind(folder);
+    if (kind == CodeFolder.none) {
+      setState(() {
+        _folder = null;
+        _gitOnly = false;
+        _error = '이 폴더에서 코드나 프로젝트 파일(package.json·pubspec.yaml·.py 등)을 찾지 못했어요. 다른 폴더를 골라 주세요.';
+        _existingId = null;
+      });
+      return;
+    }
     setState(() {
       _folder = folder;
+      _gitOnly = kind == CodeFolder.gitOnly;
       _name.text = folder.split(RegExp(r'[/\\]')).lastWhere((s) => s.isNotEmpty, orElse: () => folder);
       _error = null;
       _existingId = null;
@@ -125,7 +145,7 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
       // 문제가 있는 채로 등록하면 나중에 파일을 고쳤을 때 명령을 확인받지 않고 실행하게 된다
       if (preview.configIssues case [final issue, ...]) {
         final at = issue.line == null ? '' : ' (${issue.line}번째 줄)';
-        if (mounted) setState(() => _error = 'popoling.yaml 에 문제가 있어 등록하지 않았어요: ${issue.message}$at. 파일을 고친 뒤 다시 등록해 주세요.');
+        if (mounted) setState(() => _error = 'popoling.yaml 에 문제가 있어 등록하지 못했어요: ${issue.message}$at. 파일을 고친 뒤 다시 등록해 주세요.');
         return;
       }
       final services = preview.config?.services ?? const <ServiceConfig>[];
@@ -152,7 +172,7 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
   Future<bool> _confirm(List<ServiceConfig> services, FileCommit? commit) => confirmCommandsDialog(
         context,
         title: '이 폴더의 명령을 확인해 주세요',
-        message: '[전체 실행]을 누르면 아래 명령이 실행돼요. 직접 만든 설정이 아니면 내용을 꼭 확인해 주세요.',
+        message: '[전체 실행]을 누르면 아래 명령이 실행돼요. 직접 만든 설정이 아니면 내용을 먼저 확인해 주세요.',
         services: services,
         confirmLabel: '확인하고 등록',
         note: commit == null ? null : configCommitNote(commit),
@@ -181,6 +201,7 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
             enabled: _folder != null && !_busy,
             decoration: const InputDecoration(hintText: '비워 두면 폴더 이름을 써요', isDense: true, border: OutlineInputBorder()),
           ),
+          if (_folder != null && _gitOnly) const NoRunnableFiles(),
           if (_error case final error?)
             Notice(
               bg: C.bad.$1,
@@ -193,7 +214,7 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
               ],
               child: Text(error, style: TextStyle(fontSize: 14, color: C.bad.$2)),
             ),
-          const Text('실행할 명령이 있으면 등록하기 전에 목록을 보여 주고 확인받아요. 폴더 안의 파일은 바꾸거나 지우지 않아요.', style: TextStyle(fontSize: 13, color: C.muted)),
+          const Text('실행할 명령이 있으면 등록 전에 목록을 보여 주고 확인받아요. 폴더 안의 파일은 바꾸거나 지우지 않아요.', style: TextStyle(fontSize: 13, color: C.muted)),
           SizedBox(
             width: double.infinity, // Column(start) 안에서는 Wrap 이 내용 폭만 차지해 end 정렬이 안 먹힌다
             child: Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: [
@@ -215,4 +236,20 @@ class _AddProjectScreenState extends State<AddProjectScreen> {
       if (_found case final found?) CandidateList(found: found, home: widget.home, onRegister: _registerMany, busy: _busy),
     ]);
   }
+}
+
+/// Git 기록만 있고 코드가 없는 폴더 안내. 마스코트(실행 방법 없음 자세)와 함께 보인다.
+class NoRunnableFiles extends StatelessWidget {
+  const NoRunnableFiles({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        key: const ValueKey('no-runnable-files'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: C.warn.$1, borderRadius: BorderRadius.circular(10)),
+        child: Row(spacing: 14, children: [
+          const Mascot(MascotPose.empty, size: 56),
+          Expanded(child: Text('실행 파일이 없어요', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: C.warn.$2))),
+        ]),
+      );
 }

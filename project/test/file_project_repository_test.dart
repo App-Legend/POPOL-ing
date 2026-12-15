@@ -320,6 +320,33 @@ services:
     expect(content, contains('# 백엔드'), reason: '항목을 추가핏 api 주석은 그대로다');
   });
 
+  test('검사를 지우거나 고쳐도 남은 검사의 주석·한 줄 모양은 그대로다 (#308)', () async {
+    final dir = await folder('checks');
+    final yaml = File('${dir.path}/popoling.yaml');
+    await yaml.writeAsString('version: 1\n'
+        'checks:\n'
+        '  # 화면\n'
+        '  - name: web\n'
+        '    url: http://localhost:5173 # 개발 서버\n'
+        '  - name: api\n'
+        '    url: http://localhost:8080/health\n'
+        '  - { name: db, port: 5432 } # 디비\n');
+    final r = repo();
+    final project = await r.addProject(dir.path);
+    final checks = project.config!.checks;
+
+    final removed = await r.updateProject(project.copyWith(config: project.config!.copyWith(checks: [checks[0], checks[2]])));
+    var content = await yaml.readAsString();
+    expect(content, isNot(contains('8080')));
+    expect(content, contains('# 화면'));
+    expect(content, contains('# 개발 서버'));
+    expect(content, contains('{ name: db, port: 5432 } # 디비'));
+
+    await r.updateProject(removed.copyWith(config: removed.config!.copyWith(checks: [])));
+    content = await yaml.readAsString();
+    expect(content, isNot(contains('checks')));
+  });
+
   test('항목 순서가 바뀌면 파일 순서도 바뀐다 (#251)', () async {
     final dir = await folder('reorder');
     final yaml = File('${dir.path}/popoling.yaml');

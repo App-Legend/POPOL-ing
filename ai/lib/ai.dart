@@ -18,12 +18,13 @@ import 'src/code_check.dart';
 import 'src/code_check_screen.dart';
 import 'src/app_settings_screen.dart';
 import 'src/analysis_history.dart';
+import 'src/api_key_dialog.dart';
 import 'src/api_key_store.dart';
 import 'src/gemini_client.dart';
 
 export 'src/ai_sender.dart' show AiSender;
 export 'src/analysis_history.dart' show AnalysisHistory, AnalysisHistoryCorrupt, AnalysisKind, AnalysisOutcome, AnalysisRecord;
-export 'src/api_key_dialog.dart' show ApiKeyChange, ApiKeyCheck, ApiKeyDialog, showApiKeyDialog;
+export 'src/api_key_dialog.dart' show ApiKeyChange, ApiKeyCheck, ApiKeyDialog, apiKeyPage, showApiKeyDialog;
 export 'src/api_key_store.dart' show ApiKeyStore, MemoryApiKeyStore, SecureApiKeyStore;
 export 'src/ci_failure_analysis_panel.dart' show CiFailureAnalysisPanel, ciFailureRequestName;
 export 'src/failure_analysis_panel.dart' show FailureAnalysisPanel, failureAnalysisDescription, failureAnalysisRequestName;
@@ -39,7 +40,8 @@ export 'src/send_confirm_dialog.dart' show SendConfirmDialog;
 /// AI 검사(`/ai`) 화면은 프로젝트별 코드 점검(AI-04, #108)이다. 결과는 `ai-checks.json` 에 프로젝트마다 마지막 하나만 둔다.
 /// 보낼 파일과 "앱이 확인" 줄은 C 의 규칙 검사([ProjectScan], #107)로 고른다. 분석 기록([AnalysisHistory])도 등록해,
 /// 프로젝트 화면의 패널이 결과를 남길 수 있게 한다(`app/` 이 패널의 `onRecord` 에 연결).
-void register(AppRegistry app) {
+void register(AppRegistry app, {Future<void> Function(Uri url)? openUrl}) {
+  openApiKeyPage = openUrl; // 키 창의 [키 발급 사이트 열기]
   final keys = SecureApiKeyStore();
   final gemini = GeminiLlmClient(keys: keys);
   final history = AnalysisHistory(() async => File('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}ai-history.json'));

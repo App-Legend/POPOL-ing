@@ -420,10 +420,7 @@ class _EnvTabState extends State<EnvTab> {
       Row(spacing: 10, children: [
         Expanded(
           child: Text(
-            [
-              '도구와 포트를 확인하고, 마지막으로 성공한 실행과 비교했어요',
-              if (at != null) '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}에 점검',
-            ].join(' · '),
+            at == null ? '' : '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}에 점검',
             style: const TextStyle(fontSize: 13, color: C.text2),
           ),
         ),
@@ -493,7 +490,6 @@ class _EnvTabState extends State<EnvTab> {
     final unknown = _ports.where((r) => r.usage == null).length;
     return Panel(
       title: '포트',
-      subtitle: '시작하기 전에 비어 있는지 확인해요',
       padding: _tablePadding,
       titleAction: busy > 0
           ? StatusChip('사용 중 $busy', C.warn)
@@ -588,7 +584,6 @@ class _EnvTabState extends State<EnvTab> {
     final bad = tools?.where((t) => t.status != EnvStatus.passed).length ?? 0;
     return Panel(
       title: '버전 확인',
-      subtitle: '필요한 도구 버전과 이 컴퓨터에 설치된 버전을 비교해요',
       padding: _tablePadding,
       titleAction: tools == null
           ? null
@@ -607,9 +602,9 @@ class _EnvTabState extends State<EnvTab> {
                       [
                         Text(switch (t.requirement) { CliRequirement(:final cli) => cli, DockerRequirement() => 'Docker', SdkRequirement(:final kind) => _sdkLabel(kind) }, style: const TextStyle(fontWeight: FontWeight.w600)),
                         Text(switch (t.requirement) {
-                          CliRequirement(:final version) => version == null ? '설치돼 있으면 돼요' : versionLabel(version),
+                          CliRequirement(:final version) => version == null ? '0 이상' : versionLabel(version),
                           DockerRequirement() => '켜짐',
-                          SdkRequirement() => '설치돼 있으면 돼요',
+                          SdkRequirement() => '0 이상',
                         }),
                         Text(_found(t), style: mono),
                         Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [

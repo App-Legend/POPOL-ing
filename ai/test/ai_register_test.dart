@@ -63,13 +63,13 @@ void main() {
       ..provide<ProjectScan>(FakeProjectScan(repo));
     ai.register(app);
     await openAi(tester, app);
-    expect(find.text('${ai.GeminiLlmClient.defaultModel} · 키 ••••••••9876'), findsOneWidget);
+    expect(find.text('키 ••••••••9876'), findsOneWidget);
     await tester.tap(find.text('키 바꾸기'));
     await tester.pumpAndSettle();
     expect(find.text('연결 확인'), findsOneWidget, reason: 'Gemini 로 키를 확인할 수 있다');
   });
 
-  testWidgets('/ai 는 register 뒤에 바꿔 끼운 LlmClient 의 모델 이름을 쓴다', (tester) async {
+  testWidgets('/ai 키 상태 줄에는 모델 이름을 보이지 않는다', (tester) async {
     FlutterSecureStorage.setMockInitialValues({'gemini_api_key': 'AQ.from-keychain-9876'});
     final repo = FakeProjectRepository.withSamples();
     final app = TestRegistry()
@@ -78,7 +78,8 @@ void main() {
     ai.register(app);
     app.provide<LlmClient>(FakeLlmClient(modelName: 'local-model'));
     await openAi(tester, app);
-    expect(find.text('local-model · 키 ••••••••9876'), findsOneWidget);
+    expect(find.text('키 ••••••••9876'), findsOneWidget);
+    expect(find.textContaining('local-model'), findsNothing);
   });
 
   testWidgets('/ai 의 AI 검사는 프로젝트 폴더의 README 도 보낼 글에 담는다(확인 창에서 보인다)', (tester) async {

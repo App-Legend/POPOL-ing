@@ -597,7 +597,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     String by() => (_stopAlls[projectId] ?? 0) != stopAlls ? '전체 종료' : '시작 취소';
     PullResult cancelled() => PullResult(outcome: ItemOutcome.skipped, message: '${by()}를 눌러서 최신 코드를 받지 않았어요.');
     final pulling = project.config?.git.pullBeforeRun ?? false
-        ? git?.pull(project.folderPath, veto: () => cancel.isCompleted ? cancelled().message : _noPull(projectId, stopAlls))
+        ? git?.pull(GitAdapter.repositoryFolder(project.folderPath), veto: () => cancel.isCompleted ? cancelled().message : _noPull(projectId, stopAlls))
         : null;
     // 받기가 느려도 시작 취소하면 바로 끝낸다. 뒤에서 마저 도는 받기는 veto 가 반영을 막는다.
     final pull = pulling == null ? null : await Future.any<PullResult?>([pulling, cancel.future.then((_) => cancelled())]);
@@ -716,7 +716,7 @@ class RunnerOrchestrator implements Orchestrator, RunControl, OutsideRunCheck, C
     if (git == null) return null;
     if (_runAlls.containsKey(projectId) || _busy(projectId)) return const PullResult(outcome: ItemOutcome.skipped, message: busy);
     final project = await _project(projectId, checkConfig: false);
-    final pull = await git.pull(project.folderPath, veto: veto, beforeRun: false);
+    final pull = await git.pull(GitAdapter.repositoryFolder(project.folderPath), veto: veto, beforeRun: false);
     // 받은 popoling.yaml 을 목록에 반영한다. 실행 명령이 바뀌었으면 `명령 확인 필요` 가 붙어 다음 실행 전에 묻는다(#103).
     if (pull?.outcome == ItemOutcome.ok) await _reload(projectId);
     return pull;

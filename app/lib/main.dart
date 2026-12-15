@@ -33,7 +33,7 @@ Registry buildRegistry({bool demo = _demo}) {
   compose.register(app);
   qa.register(app);
   catalog.register(app);
-  ai.register(app);
+  ai.register(app, openUrl: runner.openUrl);
   app.provide<ProjectPanels>(projectPanels(app, openUrl: runner.openUrl));
   app.provide<AppSettingsPanels>(AppSettingsPanels(github: (_) => runner.gitHubSettings(app)));
   if (demo) _registerDemo(app);

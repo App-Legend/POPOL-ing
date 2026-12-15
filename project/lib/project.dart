@@ -90,6 +90,7 @@ void register(
         sync: projects is ConfigFileSync ? projects as ConfigFileSync : null,
         openFile: openFile,
         fileHistory: _tryRead<FileHistory>(app), // runner 가 나중에 올려도 탭을 그릴 때 읽는다
+        analyzer: app.read<ProjectAnalyzer>(), // [폴더 고르기] 뒤 그 폴더의 실행 방법을 채운다
         structure: (p) => StructurePanel(project: p, store: app.read<ProjectAnalysisStore>(), controller: _setup(app), ai: _tryRead<AiProjectAnalyzer>(app)),
       );
     },

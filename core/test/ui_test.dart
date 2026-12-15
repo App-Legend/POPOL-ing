@@ -345,6 +345,35 @@ void main() {
     expect(find.text('process'), findsOneWidget);
   });
 
+  testWidgets('ChoiceDropdown: 고른 값이 보이고, 고르면 바뀐다 (#301)', (tester) async {
+    String? picked;
+    await tester.pumpWidget(_host(Padding(
+      padding: const EdgeInsets.all(16),
+      child: ChoiceDropdown<String>(
+        value: 'a',
+        items: const [('a', '가'), ('b', '나')],
+        onChanged: (v) => picked = v,
+      ),
+    )));
+    expect(find.text('가'), findsOneWidget);
+    await tester.tap(find.text('가'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('나').last);
+    await tester.pumpAndSettle();
+    expect(picked, 'b');
+  });
+
+  testWidgets('ChoiceDropdown: 값이 없으면 hint 을 보여 주고, onChanged 가 없으면 고를 수 없다', (tester) async {
+    await tester.pumpWidget(_host(Padding(
+      padding: const EdgeInsets.all(16),
+      child: ChoiceDropdown<String>(value: null, hint: '골라 주세요', items: const [('a', '가')], onChanged: null),
+    )));
+    expect(find.text('골라 주세요'), findsOneWidget);
+    await tester.tap(find.text('골라 주세요'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text('가'), findsNothing, reason: '고르지 못하게 한 dropdown 은 목록이 뜨지 않는다');
+  });
+
   test('buildTheme: 배경색과 주 색을 시안 값으로 쓴다', () {
     final theme = buildTheme();
     expect(theme.scaffoldBackgroundColor, C.bg);

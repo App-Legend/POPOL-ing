@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'choice_dropdown.dart';
 import 'theme.dart';
 
 /// 라벨 + 입력칸. 대화상자 화면도 같이 쓴다. [obscure] 면 API 키처럼 값을 가린다.
@@ -21,16 +22,15 @@ Widget field(String label, String value, {bool isMono = false, int lines = 1, St
       ],
     );
 
+/// 라벨 + 고르는 목록. 모양은 [ChoiceDropdown] 하나를 쓴다(#301).
 Widget dropdown(String label, List<String> items) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 6,
       children: [
         Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
-        DropdownButtonFormField<String>(
-          initialValue: items.first,
-          isExpanded: true,
-          decoration: _inputDeco,
-          items: [for (final i in items) DropdownMenuItem(value: i, child: Text(i, style: const TextStyle(fontSize: 14)))],
+        ChoiceDropdown<String>(
+          value: items.first,
+          items: [for (final i in items) (i, i)],
           onChanged: (_) {},
         ),
       ],

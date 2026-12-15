@@ -66,6 +66,26 @@ enum CheckQuestion {
   final String text;
 }
 
+/// 질문이 `있음`일 때 왜 문제인지, 처음 보는 사람도 알 수 있게 푼 설명. 코드 뜻과 상관없이 늘 같은 글이라 AI 에게 쓰게 하지 않는다.
+extension CheckQuestionRisk on CheckQuestion {
+  String get risk => switch (this) {
+        CheckQuestion.sqlConcat => '입력한 글에 SQL 조각이 섞여 있으면 DB가 그것을 명령으로 실행해요. 다른 사람의 정보를 빼 가거나 데이터를 지울 수 있는, 가장 흔한 해킹 방식이에요.',
+        CheckQuestion.missingAuth => '로그인 확인이 없는 API는 주소만 알면 누구나 부를 수 있어요. 로그인하지 않은 사람이 데이터를 읽거나 지우거나 바꿀 수 있어요.',
+        CheckQuestion.trustClientUserId => '요청에 적힌 사용자 번호는 보낸 사람이 마음대로 바꿀 수 있어요. 그대로 믿으면 번호만 바꿔서 다른 사람의 데이터를 보거나 고칠 수 있어요.',
+        CheckQuestion.plainPassword => '비밀번호를 그대로 저장하면 DB가 한 번만 유출돼도 모든 사용자의 비밀번호가 드러나요. 같은 비밀번호를 다른 사이트에서 쓰는 사람까지 피해를 봐요.',
+        CheckQuestion.rawHtml => '입력한 글을 HTML에 그대로 넣으면 악성 스크립트가 다른 사용자의 화면에서 실행될 수 있어요. 로그인 정보를 훔치거나 가짜 화면을 띄우는 데 쓰여요.',
+        CheckQuestion.swallowedError => '오류를 잡고 아무것도 하지 않으면 문제가 나도 아무도 몰라요. 데이터가 조용히 틀어지고, 나중에 원인을 찾기 어려워져요.',
+        CheckQuestion.uncheckedResult => '실패할 수 있는 결과(없는 값, 실패한 요청)를 확인 없이 쓰면 앱이 갑자기 멈추거나 빈 값 때문에 엉뚱하게 동작해요.',
+        CheckQuestion.bulkLoad => '큰 데이터를 한 번에 올리면 메모리가 꽉 차서 앱이 느려지거나 꺼질 수 있어요. 데이터가 늘수록 더 심해져요.',
+        CheckQuestion.unboundedGrowth => '쌓이기만 하고 비우지 않으면 오래 켜 둘수록 메모리가 늘어요. 결국 느려지거나 꺼져요.',
+        CheckQuestion.unclosedResource => '열어 둔 연결·파일·타이머를 닫지 않으면 계속 자원을 붙잡고 있어요. 쌓이면 새 연결을 못 열거나 앱이 느려져요.',
+        CheckQuestion.callInLoop => '반복할 때마다 DB나 네트워크를 부르면 횟수만큼 기다려요. 데이터가 많아질수록 눈에 띄게 느려져요.',
+        CheckQuestion.inconsistentApi => '응답 모양이나 오류 코드가 제각각이면, 이 API를 쓰는 쪽이 경우마다 따로 처리해야 해서 버그가 생기기 쉬워요.',
+        CheckQuestion.readmeMismatch => 'README와 실제가 다르면 처음 쓰는 사람이 따라 해도 실행되지 않아요. 팀원이나 평가하는 사람이 앱을 켜 보지도 못할 수 있어요.',
+        CheckQuestion.vagueCommits => '커밋 제목만으로 무엇을 바꿨는지 알 수 없으면, 문제가 생겼을 때 어느 변경이 원인인지 찾기 어렵고 팀원이 작업 기록을 이해하기 힘들어요.',
+      };
+}
+
 /// AI 의 질문 답. [wire] 는 AI 가 답 JSON 에 쓰는 값이다.
 enum QuestionAnswer {
   found('있음', 'yes'),
@@ -112,11 +132,14 @@ class QuestionResult {
 
 /// 앱이 규칙으로 확인한 줄 하나와 그 줄이 정하는 상태(기획서 §2 상태 규칙). 예: `비밀값처럼 보이는 줄 2곳` → 위험.
 class AppFinding {
-  const AppFinding(this.text, this.level, {this.fix});
+  const AppFinding(this.text, this.level, {this.fix, this.why});
 
   final String text;
   final CheckLevel level;
   final String? fix;
+
+  /// 왜 문제인지 풀어 쓴 설명. `좋음`이 아닌 줄에만 보여 준다.
+  final String? why;
 }
 
 /// AI 의 질문 답을 읽는다. [CheckQuestion] 마다 하나씩 그 순서로. `answers` 가 없거나 JSON 이 아니면 null.
@@ -236,7 +259,7 @@ class CodeCheckResult {
   });
 
   /// 기준을 6개로 나누기 전(12/09 전)에 저장한 결과. 새 기준에 맞출 수 없어 기준별 결과 없이 시각만 남기고,
-  /// "다시 검사해 주세요"로 보인다. 파일은 지우지 않고 다음 검사 때 덮어쓴다.
+  /// "AI 검사를 시작해 주세요"로 보인다. 파일은 지우지 않고 다음 검사 때 덮어쓴다.
   final bool legacy;
 
   final String projectId;
@@ -270,7 +293,7 @@ class CodeCheckResult {
 
   /// 가장 급한 한 줄: 위험 → 주의 → 좋음 → 확인 못 함 순으로 처음 것의 이유. 예전 결과면 다시 검사 안내.
   String get mostUrgent =>
-      legacy ? '예전 방식으로 검사했어요 · 다시 검사해 주세요' : ([...results]..sort((a, b) => a.level.index.compareTo(b.level.index))).first.reason;
+      legacy ? '예전 방식으로 검사했어요 · AI 검사를 시작해 주세요' : ([...results]..sort((a, b) => a.level.index.compareTo(b.level.index))).first.reason;
 
   /// 상태별 개수. 예: `위험 1 · 주의 2 · 좋음 1 · 확인 못 함 2`. 0 인 상태는 뺀다. 예전 결과면 `예전 방식`.
   String get countsLabel => legacy ? '예전 방식' : [for (final l in CheckLevel.values) if (count(l) > 0) '${l.label} ${count(l)}'].join(' · ');

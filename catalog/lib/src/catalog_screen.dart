@@ -279,20 +279,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
             );
     final chips = [for (final f in filters) _filterChip(f)];
     final sort = Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
-          Container(
-            height: 38,
-            padding: const EdgeInsets.only(left: 12, right: 6),
-            decoration: BoxDecoration(color: C.surface, border: Border.all(color: C.borderStrong), borderRadius: BorderRadius.circular(8)),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<CatalogSort>(
-                key: const Key('catalog-sort'),
-                value: _sort,
-                style: const TextStyle(fontFamily: bodyFont, fontSize: 13.5, color: C.text),
-                icon: const Icon(Icons.expand_more, size: 18),
-                items: [for (final s in CatalogSort.values) DropdownMenuItem(value: s, child: Text(s.label))],
-                onChanged: (v) => setState(() => _sort = v!),
-              ),
-            ),
+          ChoiceDropdown<CatalogSort>(
+            key: const Key('catalog-sort'),
+            value: _sort,
+            items: [for (final s in CatalogSort.values) (s, s.label)],
+            tooltip: '정렬 기준',
+            onChanged: (v) => setState(() => _sort = v),
           ),
           _viewToggle(),
         ]);
@@ -300,15 +292,24 @@ class _CatalogScreenState extends State<CatalogScreen> {
       // 정렬은 늘 필터 칩과 같은 줄에 둔다(#226). 자리가 모자라면 검색칸이 먼저 줄고(최소 110), 그래도 모자라면 칩이 줄바꿈된다.
       // 넓을 때는 정렬이 오른쪽 끝에 붙는다.
       LayoutBuilder(
-        builder: (context, box) => box.maxWidth < 560
-            ? Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+        // 760: 검색칸 최소 110 + 칩 3개 + 정렬 줄(약 405) + 간격이 한 줄에 들어가는 폭. 그보다 좁은데 한 줄로 두면 정렬이 밀려 '프로젝트 추가' 오른쪽 끝과 어긋난다.
+        builder: (context, box) => box.maxWidth < 760
+            ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
                 searchField,
-                Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [...chips, sort]),
+                // 칩과 정렬은 같은 줄. 칩이 길어 모자라면 칩이 줄바꿈된다.
+                Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                  Expanded(child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: chips)),
+                  sort,
+                ]),
               ])
+            // Flexible 과 Spacer 를 한 줄에 두면 남는 폭을 반씩 나눠 가져 정렬이 오른쪽 끝에 못 붙는다. 왼쪽 묶음을 Expanded 로 감싼다.
             : Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-                Flexible(child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 110, maxWidth: 230), child: searchField)),
-                ...chips,
-                const Spacer(),
+                Expanded(
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                    Flexible(child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 110, maxWidth: 230), child: searchField)),
+                    ...chips,
+                  ]),
+                ),
                 sort,
               ]),
       ),
@@ -380,16 +381,16 @@ class _CatalogScreenState extends State<CatalogScreen> {
       SizedBox(
         width: 26,
         height: 26,
-        child: PopupMenuButton<int>(
-          padding: EdgeInsets.zero,
+        child: ChoiceIconMenuButton(
           tooltip: '묶음 정하기',
-          icon: const Icon(Icons.more_horiz, size: 16, color: C.muted),
+          icon: Icons.more_horiz,
           // 0~2 는 HomeGroup 순서, 3 은 묶음 없음(null 값은 고르지 않은 것으로 취급돼서 번호로 고른다).
-          onSelected: (i) => _place(p.id, (l) => l.setGroup(p.id, i < HomeGroup.values.length ? HomeGroup.values[i] : null)),
-          itemBuilder: (_) => [
-            for (final (i, g) in HomeGroup.values.indexed) CheckedPopupMenuItem(value: i, checked: placed.group == g, child: Text(g.label)),
-            CheckedPopupMenuItem(value: HomeGroup.values.length, checked: placed.group == null, child: const Text('묶음 없음')),
+          items: [
+            for (final (i, g) in HomeGroup.values.indexed) (i, g.label),
+            (HomeGroup.values.length, '묶음 없음'),
           ],
+          value: placed.group == null ? HomeGroup.values.length : HomeGroup.values.indexOf(placed.group!),
+          onChanged: (i) => _place(p.id, (l) => l.setGroup(p.id, i < HomeGroup.values.length ? HomeGroup.values[i] : null)),
         ),
       ),
     ];
@@ -400,7 +401,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
         height: 38,
         decoration: BoxDecoration(color: C.surface, border: Border.all(color: C.borderStrong), borderRadius: BorderRadius.circular(8)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          for (final (list, icon, tooltip) in [(false, Icons.grid_view, '카드로 보기'), (true, Icons.view_agenda, '목록으로 보기')])
+          for (final (list, icon, tooltip) in [(false, _listView ? Icons.grid_view_outlined : Icons.grid_view, '카드로 보기'), (true, _listView ? Icons.view_agenda : Icons.view_agenda_outlined, '목록으로 보기')])
             SizedBox(
               width: 38,
               height: 38,

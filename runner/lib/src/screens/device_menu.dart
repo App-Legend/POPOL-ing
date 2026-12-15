@@ -20,9 +20,14 @@ class DeviceMenuModel extends ChangeNotifier {
   var loading = false;
   var mobile = false;
   var _disposed = false;
+  var _again = false;
 
+  /// 읽는 중에 다시 부르면 끝난 뒤 한 번 더 읽는다. 등록 직후처럼 설정이 늦게 생겨도 놓치지 않으려고.
   Future<void> load() async {
-    if (loading) return;
+    if (loading) {
+      _again = true;
+      return;
+    }
     loading = true;
     _changed();
     try {
@@ -34,6 +39,10 @@ class DeviceMenuModel extends ChangeNotifier {
     }
     loading = false;
     _changed();
+    if (_again && !_disposed) {
+      _again = false;
+      await load();
+    }
   }
 
   void select(MobileTarget target) {
