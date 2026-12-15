@@ -220,7 +220,7 @@ class _AddCheckFormState extends State<AddCheckForm> {
         filled: true,
         fillColor: C.surface,
         hintText: hint,
-        hintStyle: const TextStyle(fontSize: 14, color: C.muted),
+        hintStyle: const TextStyle(fontSize: 14, color: Color(0xFF8A909C)), // 입력한 값처럼 보이지 않게 옅게(로그 검색칸 예시와 같은 색)
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
         border: _border(C.borderStrong),
         enabledBorder: _border(C.borderStrong),

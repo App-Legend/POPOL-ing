@@ -144,6 +144,23 @@ void main() {
     expect(find.text('22.3.0'), findsOneWidget);
   });
 
+  testWidgets('포트·버전 확인 칸에는 제목만 두고 설명 문장은 달지 않는다', (tester) async {
+    await pump(tester, tab());
+    expect(find.text('포트'), findsWidgets);
+    expect(find.text('버전 확인'), findsOneWidget);
+    expect(find.text('시작하기 전에 비어 있는지 확인해요'), findsNothing);
+    expect(find.text('필요한 도구 버전과 이 컴퓨터에 설치된 버전을 비교해요'), findsNothing);
+  });
+
+  testWidgets('버전을 안 적은 도구의 필요 버전은 "0 이상"으로 보여 준다', (tester) async {
+    final p = await projects.getProject(_id);
+    await projects.updateProject(p.copyWith(config: p.config!.copyWith(requires: [...p.config!.requires, const CliRequirement('git')])));
+    await pump(tester, tab(env: FakeEnvChecker(installed: {'node': '22.3.0', 'java': '17.0.9', 'git': '2.40.0'})));
+    expect(find.text('0 이상'), findsOneWidget);
+    expect(find.text('설치돼 있으면 돼요'), findsNothing);
+    expect(find.text('20 이상'), findsOneWidget, reason: '버전을 적은 도구는 그대로');
+  });
+
   group('Docker 자동 재점검 (#273)', () {
     const auto = '켜지는 중일 수 있어요. 잠시 뒤 자동으로 다시 확인해요.';
     Future<void> wait(WidgetTester tester, [int times = 1]) async {

@@ -70,6 +70,14 @@ void main() {
   String field(WidgetTester tester, String key) => tester.widget<TextField>(find.byKey(ValueKey(key))).controller!.text;
   FakeCheckSuggester fake({ProbeResult? probe = _ok}) => FakeCheckSuggester(suggestions: {'api': _apiSuggestion, 'db': _dbSuggestion}, probe: probe);
 
+  testWidgets('입력칸의 예시 글자는 입력한 값보다 확실히 옅다', (tester) async {
+    await open(tester, fake());
+    for (final key in const ['check-name', 'check-url']) {
+      final hint = tester.widget<TextField>(find.byKey(ValueKey(key))).decoration!.hintStyle!;
+      expect(hint.color, const Color(0xFF8A909C), reason: key);
+    }
+  });
+
   testWidgets('처음에는 빈 칸이 모두 보이고, 항목을 고르면 채워서 그대로 저장한다', (tester) async {
     await open(tester, fake());
     expect(field(tester, 'check-name'), '');
