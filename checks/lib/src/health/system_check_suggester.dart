@@ -3,10 +3,12 @@ import 'dart:io';
 
 import 'package:popoling_core/contracts.dart';
 
+import 'env_port.dart';
+
 /// [CheckSuggester] 의 진짜 구현(#308).
 ///
-/// 포트는 popoling.yaml 의 실행 항목에서, DB·화면 서버 여부는 등록 때 저장한 분석에서 가져오고,
-/// 헬스 경로는 그 항목 폴더의 파일에 근거가 있을 때만 채운다. `.env` 는 읽지 않는다.
+/// 포트는 popoling.yaml 의 실행 항목에서(없으면 `env`·`envFile` 의 `PORT`·`SERVER_PORT`), DB·화면 서버 여부는 등록 때 저장한 분석에서 가져오고,
+/// 헬스 경로는 그 항목 폴더의 파일에 근거가 있을 때만 채운다.
 class SystemCheckSuggester implements CheckSuggester {
   SystemCheckSuggester({required this.analysis, required this.http, required this.ports});
 
@@ -35,10 +37,12 @@ class SystemCheckSuggester implements CheckSuggester {
         if (ready is PortReady) CheckConfig(name: '$id 포트', port: ready.port, host: ready.host),
       ]);
     }
-    final open = switch (service) {
+    var open = switch (service) {
       ProcessService(:final ports) || ComposeService(:final ports) => ports,
       RemoteService() => const <int>[],
     };
+    // 포트를 따로 적지 않은 실행 항목은 실행할 때 쓰는 PORT 값에서 찾는다.
+    if (open.isEmpty && service is ProcessService) open = await portsFromEnv(project.folderPath, service);
     ProjectAnalysis? found;
     try {
       found = await analysis().get(project.id);
