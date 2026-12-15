@@ -6,7 +6,7 @@ import 'package:popoling_core/models.dart';
 ///
 /// A 의 실행 기록 계약이 core 에 생기면 그걸 읽어 이 모양으로 바꿔 준다. 그때까지는 [FakeRunInfoSource].
 class RunInfo {
-  const RunInfo({this.lastRunAt, this.lastSucceeded, this.running = 0, this.states = const []});
+  const RunInfo({this.lastRunAt, this.lastSucceeded, this.running = 0, this.states = const [], this.failures = 0});
 
   /// 실행 기록이 없는 상태.
   static const none = RunInfo();
@@ -22,6 +22,10 @@ class RunInfo {
 
   /// 항목마다의 지금 상태. 있으면 카드 상태 칩을 프로젝트 화면과 같은 규칙(`projectSummary`)으로 만든다. 모르면(빈 목록) 위의 값만으로 만든다.
   final List<ItemState> states;
+
+  /// 앱을 켠 뒤 항목이 실패로 바뀐 횟수. 항목 하나만 다시 켰다 또 실패하면 [lastRunAt](전체 실행 시각)은 그대로라,
+  /// 새 실패인지는 이것으로 안다(#348).
+  final int failures;
 }
 
 /// 프로젝트별 실행 정보를 주는 곳. 카탈로그 안에서만 쓴다.

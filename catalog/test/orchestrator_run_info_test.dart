@@ -55,6 +55,23 @@ void main() {
     expect(got.last['popoling']!.running, 1);
   });
 
+  test('#348 항목 하나만 다시 켰다 또 실패해도 실패 횟수가 는다(마지막 전체 실행 시각은 그대로)', () async {
+    const api = ItemRef(projectId: 'my-team-project', serviceId: 'api');
+    var last = const <String, RunInfo>{};
+    final sub = source.watchRunInfo().listen((i) => last = i);
+    await pumpEventQueue();
+    runner.failing.add(api);
+    await runner.runAll(api.projectId);
+    await pumpEventQueue();
+    final first = last[api.projectId]!;
+    expect(first.failures, greaterThan(0));
+    await runner.start(api);
+    await pumpEventQueue();
+    await sub.cancel();
+    expect(last[api.projectId]!.lastRunAt, first.lastRunAt);
+    expect(last[api.projectId]!.failures, greaterThan(first.failures));
+  });
+
   test('실행 기록을 읽다 생긴 오류는 스트림 오류로 알린다', () async {
     final broken = OrchestratorRunInfoSource(_BrokenOrchestrator(repo), repo);
     await expectLater(broken.watchRunInfo().first, throwsStateError);

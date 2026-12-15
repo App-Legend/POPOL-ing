@@ -24,9 +24,11 @@ class _StatusListState extends State<StatusList> {
   Map<String, RunInfo> _runs = const {};
   final _subs = <StreamSubscription<Object?>>[];
 
-  /// 눌러서 원인을 본 실패. 프로젝트 ID → 그때의 마지막 실행 시각. 다음 실행이 또 실패하면 시각이 달라 다시 `실패`로 보인다.
-  /// 앱을 끄면 잊는다.
-  final _seen = <String, DateTime?>{};
+  /// 눌러서 원인을 본 실패. 프로젝트 ID → 그때의 마지막 실행 시각과 실패 횟수.
+  /// 전체 실행이나 항목 하나가 또 실패하면 둘 중 하나가 달라져 다시 `실패`로 보인다(#348). 앱을 끄면 잊는다.
+  final _seen = <String, (DateTime?, int)>{};
+
+  static (DateTime?, int) _failureOf(RunInfo run) => (run.lastRunAt, run.failures);
 
   @override
   void initState() {
@@ -55,7 +57,7 @@ class _StatusListState extends State<StatusList> {
       final failingNow = e.run.states.isNotEmpty && projectSummary(e.run.states).label.startsWith('일부 실패');
       final failing = failingNow || (!e.isRunning && e.run.lastSucceeded == false);
       if (failing) {
-        final seen = _seen.containsKey(p.id) && _seen[p.id] == e.run.lastRunAt;
+        final seen = _seen[p.id] == _failureOf(e.run);
         rows.add(seen
             ? (p, '실패 · 확인함', C.navMuted, MascotPose.fallen, true)
             : (p, '실패 · 눌러서 원인 보기', const Color(0xFFFF8A80), MascotPose.fallen, false));
@@ -74,7 +76,7 @@ class _StatusListState extends State<StatusList> {
           key: ValueKey('status-${p.id}'),
           borderRadius: BorderRadius.circular(8),
           onTap: () {
-            if (label.startsWith('실패')) setState(() => _seen[p.id] = _runs[p.id]?.lastRunAt);
+            if (label.startsWith('실패')) setState(() => _seen[p.id] = _failureOf(_runs[p.id] ?? RunInfo.none));
             appNavigator(context).pushNamed('/dashboard', arguments: p.id); // 왼쪽 메뉴(화면 밖)에 있다
           },
           child: Padding(
