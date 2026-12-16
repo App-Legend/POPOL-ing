@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:popoling_core/shell_path.dart';
 import 'package:popoling_runner_relay/relay_request.dart';
 
 import 'process_launcher.dart';
-import 'shell_path.dart';
 
 /// macOS(와 Linux) 구현. 중계가 새 프로세스 그룹의 리더가 되어 명령을 띄우고, 멈출 때 그룹 전체에 신호를 보낸다.
 ///
