@@ -299,6 +299,47 @@ void main() {
       ]);
     });
 
+    test('설정·시작 파일이 많아도 API 코드(컨트롤러·라우트) 자리를 남긴다 (AI-04 보안 질문)', () async {
+      final dir = await folder('p');
+      await write(dir, {
+        'popoling.yaml': 'a\n',
+        'package.json': '{}\n',
+        'backend/pom.xml': '<p/>\n',
+        'docker-compose.yml': 'a\n',
+        'frontend/src/main.tsx': 'a\n',
+        'backend/src/main/java/app/Application.java': 'b\n',
+        'backend/src/main/java/app/user/UserController.java': '${List.filled(40, 'x').join('\n')}\n',
+        'server/routes/users.js': '${List.filled(30, 'x').join('\n')}\n',
+        'server/util/format.js': '${List.filled(300, 'x').join('\n')}\n',
+      });
+      final files = (await scanOf(dir)).filesToSend;
+      expect(files.map((f) => f.path), [
+        'popoling.yaml',
+        'package.json',
+        'frontend/src/main.tsx',
+        'backend/src/main/java/app/user/UserController.java',
+        'server/routes/users.js',
+      ]);
+    });
+
+    test('점으로 이은 이름(users.controller.ts·auth.routes.js)과 DRF viewsets.py 도 API 코드로 본다', () async {
+      final dir = await folder('p');
+      await write(dir, {
+        'popoling.yaml': 'a\n',
+        'package.json': '{}\n',
+        'requirements.txt': 'a\n',
+        'src/main.ts': 'a\n',
+        'src/app.ts': 'b\n',
+        'src/users/users.controller.ts': '${List.filled(20, 'x').join('\n')}\n',
+        'src/auth/auth.routes.js': '${List.filled(15, 'x').join('\n')}\n',
+        'shop/viewsets.py': '${List.filled(10, 'x').join('\n')}\n',
+        'src/util/format.ts': '${List.filled(300, 'x').join('\n')}\n',
+      });
+      final files = (await scanOf(dir)).filesToSend.map((f) => f.path).toList();
+      expect(files, containsAll(['src/users/users.controller.ts', 'src/auth/auth.routes.js']));
+      expect(files, isNot(contains('src/util/format.ts')));
+    });
+
     test('웹 페이지만 있는 폴더는 index.html·style.css 도 보낸다 (#287)', () async {
       final dir = await folder('p');
       await write(dir, {'index.html': '<p>\n', 'style.css': 'p {}\n', 'script.js': 'a();\n', 'vendor.min.css': 'p{}\n'});
