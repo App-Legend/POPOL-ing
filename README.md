@@ -16,7 +16,13 @@
 [![macOS 받기](https://img.shields.io/badge/macOS-%EB%B0%9B%EA%B8%B0-000000?logo=apple&logoColor=white)](https://github.com/App-Legend/POPOL-ing/releases/latest)
 [![Windows 받기](https://img.shields.io/badge/Windows-%EB%B0%9B%EA%B8%B0-0078D4?logo=windows&logoColor=white)](https://github.com/App-Legend/POPOL-ing/releases/latest)
 
-> **지금 상태:** v1.0.0 내려받기 가능. 개발 중이라 기능이 바뀔 수 있음(최종 발표 2026-12-17).
+> **지금 상태:** v1.0.1. 개발 중이라 기능이 바뀔 수 있음(최종 발표 2026-12-17).
+
+**v1.0.1에서 바뀐 것**
+- 헬스체크 영역의 [AI 요약]을 뺌. AI는 실행 실패 원인 분석·코드 점검·CI 실패 원인 분석에 씀
+- 왼쪽 메뉴 "지금 상태"에서 눌러서 본 실패는 목록에서 빠짐. 또 실패하면 다시 보임
+- Windows에서 꺼진 Android 에뮬레이터가 실행 기기 목록에 안 보이던 문제 고침
+- 좁은 창에서 오른쪽 띠의 사용량 아이콘이 안 보이던 문제 고침
 
 ## 화면
 
@@ -79,7 +85,7 @@
 | 사용량 | 띄운 항목의 CPU·메모리를 프로젝트별로 표시 |
 | 시스템 구조 | 프론트엔드 → 백엔드 → DB·외부 연결 구조를 그림으로 표시 |
 | Git·GitHub | 현재 브랜치, 커밋하지 않은 변경, 원격보다 뒤처진 커밋 수와 브랜치 흐름 그래프를 표시. 실행 전에 최신 코드를 받음. GitHub 연동 시 PR의 CI 결과 확인·PR 합치기 |
-| AI 검사 (Gemini) | 프로젝트 파악, 실행 실패 원인 분석, 헬스체크·QA 결과 요약, 코드 점검, CI 실패 원인 분석 |
+| AI 검사 (Gemini) | 프로젝트 파악, 실행 실패 원인 분석, 코드 점검, CI 실패 원인 분석 |
 
 설정은 프로젝트 폴더의 `popoling.yaml` 하나에 적는다. 형식은 [개발기획서](docs/포폴링_개발기획서.md) 참고.
 
