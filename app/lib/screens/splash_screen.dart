@@ -54,7 +54,8 @@ class _SplashGateState extends State<SplashGate> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    if (_done) return widget.child;
+    // 끝나도 같은 Stack 에 둔다. 자리를 바꾸면 뒤의 화면 틀을 새로 만들어, 열려 있던 화면의 오른쪽 띠가 옛 아이콘 자리를 붙잡는다(사용량 아이콘이 빠짐).
+    if (_done) return Stack(children: [widget.child]);
     final still = MediaQuery.disableAnimationsOf(context);
     if (still && _intro.isAnimating) {
       _intro.value = 1;

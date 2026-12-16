@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 /// 분석 종류. AI 검사 화면 기록의 이름표.
+/// `qaSummary` 는 헬스체크 AI 요약(AI-03)을 뺀 뒤에도 예전 기록 파일을 읽으려고 남긴다.
 enum AnalysisKind { failure, qaSummary, ci }
 
 /// 답을 받았는지, 보내지 못했는지.
