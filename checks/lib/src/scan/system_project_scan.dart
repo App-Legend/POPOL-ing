@@ -341,9 +341,29 @@ int _entryRank(String path) {
 
 bool _isWeb(_Candidate c) => _webExtensions.contains(c.path.split('.').last.toLowerCase());
 
-/// 설정 파일 최대 3개 → 시작 파일 최대 2개 → 남은 자리는 남은 설정·시작 파일, 그다음 줄이 많은 코드 파일,
-/// 마지막으로 화면 파일(index.html 먼저, 그다음 html, 줄이 많은 것).
-/// 결과는 [ScanFileReason] 순서로 정렬한다.
+/// API 를 받는 코드로 보이는 폴더 이름.
+const _apiFolders = {
+  'controller', 'controllers', 'route', 'routes', 'router', 'routers', 'api', 'apis', 'handler', 'handlers', 'endpoint', 'endpoints', 'resolvers',
+};
+
+/// API 를 받는 코드로 보이는 이름 끝(소문자). 이름을 점으로 나눈 조각(확장자 빼고)마다 본다.
+/// 예: `UserController.java`, `users.controller.ts`(NestJS), `auth.routes.js`, `views.py`·`viewsets.py`(Django)
+const _apiStemEnds = [
+  'controller', 'router', 'routes', 'route', 'handler', 'handlers', 'endpoint', 'endpoints', 'resolver', 'api', 'views', 'viewset', 'viewsets',
+];
+
+/// 경로나 이름으로 API 코드(컨트롤러·라우트 등)로 보이는가. AI-04 보안 질문(SQL·로그인 확인·userId)은 이 코드를 봐야 답할 수 있다.
+bool _isApi(String path) {
+  final parts = path.toLowerCase().split('/');
+  final pieces = parts.removeLast().split('.');
+  if (pieces.length > 1) pieces.removeLast(); // 확장자
+  return parts.any(_apiFolders.contains) || pieces.any((p) => _apiStemEnds.any(p.endsWith));
+}
+
+/// 설정 파일 2개 → 시작 파일 1개 → API 코드 2개(줄이 많은 것부터) → 설정 파일 1개 더 → 시작 파일 1개 더 →
+/// 남은 자리는 남은 설정·시작·API 파일, 그다음 줄이 많은 코드 파일, 마지막으로 화면 파일(index.html 먼저, 그다음 html, 줄이 많은 것).
+/// API 코드 자리를 먼저 떼어 두는 까닭: 설정·시작 파일만으로 다섯 자리가 차면 AI-04 보안 질문이 볼 코드가 없다(기획서 v1.12 12/08).
+/// API 코드가 없으면 예전과 같다(설정 3개·시작 2개). 결과는 [ScanFileReason] 순서로 정렬한다.
 List<_Candidate> _pickFiles(List<_Candidate> all) {
   int byPath(_Candidate a, _Candidate b) => a.path.compareTo(b.path);
   final web = all.where(_isWeb).toList()
@@ -365,12 +385,20 @@ List<_Candidate> _pickFiles(List<_Candidate> all) {
       final r = _entryRank(a.path).compareTo(_entryRank(b.path));
       return r != 0 ? r : byPath(a, b);
     });
-  final large = all.where((c) => c.kind == ScanFileReason.large).toList()
+  final code = all.where((c) => c.kind == ScanFileReason.large).toList()
     ..sort((a, b) => a.lines != b.lines ? b.lines.compareTo(a.lines) : byPath(a, b));
+  final apis = [for (final c in code) if (_isApi(c.path)) c];
+  final large = [for (final c in code) if (!_isApi(c.path)) c];
 
   const max = ScanReport.maxFilesToSend;
-  final picked = <_Candidate>[...configs.take(3), ...entries.take(2)];
-  for (final c in [...configs.skip(3), ...entries.skip(2), ...large, ...web]) {
+  final picked = <_Candidate>[
+    ...configs.take(2),
+    ...entries.take(1),
+    ...apis.take(2),
+    ...configs.skip(2).take(1),
+    ...entries.skip(1).take(1),
+  ];
+  for (final c in [...configs.skip(3), ...entries.skip(2), ...apis.skip(2), ...large, ...web]) {
     if (picked.length >= max) break;
     picked.add(c);
   }
