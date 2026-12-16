@@ -24,7 +24,7 @@ class _StatusListState extends State<StatusList> {
   Map<String, RunInfo> _runs = const {};
   final _subs = <StreamSubscription<Object?>>[];
 
-  /// 눌러서 원인을 본 실패. 프로젝트 ID → 그때의 마지막 실행 시각과 실패 횟수.
+  /// 눌러서 원인을 본 실패. 프로젝트 ID → 그때의 마지막 실행 시각과 실패 횟수. 본 실패는 목록에서 뺀다.
   /// 전체 실행이나 항목 하나가 또 실패하면 둘 중 하나가 달라져 다시 `실패`로 보인다(#348). 앱을 끄면 잊는다.
   final _seen = <String, (DateTime?, int)>{};
 
@@ -49,7 +49,7 @@ class _StatusListState extends State<StatusList> {
   @override
   Widget build(BuildContext context) {
     final now = widget.clock();
-    final rows = <(Project, String, Color, MascotPose, bool)>[];
+    final rows = <(Project, String, Color, MascotPose)>[];
     for (final p in _projects) {
       final e = CatalogEntry(p, _runs[p.id] ?? RunInfo.none);
       // 지금 실패한 항목이 있으면 `실패`. 떠 있는 항목이 하나도 없으면 마지막 실행 결과로 본다.
@@ -57,12 +57,9 @@ class _StatusListState extends State<StatusList> {
       final failingNow = e.run.states.isNotEmpty && projectSummary(e.run.states).label.startsWith('일부 실패');
       final failing = failingNow || (!e.isRunning && e.run.lastSucceeded == false);
       if (failing) {
-        final seen = _seen[p.id] == _failureOf(e.run);
-        rows.add(seen
-            ? (p, '실패 · 확인함', C.navMuted, MascotPose.fallen, true)
-            : (p, '실패 · 눌러서 원인 보기', const Color(0xFFFF8A80), MascotPose.fallen, false));
+        if (_seen[p.id] != _failureOf(e.run)) rows.add((p, '실패 · 눌러서 원인 보기', const Color(0xFFFF8A80), MascotPose.fallen));
       } else if (e.isStale(now)) {
-        rows.add((p, cardStateLabel(e, now), const Color(0xFFE0B36A), MascotPose.sleeping, false));
+        rows.add((p, cardStateLabel(e, now), const Color(0xFFE0B36A), MascotPose.sleeping));
       }
     }
     if (rows.isEmpty) return const SizedBox.shrink();
@@ -71,7 +68,7 @@ class _StatusListState extends State<StatusList> {
         padding: EdgeInsets.fromLTRB(10, 0, 10, 6),
         child: Text('지금 상태', style: TextStyle(fontSize: 12, color: C.navMuted, fontWeight: FontWeight.w600)),
       ),
-      for (final (p, label, color, pose, seen) in rows)
+      for (final (p, label, color, pose) in rows)
         InkWell(
           key: ValueKey('status-${p.id}'),
           borderRadius: BorderRadius.circular(8),
@@ -82,10 +79,10 @@ class _StatusListState extends State<StatusList> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
             child: Row(spacing: 10, children: [
-              Opacity(opacity: seen ? 0.5 : 1, child: Mascot(pose, size: 40, dark: true)),
+              Mascot(pose, size: 40, dark: true),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [
-                  Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: seen ? C.navMuted : Colors.white)),
+                  Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white)),
                   Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: color)),
                 ]),
               ),
