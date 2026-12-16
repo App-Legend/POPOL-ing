@@ -69,4 +69,35 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('프로젝트를 불러오고 있어요'), findsNothing);
   });
+
+  testWidgets('시작 화면이 끝나도 뒤의 화면을 새로 만들지 않는다(오른쪽 띠 사용량 아이콘이 빠지지 않게)', (tester) async {
+    final created = <int>[];
+    await tester.pumpWidget(MaterialApp(home: SplashGate(load: () async {}, child: _CountCreated(created))));
+    await tester.pump(const Duration(milliseconds: 1800));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(find.text('프로젝트를 불러오고 있어요'), findsNothing);
+    expect(created, [1], reason: '시작 화면이 사라질 때 화면 틀을 새로 만들면 제목 줄 아이콘 자리가 끊긴다');
+    await tester.pump(const Duration(seconds: 4)); // 남은 타이머를 비운다
+  });
+}
+
+class _CountCreated extends StatefulWidget {
+  const _CountCreated(this.created);
+
+  final List<int> created;
+
+  @override
+  State<_CountCreated> createState() => _CountCreatedState();
+}
+
+class _CountCreatedState extends State<_CountCreated> {
+  @override
+  void initState() {
+    super.initState();
+    widget.created.add(1);
+  }
+
+  @override
+  Widget build(BuildContext context) => const Text('홈');
 }
