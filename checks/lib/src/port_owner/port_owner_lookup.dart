@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:popoling_core/models.dart';
+import 'package:popoling_core/shell_path.dart';
 
 import 'macos_port_owner.dart';
 import 'windows_port_owner.dart';
@@ -8,7 +9,11 @@ import 'windows_port_owner.dart';
 /// 외부 명령 실행. 테스트에서 기록된 출력으로 바꿔 끼운다.
 typedef RunProcess = Future<ProcessResult> Function(String executable, List<String> arguments);
 
-Future<ProcessResult> runProcess(String executable, List<String> arguments) => Process.run(executable, arguments);
+/// macOS 에서 아이콘으로 켠 앱은 PATH 가 짧아 `docker`·`brew` 를 못 찾는다. 터미널과 같은 PATH 로 실행한다(#362).
+Future<ProcessResult> runProcess(String executable, List<String> arguments) async {
+  final path = await loginShellPathOnce();
+  return Process.run(executable, arguments, environment: path == null ? null : {'PATH': path});
+}
 
 /// 이 컴퓨터에서 TCP 포트를 열어 둔(LISTEN) 프로세스를 OS 명령으로 찾는다. OS별 코드는 이 폴더에만 둔다.
 abstract interface class PortOwnerLookup {
