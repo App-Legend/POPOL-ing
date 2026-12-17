@@ -1,3 +1,7 @@
+/// 터미널에서 쓰는 것과 같은 PATH(macOS). `runner/`·`checks/`·`compose/` 가 함께 쓴다(기능 패키지끼리는 import 할 수 없어 core 에 둔다).
+/// `import 'package:popoling_core/shell_path.dart';`
+library;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -35,3 +39,9 @@ Future<List<String>> _askShell(String shell, Duration timeout) async {
     return const [];
   }
 }
+
+Future<String>? _once;
+
+/// [loginShellPath] 를 앱을 켠 뒤 한 번만 구해 다시 쓴다(로그인 셸을 매번 띄우면 느리다).
+/// Windows 는 PATH 를 그대로 쓰므로 null.
+Future<String?> loginShellPathOnce() async => Platform.isWindows ? null : await (_once ??= loginShellPath());

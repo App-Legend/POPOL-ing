@@ -64,15 +64,15 @@ void main() {
     expect(opened.last, 'shop-clone');
   });
 
-  testWidgets('실패를 눌러 원인을 보고 돌아오면 `실패 · 확인함`으로 흐리게 바뀐다', (tester) async {
+  testWidgets('실패를 눌러 원인을 보고 돌아오면 그 프로젝트는 목록에서 빠진다', (tester) async {
     await pump(tester);
     await tester.tap(find.text('shop-clone'));
     await tester.pumpAndSettle();
     tester.state<NavigatorState>(find.byType(Navigator)).pop();
     await tester.pumpAndSettle();
     expect(find.text('실패 · 눌러서 원인 보기'), findsNothing);
-    expect(find.text('실패 · 확인함'), findsOneWidget);
-    expect(find.text('shop-clone'), findsOneWidget, reason: '목록에는 남아 다시 들어갈 수 있다');
+    expect(find.text('실패 · 확인함'), findsNothing, reason: '흐리게 남기지 않는다');
+    expect(find.text('shop-clone'), findsNothing);
   });
 
   testWidgets('#348 확인한 뒤 항목 하나만 다시 켰다 또 실패하면 새 실패로 보인다', (tester) async {
@@ -90,7 +90,7 @@ void main() {
     await tester.pumpAndSettle();
     runs.update({'shop-clone': info(1, ItemState.crashed)});
     await tester.pumpAndSettle();
-    expect(find.text('실패 · 확인함'), findsOneWidget, reason: '새로 실패한 것이 없으면 그대로');
+    expect(find.text('shop-clone'), findsNothing, reason: '새로 실패한 것이 없으면 계속 빠져 있다');
     runs.update({'shop-clone': info(2, ItemState.crashed)});
     await tester.pumpAndSettle();
     expect(find.text('실패 · 눌러서 원인 보기'), findsOneWidget);

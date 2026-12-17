@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:popoling_core/shell_path.dart';
+
 import 'posix_process_launcher.dart';
-import 'shell_path.dart';
 import 'windows_job.dart';
 import 'windows_process_launcher.dart';
 

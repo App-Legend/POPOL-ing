@@ -31,7 +31,6 @@ export 'src/failure_analysis_panel.dart' show FailureAnalysisPanel, failureAnaly
 export 'src/failure_guide.dart' show FailureGuideCard;
 export 'src/gemini_client.dart' show GeminiFetch, GeminiHttpResponse, GeminiLlmClient, GeminiTransport;
 export 'src/messages.dart' show LlmErrorText, llmErrorText;
-export 'src/qa_summary_panel.dart' show QaSummaryPanel, qaSummaryRequestName;
 export 'src/send_confirm_dialog.dart' show SendConfirmDialog;
 
 /// AI 프로젝트 검사의 화면과 구현을 앱에 등록한다.

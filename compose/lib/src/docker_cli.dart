@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:popoling_core/env_refs.dart';
 import 'package:popoling_core/models.dart';
+import 'package:popoling_core/shell_path.dart';
 
 /// `docker` 명령을 셸 없이 인자 배열로 실행한다. 테스트에서는 [run]·[start] 를 바꿔 끼운다.
 class DockerCli {
@@ -44,12 +45,22 @@ class DockerCli {
     }
   }
 
-  static Future<ProcessResult> _defaultRun(String exe, List<String> args, {String? workingDirectory}) =>
-      Process.run(exe, args,
-          workingDirectory: workingDirectory, runInShell: false, stdoutEncoding: utf8, stderrEncoding: utf8);
+  // macOS 에서 아이콘으로 켠 앱은 PATH 가 짧아 `docker` 를 못 찾는다. 터미널과 같은 PATH 로 실행한다(#362).
+  static Future<ProcessResult> _defaultRun(String exe, List<String> args, {String? workingDirectory}) async {
+    final path = await loginShellPathOnce();
+    return Process.run(exe, args,
+        workingDirectory: workingDirectory,
+        runInShell: false,
+        environment: path == null ? null : {'PATH': path},
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8);
+  }
 
-  static Future<Process> _defaultStart(String exe, List<String> args, {String? workingDirectory}) =>
-      Process.start(exe, args, workingDirectory: workingDirectory, runInShell: false);
+  static Future<Process> _defaultStart(String exe, List<String> args, {String? workingDirectory}) async {
+    final path = await loginShellPathOnce();
+    return Process.start(exe, args,
+        workingDirectory: workingDirectory, runInShell: false, environment: path == null ? null : {'PATH': path});
+  }
 }
 
 typedef RunProcess = Future<ProcessResult> Function(String executable, List<String> arguments,

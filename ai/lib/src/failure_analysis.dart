@@ -1,6 +1,6 @@
 import 'package:popoling_core/contracts.dart';
 
-import 'qa_summary.dart' show stripHost;
+import 'address_text.dart' show stripHost;
 import 'reply_json.dart';
 import 'time_text.dart';
 

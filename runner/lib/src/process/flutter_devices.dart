@@ -140,7 +140,9 @@ class FlutterDevices {
         comSpec: all['ComSpec'] ?? 'cmd.exe',
         exists: (f) => File(f).existsSync());
     return switch (resolved) {
-      RunCommand(:final executable, :final arguments) => Process.run(executable, arguments, environment: env),
+      // flutter 는 UTF-8 로 쓴다. 기본(시스템 코드 페이지)으로 읽으면 `flutter emulators` 의 `•` 가 깨져 꺼진 에뮬레이터를 못 찾는다.
+      RunCommand(:final executable, :final arguments) =>
+        Process.run(executable, arguments, environment: env, stdoutEncoding: utf8, stderrEncoding: utf8),
       RefuseCommand(:final message) => throw ProcessException(command.first, command.sublist(1), message),
     };
   }

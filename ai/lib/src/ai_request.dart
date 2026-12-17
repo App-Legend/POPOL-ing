@@ -10,7 +10,7 @@ import 'send_confirm_dialog.dart';
 
 const aiWorkingText = '분석하고 있어요. 그동안에도 실행·종료 같은 다른 기능은 그대로 쓸 수 있어요.';
 
-/// AI 분석 하나의 보내기 과정. AI-02 원인 분석·AI-03 헬스체크 결과 요약이 같이 쓴다.
+/// AI 분석 하나의 보내기 과정. AI-02 원인 분석·AI-05 CI 원인 분석이 같이 쓴다.
 ///
 /// 키 확인 → [startLabel] → 보내기 전 확인 창([AiSender]) → 분석 중·[취소] → [done] 또는 오류 안내.
 /// 각 기능은 무엇을 보낼지([content])와 답을 어떻게 읽고 그릴지([parse]·[done])만 넘긴다.
@@ -60,7 +60,7 @@ class AiRequestView<T extends Object> extends StatefulWidget {
   /// 읽은 답을 그린다. [again] 은 [againLabel] 버튼에 쓴다.
   final Widget Function(BuildContext context, T result, VoidCallback again) done;
 
-  /// 처음·취소함 상태의 버튼. 예: `AI 요약`, `원인 분석`
+  /// 처음·취소함 상태의 버튼. 예: `원인 분석`
   final String startLabel;
 
   /// 답을 못 읽었을 때와 완료 화면의 다시 버튼. 예: `다시 요약`, `다시 분석`
